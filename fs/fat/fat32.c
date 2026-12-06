@@ -1,0 +1,142 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#include <kernel/block.h>
+#include <kernel/errno.h>
+#include <kernel/fat32.h>
+#include <kernel/printk.h>
+#include <kernel/string.h>
+#include <kernel/types.h>
+
+#include "fat32-priv.h"
+
+struct fat32_info fat32_info;
+int fat32_mounted;
+u8 fat32_sector[BLOCK_SECTOR_SIZE];
+
+int fat32_mount(void)
+{
+	u8 *b;
+	u32 spc;
+	u32 reserved;
+	u32 fats;
+	u32 fat_sectors;
+	u16 fat16_sectors;
+	u32 root_cluster;
+	u64 total_sectors;
+	u16 sig;
+
+	if (!block_ready())
+		return -ENODEV;
+
+	if (fat32_read_sector(0) < 0)
+		return -EIO;
+
+	b = fat32_sector;
+	sig = (u16)(b[510] | (b[511] << 8));
+	if (sig != 0xaa55) {
+		printk("fat32: no boot signature\n");
+		return -EINVAL;
+	}
+
+	spc = b[13];
+	reserved = *(u16 *)(b + 14);
+	fats = b[16];
+	fat16_sectors = *(u16 *)(b + 22);
+	fat_sectors = *(u32 *)(b + 36);
+
+	if (!spc || fat16_sectors != 0 || fats == 0 || fat_sectors == 0) {
+		printk("fat32: not a fat32 volume (spc %u fat %u)\n",
+		       spc, fat_sectors);
+		return -EINVAL;
+	}
+
+	total_sectors = *(u32 *)(b + 32);
+	root_cluster = *(u32 *)(b + 44);
+
+	fat32_info.bytes_per_sector = BLOCK_SECTOR_SIZE;
+	fat32_info.sectors_per_cluster = spc;
+	fat32_info.fat_start = reserved;
+	fat32_info.fat_sectors = fat_sectors;
+	fat32_info.fat_count = fats;
+	fat32_info.data_start = reserved + fats * fat_sectors;
+	fat32_info.root_cluster = root_cluster;
+	fat32_info.total_clusters = (u32)((total_sectors - fat32_info.data_start) / spc);
+	fat32_info.total_sectors = total_sectors;
+
+	{
+		u32 fat_entries = fat_sectors * (BLOCK_SECTOR_SIZE / 4);
+
+		if (fat32_info.total_clusters + 2 > fat_entries)
+			fat32_info.total_clusters = fat_entries - 2;
+	}
+
+	if (root_cluster < 2 || root_cluster >= fat32_info.total_clusters + 2) {
+		printk("fat32: bad root cluster %u\n", root_cluster);
+		return -EINVAL;
+	}
+
+	fat32_mounted = 1;
+
+	printk("fat32: volume %llu MiB, cluster %u sectors, root cluster %u\n",
+	       (unsigned long long)(total_sectors >> 11), spc, root_cluster);
+
+	return 0;
+}
+
+int fat32_ready(void)
+{
+	return fat32_mounted;
+}
+
+const struct fat32_info *fat32_get_info(void)
+{
+	return &fat32_info;
+}
+
+int fat32_list(const char *path,
+	       int (*cb)(const char *name, u64 size, u8 attr, void *arg),
+	       void *arg)
+{
+	u32 cluster;
+	u8 *e;
+	char name[16];
+	int i;
+
+	if (!fat32_mounted)
+		return -ENODEV;
+
+	while (*path == '/')
+		path++;
+
+	if (*path) {
+		/* Only the root directory is supported; a path is rejected. */
+		printk("fat32: only the root directory is listable\n");
+		return -ENOSYS;
+	}
+
+	cluster = fat32_info.root_cluster;
+
+	while (cluster >= 2 && cluster < FAT_EOC) {
+		for (i = 0; i < (int)fat32_info.sectors_per_cluster; i++) {
+			if (fat32_read_sector(fat32_cluster_to_lba(cluster) + (u32)i) < 0)
+				return -EIO;
+
+			for (int j = 0; j < BLOCK_SECTOR_SIZE / DIR_ENTRY_SIZE; j++) {
+				e = fat32_sector + j * DIR_ENTRY_SIZE;
+
+				if (e[0] == 0)
+					return 0;
+				if (e[0] == 0xe5 || (e[11] & 0x3f) == FAT_ATTR_LFN)
+					continue;
+
+				fat32_decode_name(e, name);
+
+				if (cb && cb(name, fat32_dir_entry_size(e), e[11], arg) < 0)
+					return 0;
+			}
+		}
+
+		cluster = fat32_fat_get(cluster);
+	}
+
+	return 0;
+}

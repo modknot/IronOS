@@ -1,0 +1,389 @@
+# IronOS
+
+A 64-bit operating system in C and Rust. It boots on bare metal and under
+UEFI, gets into long mode, brings up interrupts and a timer, manages physical
+memory and a small heap, mounts FAT32 read-write and NTFS read-only, drives
+xHCI, AHCI, Intel HDA and two network adapters, and puts a graphical desktop
+on top with a shell inside it.
+
+The code here does not link against another kernel. The boot path, the
+memory management, the scheduler, the file systems and the shell are all in
+this tree.
+
+## Requirements
+
+- x86-64 machine, or QEMU (`qemu-system-x86_64`)
+- `gcc` on a Linux build host, `zig cc` on Windows
+- Rust with the `x86_64-unknown-none` target
+
+```
+rustup target add x86_64-unknown-none
+```
+
+For the UEFI build you also need `x86_64-unknown-uefi`.
+
+## Build and run (Multiboot / BIOS)
+
+```
+make
+```
+
+On Windows the Makefile expects zig at `D:/tools/zig/zig.exe`; override it
+if yours lives somewhere else:
+
+```
+mingw32-make ZIG=<path-to-zig.exe>
+```
+
+Every C file is compiled freestanding with `-mno-red-zone -mno-sse`, and the
+Rust crate is built for the bare-metal target and linked into the same ELF
+image.
+
+```
+make iso
+make run
+```
+
+Or hand it to QEMU yourself:
+
+```
+qemu-system-x86_64 -cdrom build/ironos.iso -display none -serial stdio -no-reboot
+```
+
+Kernel output goes to both the VGA text console and COM1. With
+`-display none -serial stdio` the shell is usable straight from your
+terminal.
+
+## UEFI build
+
+```
+mingw32-make ZIG=<path-to-zig.exe> uefi
+```
+
+Output is `build/uefi/BOOTX64.EFI`, also staged into
+`build/uefi/esp/EFI/BOOT/`:
+
+```
+qemu-system-x86_64 -machine q35 -m 256M \
+  -drive if=pflash,format=raw,readonly=on,file=<edk2-x86_64-code.fd> \
+  -drive file=fat:rw:build/uefi/esp,format=raw \
+  -serial stdio -no-reboot
+```
+
+One PE image holds the firmware entry point and the kernel: memory
+management, slab, descriptor tables, interrupts and the shell. The firmware
+loads it and starts it; after that IronOS has the machine.
+
+The entry code takes the GOP framebuffer and paints an early console with
+its own 8x16 bitmap font, so nothing is printed through firmware. It reads
+the memory map, calls `ExitBootServices`, hands the usable ranges to
+`bootmem`, loads a GDT (far return to reload CS), installs the IDT, remaps
+the PIC, starts the PIT, switches stacks and calls `uefi_kernel_main` in
+`arch/x86/uefi/uefi-kernel.c`. `uefi_main.c` stays firmware-facing;
+`uefi-console.c` drives the serial port and the early framebuffer.
+
+The Rust crate is built for `x86_64-unknown-uefi` and linked into the same
+PE, so the page allocator, slab, global allocator, growable string and
+sysinfo formatting all run there too.
+
+Nothing in the kernel is 32-bit. Pointers, `unsigned long`, page frame
+numbers and allocator statistics are all eight bytes. The page bitmap is
+sized from the firmware memory map rather than a fixed 4 GiB window, which
+is why a 6 GiB guest reports `total memory: 6093 MiB` and `Pages:
+2097152` in `free`.
+
+## Booting from a USB stick
+
+Firmware looks for `\EFI\BOOT\BOOTX64.EFI` on the first FAT partition, so
+most machines will boot the stick without a stored boot entry.
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\make-usb.ps1 -Drive E
+```
+
+Add `-Format -Force` if the stick isn't FAT32 yet. That erases the whole
+drive.
+
+Machines that ignore removable media can still take a manual entry from
+their UEFI shell:
+
+```
+bcfg boot add 0 fs0:\EFI\BOOT\BOOTX64.EFI "IronOS"
+```
+
+## USB and input
+
+PS/2 is dead on most modern boards, so the keyboard and mouse also work
+over xHCI. The PCI probe records bus/device/function, the driver resets the
+controller, builds the command ring, event ring and DCBAA, then runs the
+usual enumeration: Enable Slot, Address Device, GET DESCRIPTOR for device,
+configuration and HID report, SET_CONFIGURATION, SET_PROTOCOL (boot),
+Configure Endpoint on the interrupt IN endpoint. The eight-byte boot report
+goes into the same keyboard ring buffer the shell already reads.
+
+After enumeration the driver enables the local APIC, programs one MSI-X
+vector (0x40), sets IMAN.IP/IE and USBCMD.INTE, and events arrive as
+interrupts instead of being polled.
+
+QEMU setup for a USB keyboard on qemu-xhci:
+
+```
+qemu-system-x86_64 -machine q35 -m 256M -vga none -device VGA,id=vga0 \
+  -device qemu-xhci,id=xhci -device usb-kbd,display=vga0,bus=xhci.0 \
+  -drive if=pflash,format=raw,readonly=on,file=share/edk2-x86_64-code.fd \
+  -drive file=fat:rw:build/uefi/esp,format=raw -display none \
+  -serial file:build/uefi/uefi-serial.log \
+  -qmp tcp:127.0.0.1:5575,server,nowait
+```
+
+`display=vga0` binds the HID input handler to the VGA console. Leave it out
+and QEMU hands the keys to the PS/2 handler, where the USB keyboard will
+never see them.
+
+Three QEMU behaviours are baked into the driver. The Setup TRB has to set
+the IDT bit while its parameter holds the packed eight-byte setup packet.
+The interrupt endpoint context sits at index 3 so the doorbell value and
+QEMU's wakeup lookup land on the same endpoint slot. And PORTSC starts at
+offset 0x480 in QEMU 11.1, not at the architectural 0x400.
+
+## Storage
+
+`drivers/block/ahci.c` walks the HBA ports and waits for `PxSSTS.DET`
+before reading `PxSIG`. Only a port already started with ST|FRE reports
+0x101 for a SATA disk; read it earlier and every port looks empty. Command
+issue lives in `ahci-cmd.c` with READ DMA EXT, WRITE DMA EXT and FLUSH
+CACHE EXT, a 512-byte PRDT and a hand-built H2D FIS that uses SATA field
+order rather than ATA port order.
+
+FAT32 is split four ways: mount and BPB in `fat32.c`, sectors and mirrored
+FATs in `fat32-io.c`, 8.3 names in `fat32-dir.c`, read/write/chain rebuild
+in `fat32-file.c`. A write reserves the new cluster and links it
+afterwards, so a power cut leaves one lost cluster instead of a loop.
+`fat32-vfs.c` mounts it at `/disk`; `ls`, `cat`, `cd`, `stat`, `touch` and
+`echo >` go through the VFS. `mkdir` and `rm` there return `ENOSYS`, the
+ops table has no handler for them.
+
+`part.c` reads the MBR (extended chain included) or a GPT, then each
+partition's VBR. NTFS mounts read-only, boot partition as `/c`, data
+partitions as `/d`, `/e`...
+
+NTFS is split the same way. Three details cost the most time: the index
+attribute is named `$I30`, its value offset is relative to the start of the
+attribute, and both `FILE` and `INDX` blocks need the fixup pass before any
+name reads back. Reads use three static 64 KiB buffers, because a 4096-byte
+slab object cannot hold an MFT record plus its header.
+
+The test disk is 256 MiB MBR with NTFS at LBA 128: `ls /d` shows
+`hello.txt`, `docs/`, `big.bin` and `中文文件.txt` next to the metadata
+files.
+
+FAT32 uses a 16 MiB image on the second IDE disk:
+
+```
+qemu-system-x86_64 -machine q35 -m 256M ... \
+  -drive file=fat:rw:D:/ironos/build/uefi/esp,format=raw,if=ide,index=0 \
+  -drive file=D:/ironos/build/disk.img,format=raw,if=ide,index=1 ...
+```
+
+The boot stick has to stay on index 0, or the volume that mounts is the
+wrong one.
+
+## Network
+
+`net/net.c` keeps a `struct netdev_ops` with one send/receive/get-MAC
+triple per driver, so nothing above it talks to virtio directly.
+`net-addr.c` does IPv4 and DHCP, `arp.c` the neighbour cache. `route.c`
+holds eight destination-prefix entries and selects the longest mask;
+`net_set_ip()` installs the local subnet and default gateway.
+
+`ipv4.c` checks the full header and emits ICMP echo; datagrams larger than
+1500 bytes are split on the 8-byte boundary (1480 bytes per fragment).
+`ipv4-frag.c` reassembles into four fixed slots capped at 4096 bytes, with
+a 30-second timeout. `udp.c` has four bind slots and `net_udp_recv_on()`
+for per-port waits. `tcp.c` is a single synchronous client: the last
+unacknowledged segment is copied for retransmission, RTO starts at 1 s,
+doubles, caps at 16 s, and gives up after five retries. `dns.c` follows
+compression pointers with a jump limit, checks the response ID/flags, skips
+CNAME records, and retries three times. `dhcp.c`/`dhcp-packet.c` parse
+options 51/58/59, keep the lease duration, renew from the leased source
+address, and send RELEASE as a unicast type-7 message to the leasing server.
+
+virtio-net is three files; its legacy split ring has to be 4096-byte
+aligned or every completion disappears without a word. The receive buffer
+is recycled only after the previous frame has been dispatched; handing it
+back before `ip_input()`/`arp_input()` finishes lets the device overwrite a
+live frame. RTL8168 is four files and only runs on real hardware, since
+QEMU has no 8168 model. On the B85S1 it comes up as `RTL8168G/8111G`: the
+8168G start path runs the MAC/LL share-FIFO handshake and reaches the
+internal PHY through the GPHY window at `0xa400`, the MAC comes from
+`MAC0_BKP` where present and `IDR0` otherwise, and transmit sets NPQ in
+`TxPoll`.
+
+DHCP is synchronous and runs before the timer IRQ is unmasked, so its
+timeouts use the PIT channel-2 delay. virtio-net keeps 10.0.2.15/24 with
+gateway 10.0.2.2 as a slirp fallback. The 8168 has no such default.
+
+```
+qemu-system-x86_64 ... -netdev user,id=n0 -device virtio-net-pci,netdev=n0
+```
+
+QEMU/slirp results: route lookup picks /24 over /16 over /8; a 2008-byte
+ICMP echo returns after both sides fragment; DNS resolves a two-CNAME
+answer; DHCP renew returns a 86400-second lease; four UDP ports receive
+their own replies; TCP request and one dropped-ACK retransmission both
+return the host response. A packet capture confirms DHCP RELEASE goes to
+the server as message type 7, and a first-SYN drop still completes through
+retransmission. The B85S1/RTL8168 path and real-link loss are untested.
+
+## Audio
+
+HDA is six files: controller, MMIO, CORB/RIRB verbs, codec enumeration,
+stream descriptors, PCM buffer. The one ordering that matters is the
+command ring: a verb goes into slot `(CORBWP + 1) & 0xff`, and only then is
+`CORBWP` advanced to it. Write the current slot and increment afterwards,
+and the controller reads stale entries forever.
+
+Playback walks connection lists from an output pin down to a DAC. QEMU's
+`hda-duplex` gives pin 3 to DAC 2, and its output stream descriptor sits at
+0x100 rather than 0x80 because four input descriptors come first. An early
+build had `SD_CTL` tagged stream 0 while the codec was programmed for
+stream 1, so LPIB stayed at zero.
+
+`beep [ms]` plays a 1 kHz tone. Only QEMU is verified; the Realtek codec on
+the B85S1 has not been exercised.
+
+## Processes and user mode
+
+`arch/x86/include/asm/desc.h` defines user code/data selectors (0x1b/0x23),
+a 64-bit TSS descriptor at 0x28 and a 104-byte `struct tss_entry` with
+`iomap_base = sizeof(tss)`, meaning no I/O bitmap. `setup.c` loads a GDT
+with six live entries and one spare, builds the TSS descriptor by hand and
+runs `ltr` after the IDT is installed.
+
+That spare entry is not cosmetic. QEMU compares the descriptor end offset
+with the GDT limit and raises #GP on `ltr` when the table ends exactly on
+the TSS descriptor.
+
+The syscall gate is vector 0x80, a DPL 3 interrupt gate pointing at
+`isr80`. `kernel/syscall.c` switches on `rax`: 0 exits, 1 writes a user
+buffer through `printk` after a range check, 2 returns the pid.
+
+`kernel/proc/user.c` builds an address space with `rust_vmm_create`,
+identity maps the low 16 GiB in 2 MiB pages for the kernel, takes one page
+for the program image and one for the stack, maps them at 0x8000000000 with
+user permissions, then hands the whole thing to `task_create_user()`.
+`task_start` sets `TSS.rsp0` from the task's kernel stack and enters ring 3
+through `user_enter_task()`. `user/user_prog.S` does three `int 0x80`
+writes and exits.
+
+`isr_common` still saves the incoming CR3 and switches to the kernel table
+for exceptions and IRQs, because xHCI and AHCI MMIO live far above the
+16 GiB identity range of a user table. The syscall gate is exempt and keeps
+the user table so `write` can read user buffers, and `iretq` restores
+whichever CR3 was saved. Leaving ring 3 is no longer a return path at all:
+`SYS_EXIT` marks the task dead and the next `schedule()` reaps it, address
+space included.
+
+## Desktop
+
+The UEFI build starts a graphical desktop instead of a text console. It
+opens empty. Six icons sit in the left column — Terminal, Files, System,
+Clock, Network, Settings — and the same six are pinned to the task bar.
+Click an icon; drag by the title bar; the caption close button hides the
+window; the bar or icon brings it back. Keys only reach the shell while the
+terminal is open.
+
+The start button opens a menu with six pinned tiles plus a power tile. The
+bar carries start, search, pins, network/volume and the RTC clock.
+
+Settings opens from its icon, its task-bar pin or the start-menu tile. It
+exposes language (中文/English), dark/light theme, 100%/125% density,
+24/12-hour clock, aurora/solid wallpaper and accent. Changes apply on click;
+language covers window captions, desktop labels, bar, menu and panel copy,
+not shell command output. Settings are RAM state: a reboot returns to
+Chinese/dark/100%/24-hour/aurora/ice.
+
+Files lists ramfs and FAT32/NTFS through VFS. Network shows adapter, MAC,
+IPv4 and counters. System and Clock read allocator/framebuffer/xHCI/RTC.
+
+A 24-bit `/disk/WALL.BMP` up to 1920x1200 is used when present; otherwise a
+resolution-native gradient is generated. Theme and wallpaper changes
+rebuild it.
+
+The compositor repaints at 125 Hz (8 ms gate). Native-size wallpaper is copied
+with `gfx_blit_fast()`; scaled paths use 16.16 fixed-point steps instead of two
+integer divisions per pixel, and scanout uses row `memcpy` rather than a
+per-pixel loop.
+
+```
+qemu-system-x86_64 -machine q35 -m 256M -display gtk,grab-on-hover=on \
+  -device VGA,id=vga0 -device qemu-xhci,id=xhci \
+  -device usb-kbd,display=vga0,bus=xhci.0 -device usb-mouse,bus=xhci.0 \
+  -drive file=fat:rw:build/uefi/esp,format=raw,if=ide,index=0 \
+  -drive file=build/disk.img,format=raw,if=ide,index=1 ...
+```
+
+The monitor can drive the PS/2 mouse with `mouse_move`/`mouse_button` and
+the keyboard with `sendkey`. The screenshots in `build/uefi/` came from
+this configuration with `TEST.TXT` and `WALL.BMP` on the FAT32 image.
+
+## Where this has actually run
+
+- BIOSTAR B85S1, SATA MBR disk with two NTFS partitions, RTL8168 at PCI
+  2:0.0. It's the only machine that exercises the 8168 driver and the
+  MBR/NTFS path.
+- QEMU q35 with the EDK2 firmware, 256 MiB for most tests and 6 GiB to
+  check the 64-bit page bitmap.
+- QEMU with qemu-xhci, a USB keyboard and mouse, `disk.img` and `WALL.BMP`
+  for the desktop.
+
+## Shell
+
+`help` lists everything. The ones worth knowing:
+
+```
+ls    cd     cat    echo >   stat   free   uptime
+date  vmm    slab   disk     fatls  fatcat fatput
+net   ping   dns    tcp      udp    hda    beep
+user  poweroff
+```
+
+Paths, directories, `..` and redirection all go through the VFS.
+
+## Layout
+
+```
+arch/x86/        boot stub, descriptor tables, TSS, interrupt entry, PIC
+kernel/          printk, panic, timer, syscall
+kernel/shell/    line editor; shell-cmds/fs/net/util command tables
+kernel/proc/     user address space and the ring 3 transition
+kernel/gfx/      framebuffer back buffer, draw/blend/blur primitives
+kernel/font/     TTF parser, fixed-point rasterizer, roles and type ramp
+kernel/gui/      core/wm/anim/material/input/draw, taskbar, menu, cursor, panels
+mm/              boot memory map (allocators live in Rust)
+fs/              VFS and ramfs; FAT32 and NTFS split by layer
+drivers/         VGA console, 16550 UART, PS/2 keyboard and mouse, RTC
+drivers/audio/   HDA controller/io/verb/codec/stream/pcm
+drivers/net/     virtio-net and RTL8168 front end/pci/ring
+net/             net core, ARP, DHCP, IPv4/ICMP, fragments, routes, UDP, TCP, DNS
+drivers/usb/     xHCI core, rings, HID keyboard and mouse, IRQ
+drivers/block/   AHCI host and command layer, partition scanner
+user/            ring 3 demo program
+lib/             freestanding string and formatting
+rust/kernel/     page and slab allocator, VMM, global allocator, string
+include/         public kernel headers
+scripts/         helper scripts
+```
+
+## Implementation notes
+
+Physical memory is a 64-bit page bitmap sized from the firmware map and
+carved from the top of the highest usable region, so there is no compile-
+time page limit. The allocator and the slab are Rust, exported through the
+C ABI; C keeps only the boot-time region collector in `mm/bootmem.c`.
+`rust/kernel/src/vmm.rs` builds 4-level tables and runs a self-test at boot
+that prints `vmm self-test: OK`.
+
+## License
+
+GPL-2.0, see `LICENSES/GPL-2.0`.

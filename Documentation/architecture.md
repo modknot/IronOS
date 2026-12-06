@@ -1,0 +1,251 @@
+# Notes on the IronOS design
+
+Companion to the README. The README says how to build and run it; this
+file says why the pieces are shaped this way and what went wrong.
+
+## Boot path
+
+`arch/x86/boot/header.S` is a 32-bit entry stub. The Multiboot header puts
+the image at 1 MiB. The stub clears BSS, stashes the Multiboot magic and the
+info pointer, builds PML4 / PDPT / PD with 512 two-megabyte entries over
+0..1 GiB, turns on PAE, sets EFER.LME, loads CR3, enables paging and far
+jumps into 64-bit mode, where the data segments get reloaded, a fresh stack
+is set and `kernel_main(magic, info)` is called.
+
+The UEFI path is a different story and lives in `arch/x86/uefi`.
+
+## Interrupts
+
+`entry.S` generates one stub per exception, with a synthetic error code for
+the vectors that don't push one, plus one stub per legacy IRQ. They all
+converge on `isr_common`, which saves the GP registers into `struct
+pt_regs`, calls `do_interrupt` and `iretq`s back.
+
+`isr_common` also deals with address spaces. It records the CR3 it
+interrupted, switches to the kernel table for exceptions and IRQs, then
+restores the saved one before `iretq`. The switch is not optional: device
+MMIO lives far above the identity range a user table carries. The syscall
+gate at vector 0x80 is the one exception, because it has to keep the user
+table alive so `write` can read user buffers.
+
+PIC remap is 0x20..0x2f. PIT at 1 kHz, keyboard IRQ into a 256-byte ring.
+
+## Memory
+
+`bootmem_parse` walks the Multiboot map and records usable regions.
+`page_alloc_init` lays a bitmap over 4 KiB frames, frees those regions, and
+reserves the first MiB, the kernel image and the Multiboot info block.
+
+Nine slab classes, 16 to 4096 bytes. A slab is one page. Every object
+carries a 16-byte header with a magic, the cache index and the requested
+size, which is what makes `kfree` able to find its own cache. `krealloc`
+copies the payload into a fresh block and releases the old one.
+
+The Rust side implements `GlobalAlloc` by calling `kmalloc`/`kfree` and
+builds strings with `KString` over `core::fmt`, no std anywhere. The 64-bit
+page frame numbers and the map-derived bitmap size are the reason a 6 GiB
+guest works; see `rust/kernel/src/mm.rs`.
+
+## Block devices
+
+`drivers/block/ahci.c` scans PCI for class 0x010601, maps BAR5, resets the
+HBA and probes every port whose DET field says a device is running.
+`ahci-cmd.c` handles register access, command issue and the flush path.
+
+PxSIG is only valid after the port is started with ST|FRE. Read it earlier
+and you get whatever the firmware left behind. Ports reporting 0x101 are
+SATA disks. Sector zero of each candidate is read, and whichever BPB parses
+as FAT32 wins, so the firmware stick can't shadow the data disk.
+
+READ DMA EXT, WRITE DMA EXT and FLUSH CACHE EXT share one command header, a
+512-byte PRDT for data commands and a hand-built H2D register FIS. The FIS
+follows the SATA field order, not the ATA port order.
+
+## FAT32
+
+`fat32.c` mounts and exposes the volume API. `fat32-io.c` parses the BPB
+(the 32-bit FAT size sits at offset 36, and the FAT16 field at offset 22
+has to be zero), follows chains and writes both FAT copies. `fat32-dir.c`
+handles 8.3 entries and iteration. `fat32-file.c` writes.
+
+The order inside a write is reserve, then link. Reverse it and a failed
+allocation leaves a chain pointing at a cluster nobody owns. Overwrites
+rebuild instead of extending, truncation frees the tail, and both halves of
+the 32-bit cluster field get patched.
+
+`fat32-vfs.c` mounts the root at `/disk`. Inodes carry an
+`struct inode_ops` table plus a private node with the parent directory
+cluster and the 8.3 name; `fs/vfs.c` dispatches to those ops and leaves
+inodes without ops on ramfs. `.` and `..` are resolved by the VFS from the
+parent links, not by the FAT code. A write at a non-zero offset is a
+read-modify-write, `create` installs a zero-length entry, and that is enough
+for `touch` and `echo >` to work. `mkdir` and `rm` under `/disk` still
+fail. `fatput` stays block-level.
+
+## Partitions and NTFS
+
+`part.c` sits between the block device and the filesystem drivers. It reads
+LBA 0, walks the MBR extended EBR chain or parses a GPT with its 128-entry
+array, then reads each VBR and tags the partition NTFS or FAT32.
+`part_print()` prints a line per partition; the Files window reads the same
+`part_count()`/`part_get()` table.
+
+NTFS begins at record 0. Its unnamed `$DATA` runlist locates `$MFT`; USA
+fixups run before any record field is trusted. Directory entries come from
+`$I30` INDEX_ROOT/INDEX_ALLOCATION, with UTF-16 names converted to UTF-8
+including surrogate pairs. Reads serve resident and non-resident attributes.
+
+Two details decide whether the volume shows up at all: the index attribute
+is named `$I30`, and its value offset is relative to the start of the
+attribute rather than the record. Both `FILE` and `INDX` blocks need the
+same fixup pass.
+
+`ntfs-vfs.c` mounts the active partition at `/c` and the rest at `/d`,
+`/e`, ..., falling back to `/ntfsN` on a duplicate name.
+
+## Network
+
+`net/net.c` defines `struct netdev_ops` (send, receive, get MAC), registers
+devices, dispatches Ethernet frames and keeps the counters. A driver
+registers one triple and the stack above never calls anything
+driver-specific. `net-addr.c` and `arp.c` are the two files here that aren't
+protocol handlers.
+
+`virtio-net.c` is the reset/feature/netdev front end, `virtio-net-pci.c`
+binds the legacy I/O window (vendor 0x1af4, device 0x1000/0x1041) and
+reads the MAC, `virtio-net-ring.c` drives the split queues. Queue 0 receives,
+queue 1 transmits. The rings sit in statically aligned pages and the used
+ring goes on the next 4096-byte boundary, which the legacy layout requires.
+Round that to 4 bytes and the driver polls a ring that never advances,
+because the device writes its completions somewhere else entirely. Buffers
+go back as soon as a frame is consumed and short frames get padded to 60
+bytes.
+
+The 8168 driver is `rtl8168.c` (probe, MAC, registration), `-hw.c`
+(ERI/EPHY/PHY/MAC OCP access, chip decode from `TxConfig`), `-start.c`
+(8168G share-FIFO handshake, ERI FIFO and pause setup, EPHY table, GPHY OCP
+window at 0xa400; older parts go through `PHYAR`) and `-ring.c` (the two
+256-byte aligned rings in hardware order `opts1`, `opts2`, `addr`, plus
+`TCR`/`RCR`/`RMS`/`MTPS`, auto-negotiation and link polling). The stored
+MAC lives in `MAC0_BKP` on parts that keep one. TX kicks through
+`TxPoll.NPQ`. Interrupts stay masked; the core polls.
+
+The B85S1 has an RTL8168G, PCI revision 0x0c. QEMU has no 8168 model, so
+that path is only ever exercised on real hardware, and the boot log prints
+chip, xid, BAR, MAC and link state so you can tell which branch ran.
+
+DHCP is synchronous and runs inside `net_init`: DISCOVER, an OFFER or a
+direct ACK (slirp answers with the ACK straight away), an optional REQUEST,
+then address, mask, router and DNS. The waits here spin on PIT channel 2
+instead of the timer, which isn't live yet during `net_init`.
+
+IPv4 headers are 20 bytes, no options, no reassembly, plus ICMP echo. UDP
+keeps one synchronous receive slot, TCP is a single-connection client
+(SYN, SYN-ACK, data, ACK, FIN), DNS sends a type-A query. Only virtio-net
+has a slirp fallback with fixed address, gateway and resolver. An 8168
+without a lease stays unaddressed on purpose.
+
+## Processes
+
+The GDT is six live entries, the TSS, and one unused. That padding exists
+because the table is built by hand and therefore ends exactly where the
+limit says it does; QEMU checks this and faults on `ltr` if the TSS
+descriptor is last. The selector values are in the README.
+
+Vector 0x80 is a DPL 3 interrupt gate to `isr80`. `rax` picks the call: 0
+exit, 1 write, 2 getpid.
+
+Ring 3 is an ordinary task now: `TASK_FLAG_USER`, its own CR3, a kernel
+stack from the BSS pool. `switch_to` writes CR3 on every user switch, and
+`task_start` sets `TSS.rsp0` before entering. `SYS_EXIT` marks the task
+dead; the next `schedule()` reaps it and releases the address space.
+`scheduler.md` has the frame layout and the traps.
+
+## Desktop
+
+The UEFI build hands off to the framebuffer compositor. Six windows,
+an icon column, a task bar, a start menu and a cursor; layout and window
+behaviour are covered in the README.
+
+The look is Fluent 2 with a neutral dark ramp. `gui-state.c` holds live
+language, theme, DPI, clock, wallpaper and accent state; painters ask for
+semantic colours (`gui_theme_surface/card/text/...`) and never a raw hex
+value.
+`gui-tokens.h` holds 6px control, 12px card/overlay, 10px tile and 16px pill
+radii, the 4px spacing grid and the motion scale. 32px title bars, 48px task
+bars, anti-aliased rounded silhouettes, a light top rim, one-pixel strokes,
+contact shadows. Task bar and menu are acrylic: `gfx_blur_area_round()`
+blurs the desktop and keeps the blur inside the silhouette,
+`gfx_blend_pixel()` and `gfx_blend_fill()` composite,
+`gui_acrylic_noise()` adds the grain.
+
+`gui-state.c` holds the current language, theme, DPI tier, clock mode,
+wallpaper style and accent. Painters read it through `COL_*` and `gui_l()`;
+`gui-panel-settings.c` is the only writer. The 125% path calls
+`gfx_set_ui_scale()` and `font_set_scale()` before `gui_relayout()`: layout
+reads `gfx_ui_scale()`, and the glyph cache is keyed by the font percent, so
+either call in the wrong order leaves stale geometry. Theme changes rebuild
+the procedural wallpaper cache; without that the old palette stays behind
+the new window colours.
+
+`gui-anim.c` opens windows 92% to 100%, closes 100% to 92%, slides the menu
+up from the bar, scales icons under the pointer, all on quadratic curves at
+200ms. Everything is integer math clocked from the PIT, so the compositor
+never touches floating point. `gfx_init()` allocates the back buffer at the
+physical scanout size and `gfx_present()` copies whole rows without
+scaling. `gui_scale_px()` applies a DPI tier (100%, or 125% at 1600x900 and
+up) to geometry, bars, spacing, tiles and hit testing, so 125% is a reflow
+and not a nearest-neighbour stretch.
+
+The font path is real TTF, not bitmaps. `font-ttf.c` parses
+`head/hhea/maxp/hmtx/loca/glyf/cmap` (cmap format 4, segment count not
+bounded), `font-raster.c` flattens quadratic outlines and accumulates 8x8
+fixed-point subpixel coverage into 8-bit alpha, `font.c` defines the roles,
+the per-size glyph cache, line metrics and UTF-8 drawing. Noto Sans and
+Noto Sans Mono ASCII subsets plus a GB2312 Noto Sans SC subset sit in
+`.rodata` under SIL OFL 1.1. Ramp is 12/14/16/20/28/42px. Unmapped code
+points fall back to the SC face, and CJK advances two mono cells in the
+terminal.
+
+`wallpaper.c` reads `/disk/WALL.BMP` through the VFS, takes 24-bit
+uncompressed BMP up to 1920x1200, turns BGR rows into cached 0x00RRGGBB
+pixels and blits each frame. No file, or no FAT32 volume, and
+`wallpaper_rebuild()` bakes a smooth resolution-native gradient with soft
+aurora glows; there are no stars, dither dots or mountain ridges. App tile
+art and the pointer follow the same rule: rounded gradient tiles and a
+24x24 supersampled RGBA cursor, not 16x16 bitmap sprites.
+
+Pointers come from two places. QEMU sends its emulated mouse to the PS/2
+aux port by default, so `ps2mouse.c` enables aux, programs the 8042 config
+byte for IRQ12, decodes three-byte packets and calls `gui_mouse_event()`.
+IRQ12 is on the slave PIC, so `irq_enable()` has to unmask the master's
+cascade IRQ2 as well or nothing ever arrives. The xHCI HID driver separately
+enumerates a boot mouse on its own slot into the same path. Keys go through
+`keyboard_feed()` from either source.
+
+## Shell
+
+The shell reads COM1 when there's data and the keyboard ring otherwise.
+Tokens, `echo` with redirection, and a built-in table for the rest.
+
+## Source layout
+
+One responsibility per translation unit, Linux style. The splits worth
+naming: USB (HCD, ring engine, HID, IRQ — four files, `xhci.h` local to
+them), the shell (editor, commands, fs, net, util), FAT32 and NTFS (mount,
+IO, dir or attr, file, VFS glue), the GUI (core, wm, anim, material, input,
+draw, taskbar, menu, cursor, one painter per panel), and HDA (controller,
+io, verbs, codec, stream, pcm). Everything else is where you'd expect it.
+
+```
+arch/x86/        boot stub, descriptor tables, TSS, entry, PIC
+arch/x86/uefi/   PE entry, boot services handoff, early console
+kernel/          printk, panic, timer, syscall, proc, gfx, font, gui, shell
+mm/              boot memory map (allocators are Rust)
+fs/              vfs, ramfs, fat, ntfs
+drivers/         tty, serial, rtc, char, usb, block, net, audio
+net/             core, addr, arp, dhcp, ipv4, udp, tcp, dns
+rust/kernel/     allocator, slab, vmm, global allocator, string
+user/            ring 3 demo
+lib/             freestanding string and formatting
+```

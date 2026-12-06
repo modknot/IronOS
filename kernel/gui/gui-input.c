@@ -1,0 +1,257 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+
+#include <kernel/gfx.h>
+#include <kernel/gui.h>
+#include <kernel/types.h>
+
+#include "gui.h"
+
+int cursor_x = 820;
+int cursor_y = 480;
+int cursor_visible = 1;
+
+static int dragging;
+static int drag_dx;
+static int drag_dy;
+static struct window *drag_win;
+
+/* Provided by the shell command table; linked from shell-cmds.c. */
+void cmd_poweroff(void);
+
+/* Returns the topmost visible window containing (x, y), or NULL. */
+static struct window *hit(int x, int y)
+{
+	struct window *order[APP_COUNT];
+	int i;
+	int n = 0;
+
+	if (top_win)
+		order[n++] = top_win;
+	for (i = 0; i < APP_COUNT; i++) {
+		if (gui_apps[i].win != top_win)
+			order[n++] = gui_apps[i].win;
+	}
+
+	for (i = 0; i < n; i++) {
+		struct window *w = order[i];
+
+		if (!w->visible)
+			continue;
+		if (x >= w->x && x < w->x + w->w && y >= w->y && y < w->y + w->h)
+			return w;
+	}
+
+	return 0;
+}
+
+static int point_in_close(const struct window *w, int x, int y)
+{
+	return x >= w->x + w->w - gui_scale_px(40) &&
+	       x < w->x + w->w - gui_scale_px(8) &&
+	       y >= w->y + gui_scale_px(4) &&
+	       y < w->y + gui_scale_px(24);
+}
+
+static int point_in_start_button(int x, int y)
+{
+	int h = (int)gfx_height();
+
+	return x >= TB_START_X && x < TB_START_X + TB_START_W &&
+	       y >= h - TASKBAR_H + gui_scale_px(4) &&
+	       y < h - gui_scale_px(4);
+}
+
+static int point_in_search(int x, int y)
+{
+	int h = (int)gfx_height();
+
+	return x >= TB_SEARCH_X && x < TB_SEARCH_X + TB_SEARCH_W &&
+	       y >= h - TASKBAR_H + gui_scale_px(8) &&
+	       y < h - TASKBAR_H + gui_scale_px(40);
+}
+
+static int taskbar_app_at(int x, int y)
+{
+	int h = (int)gfx_height();
+	int i;
+
+	if (y < h - TASKBAR_H + gui_scale_px(6) || y >= h - gui_scale_px(2))
+		return -1;
+
+	for (i = 0; i < APP_COUNT; i++) {
+		int ax = TB_PIN_X + i * TB_PIN_STEP;
+
+		if (x >= ax && x < ax + TB_PIN_W)
+			return i;
+	}
+
+	return -1;
+}
+
+static int desktop_icon_at(int x, int y)
+{
+	int i;
+
+	for (i = 0; i < APP_COUNT; i++) {
+		int iy = ICON_Y + i * ICON_TILE_H;
+
+		if (x >= ICON_X && x < ICON_X + ICON_TILE_W &&
+		    y >= iy && y < iy + ICON_TILE_H)
+			return i;
+	}
+
+	return -1;
+}
+
+int gui_start_tile_at(int x, int y)
+{
+	int h = (int)gfx_height();
+	int anim = gui_start_progress();
+	int top = h - TASKBAR_H - START_H - START_GAP +
+		      (100 - anim) * gui_scale_px(12) / 100;
+	int i;
+
+	for (i = 0; i < APP_COUNT + 1; i++) {
+		int col = i % START_COLS;
+		int row = i / START_COLS;
+		int tx = START_X + START_TILES_X + col * (START_TILE_W + START_TILE_GAP);
+		int ty = top + START_TILES_Y + row * (START_TILE_H + START_TILE_GAP);
+
+		if (x >= tx && x < tx + START_TILE_W &&
+		    y >= ty && y < ty + START_TILE_H)
+			return i;
+	}
+
+	return -1;
+}
+
+void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
+{
+	int nx;
+	int ny;
+	static u8 prev_buttons;
+
+	/*
+	 * The compositor paints device pixels now.  PS/2 delta counts are
+	 * already device pixels, so there is no logical-canvas division.
+	 */
+	nx = cursor_x + dx;
+	ny = cursor_y + dy;
+
+	if (nx < 0)
+		nx = 0;
+	if (ny < 0)
+		ny = 0;
+	if (nx > (int)gfx_width() - 1)
+		nx = (int)gfx_width() - 1;
+	if (ny > (int)gfx_height() - 1)
+		ny = (int)gfx_height() - 1;
+
+	cursor_x = nx;
+	cursor_y = ny;
+
+	if ((buttons & 1) && !(prev_buttons & 1)) {
+		int h = (int)gfx_height();
+
+		if (cursor_y >= h - TASKBAR_H) {
+			int app;
+
+			if (point_in_start_button(cursor_x, cursor_y)) {
+				gui_start_set_open(!gui_start_open);
+			} else if (point_in_search(cursor_x, cursor_y)) {
+				gui_start_set_open(1);
+			} else {
+				app = taskbar_app_at(cursor_x, cursor_y);
+				if (app >= 0)
+					gui_launch_app(app);
+				else if (cursor_x >= (int)gfx_width() -
+						     gui_scale_px(124))
+					gui_launch_app(3);
+				gui_start_set_open(0);
+			}
+			dragging = 0;
+			prev_buttons = buttons;
+			gui_mark_dirty();
+			return;
+		}
+
+		if (gui_start_open) {
+			int tile = gui_start_tile_at(cursor_x, cursor_y);
+
+			if (tile >= 0) {
+				if (tile < APP_COUNT)
+					gui_launch_app(tile);
+				else
+					cmd_poweroff();
+			}
+			gui_start_set_open(0);
+			prev_buttons = buttons;
+			gui_mark_dirty();
+			return;
+		}
+
+		{
+			int icon = desktop_icon_at(cursor_x, cursor_y);
+
+			if (icon >= 0) {
+				gui_launch_app(icon);
+				prev_buttons = buttons;
+				gui_mark_dirty();
+				return;
+			}
+		}
+
+		{
+			struct window *w = hit(cursor_x, cursor_y);
+
+			if (w) {
+				top_win = w;
+				if (point_in_close(w, cursor_x, cursor_y)) {
+					gui_window_close(w->app);
+				} else if (w->app == APP_SETTINGS &&
+					   gui_settings_click(cursor_x, cursor_y)) {
+					/* Settings control consumed the click. */
+				} else if (cursor_y < w->y + TITLE_H) {
+					dragging = 1;
+					drag_win = w;
+					drag_dx = cursor_x - w->x;
+					drag_dy = cursor_y - w->y;
+				}
+			}
+		}
+	} else if (!(buttons & 1)) {
+		dragging = 0;
+	}
+
+	if (dragging && drag_win) {
+		int max_y = (int)gfx_height() - TASKBAR_H - TITLE_H;
+
+		drag_win->x = cursor_x - drag_dx;
+		drag_win->y = cursor_y - drag_dy;
+		if (drag_win->y < 4)
+			drag_win->y = 4;
+		if (drag_win->y > max_y)
+			drag_win->y = max_y;
+		if (drag_win->x > (int)gfx_width() - 60)
+			drag_win->x = (int)gfx_width() - 60;
+		if (drag_win->x < -drag_win->w + 60)
+			drag_win->x = -drag_win->w + 60;
+	}
+
+	{
+		int hover = -1;
+		int zone = 0;
+
+		if (cursor_y >= (int)gfx_height() - TASKBAR_H) {
+			hover = taskbar_app_at(cursor_x, cursor_y);
+			zone = 2;
+		} else {
+			hover = desktop_icon_at(cursor_x, cursor_y);
+			zone = 1;
+		}
+		gui_hover_set(hover, hover >= 0 ? zone : 0);
+	}
+
+	prev_buttons = buttons;
+	gui_mark_dirty();
+}

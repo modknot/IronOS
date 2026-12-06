@@ -1,0 +1,74 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#include <asm/io.h>
+#include <asm/irq.h>
+#include <kernel/sched.h>
+#include <kernel/printk.h>
+#include <kernel/types.h>
+
+#define PIT_CHANNEL0 0x40
+#define PIT_COMMAND  0x43
+#define PIT_FREQUENCY 1193182
+
+#define HZ 1000
+
+volatile u64 jiffies;
+
+static void timer_interrupt(void)
+{
+	jiffies++;
+	sched_tick();
+	if (sched_needs_resched())
+		schedule();
+}
+
+void timer_init(void)
+{
+	u32 divisor = PIT_FREQUENCY / HZ;
+
+	irq_set_handler(IRQ_TIMER, timer_interrupt);
+
+	outb(0x36, PIT_COMMAND);
+	outb((u8)(divisor & 0xff), PIT_CHANNEL0);
+	outb((u8)((divisor >> 8) & 0xff), PIT_CHANNEL0);
+
+	irq_enable(IRQ_TIMER);
+}
+
+u64 get_jiffies(void)
+{
+	return jiffies;
+}
+
+unsigned int get_uptime_seconds(void)
+{
+	return (unsigned int)(jiffies / HZ);
+}
+
+/*
+ * Blocking delay that does not depend on interrupts.  PIT channel 2 is
+ * used in one-shot mode and its output bit is polled through port 0x61.
+ * Needed before the timer IRQ is unmasked.
+ */
+void timer_delay_ms(u32 ms)
+{
+	while (ms) {
+		u32 chunk = ms > 50 ? 50 : ms;
+		u32 divisor = (PIT_FREQUENCY / 1000) * chunk;
+		u8 port61;
+
+		if (divisor > 0xffff)
+			divisor = 0xffff;
+
+		outb(0xb0, PIT_COMMAND);	/* channel 2, mode 0, 16-bit */
+		outb((u8)(divisor & 0xff), 0x42);
+		outb((u8)((divisor >> 8) & 0xff), 0x42);
+
+		port61 = inb(0x61);
+		outb((u8)((port61 | 0x01) & ~0x02), 0x61);
+
+		while (!(inb(0x61) & 0x20))
+			;
+
+		ms -= chunk;
+	}
+}

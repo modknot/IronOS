@@ -1,0 +1,340 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#include <kernel/errno.h>
+#include <kernel/fs.h>
+#include <kernel/mm.h>
+#include <kernel/string.h>
+#include <kernel/types.h>
+
+static struct inode *dir_lookup(struct inode *dir, const char *name)
+{
+	if (!dir)
+		return NULL;
+
+	if (!strcmp(name, "."))
+		return dir;
+
+	if (!strcmp(name, ".."))
+		return dir->parent ? dir->parent : dir;
+
+	if (dir->ops && dir->ops->lookup)
+		return dir->ops->lookup(dir, name);
+
+	return ramfs_lookup(dir, name);
+}
+
+struct inode *vfs_lookup_child(struct inode *dir, const char *name)
+{
+	return dir_lookup(dir, name);
+}
+
+const char *vfs_basename(const char *path)
+{
+	const char *base = path;
+
+	while (*path) {
+		if (*path == '/')
+			base = path + 1;
+		path++;
+	}
+
+	return base;
+}
+
+static int split_path(const char *path, char *component, size_t size, const char **rest)
+{
+	size_t len = 0;
+
+	while (*path == '/')
+		path++;
+
+	if (!*path)
+		return 0;
+
+	while (*path && *path != '/') {
+		if (len + 1 >= size)
+			return -ENAMETOOLONG;
+		component[len++] = *path++;
+	}
+
+	component[len] = '\0';
+
+	while (*path == '/')
+		path++;
+
+	*rest = path;
+
+	return 1;
+}
+
+struct inode *vfs_lookup_path(const char *path, struct inode *cwd)
+{
+	struct inode *current = cwd ? cwd : ramfs_root();
+	const char *rest = path;
+	char component[NAME_MAX + 1];
+
+	if (!path)
+		return NULL;
+
+	if (path[0] == '/')
+		current = ramfs_root();
+
+	while (1) {
+		int ret = split_path(rest, component, sizeof(component), &rest);
+
+		if (ret < 0)
+			return NULL;
+		if (ret == 0)
+			break;
+
+		current = dir_lookup(current, component);
+		if (!current)
+			return NULL;
+	}
+
+	return current;
+}
+
+static int split_parent(const char *path, char *parent_path, char *name)
+{
+	const char *slash = strrchr(path, '/');
+	const char *base;
+
+	if (!slash) {
+		parent_path[0] = '\0';
+		strncpy(name, path, NAME_MAX);
+		name[NAME_MAX] = '\0';
+		return 0;
+	}
+
+	if (slash == path) {
+		parent_path[0] = '/';
+		parent_path[1] = '\0';
+	} else {
+		size_t len = (size_t)(slash - path);
+
+		if (len >= PATH_MAX)
+			return -ENAMETOOLONG;
+		memcpy(parent_path, path, len);
+		parent_path[len] = '\0';
+	}
+
+	base = slash + 1;
+	if (strlen(base) > NAME_MAX)
+		return -ENAMETOOLONG;
+
+	strcpy(name, base);
+
+	return 0;
+}
+
+int vfs_mkdir(struct inode *cwd, const char *path)
+{
+	char parent_path[PATH_MAX];
+	char name[NAME_MAX + 1];
+	struct inode *parent;
+	int ret;
+
+	ret = split_parent(path, parent_path, name);
+	if (ret < 0)
+		return ret;
+
+	parent = vfs_lookup_path(parent_path, cwd);
+	if (!parent)
+		return -ENOENT;
+	if (!S_ISDIR(parent->mode))
+		return -ENOTDIR;
+
+	/* Mounted filesystems implement mkdir themselves. */
+	if (parent->ops) {
+		if (!parent->ops->mkdir)
+			return -ENOSYS;
+		return parent->ops->mkdir(parent, name) ? 0 : -ENOMEM;
+	}
+
+	if (ramfs_lookup(parent, name))
+		return -EEXIST;
+
+	if (!ramfs_create(parent, name, S_IFDIR | 0755))
+		return -ENOMEM;
+
+	return 0;
+}
+
+struct inode *vfs_create_file(struct inode *cwd, const char *path)
+{
+	char parent_path[PATH_MAX];
+	char name[NAME_MAX + 1];
+	struct inode *parent;
+
+	if (split_parent(path, parent_path, name) < 0)
+		return NULL;
+
+	parent = vfs_lookup_path(parent_path, cwd);
+	if (!parent || !S_ISDIR(parent->mode))
+		return NULL;
+
+	if (parent->ops) {
+		if (parent->ops->create)
+			return parent->ops->create(parent, name);
+		return NULL;
+	}
+
+	return ramfs_create(parent, name, S_IFREG | 0644);
+}
+
+int vfs_unlink(struct inode *cwd, const char *path)
+{
+	char parent_path[PATH_MAX];
+	char name[NAME_MAX + 1];
+	struct inode *parent;
+	struct inode *target;
+	int ret;
+
+	ret = split_parent(path, parent_path, name);
+	if (ret < 0)
+		return ret;
+
+	parent = vfs_lookup_path(parent_path, cwd);
+	if (!parent)
+		return -ENOENT;
+	if (!S_ISDIR(parent->mode))
+		return -ENOTDIR;
+
+	if (parent->ops) {
+		if (parent->ops->unlink)
+			return parent->ops->unlink(parent, name);
+		return -ENOSYS;
+	}
+
+	target = ramfs_lookup(parent, name);
+	if (!target)
+		return -ENOENT;
+	if (S_ISDIR(target->mode))
+		return -EISDIR;
+
+	return ramfs_unlink(parent, name);
+}
+
+int vfs_readdir(struct inode *dir, int (*cb)(const char *name, void *arg),
+		void *arg)
+{
+	if (!dir)
+		return -EINVAL;
+	if (!S_ISDIR(dir->mode))
+		return -ENOTDIR;
+
+	if (dir->ops && dir->ops->readdir)
+		return dir->ops->readdir(dir, cb, arg);
+
+	return ramfs_readdir(dir, cb, arg);
+}
+
+int vfs_mount_dir(const char *name, struct inode *dir)
+{
+	struct inode *root = ramfs_root();
+	struct dentry *entry;
+
+	if (!root || !dir || !name || !name[0])
+		return -EINVAL;
+	if (!S_ISDIR(dir->mode))
+		return -ENOTDIR;
+	if (ramfs_lookup(root, name))
+		return -EEXIST;
+
+	entry = kzalloc(sizeof(*entry));
+	if (!entry)
+		return -ENOMEM;
+
+	strncpy(entry->name, name, NAME_MAX);
+	entry->name[NAME_MAX] = '\0';
+	entry->inode = dir;
+	entry->next = root->children;
+	root->children = entry;
+
+	return 0;
+}
+
+ssize_t vfs_read(struct inode *inode, void *buf, size_t count, u64 pos)
+{
+	if (!inode)
+		return -EINVAL;
+
+	if (inode->ops && inode->ops->read)
+		return inode->ops->read(inode, buf, count, pos);
+
+	return ramfs_read(inode, buf, count, pos);
+}
+
+ssize_t vfs_write(struct inode *inode, const void *buf, size_t count, u64 pos)
+{
+	if (!inode)
+		return -EINVAL;
+
+	if (inode->ops) {
+		if (inode->ops->write)
+			return inode->ops->write(inode, buf, count, pos);
+		return -ENOSYS;
+	}
+
+	return ramfs_write(inode, buf, count, pos);
+}
+
+int vfs_truncate(struct inode *inode, u64 size)
+{
+	if (!inode)
+		return -EINVAL;
+
+	if (inode->ops) {
+		if (inode->ops->truncate)
+			return inode->ops->truncate(inode, size);
+		return -ENOSYS;
+	}
+
+	return ramfs_truncate(inode, size);
+}
+
+const char *strerror(int err)
+{
+	switch (-err) {
+	case EPERM:
+		return "operation not permitted";
+	case ENOENT:
+		return "no such file or directory";
+	case EIO:
+		return "i/o error";
+	case EBADF:
+		return "bad file descriptor";
+	case ENOMEM:
+		return "out of memory";
+	case EACCES:
+		return "permission denied";
+	case EFAULT:
+		return "bad address";
+	case EBUSY:
+		return "device busy";
+	case EEXIST:
+		return "already exists";
+	case ENODEV:
+		return "no such device";
+	case ENOTDIR:
+		return "not a directory";
+	case EISDIR:
+		return "is a directory";
+	case EINVAL:
+		return "invalid argument";
+	case EFBIG:
+		return "file too large";
+	case ENOSPC:
+		return "no space left on device";
+	case EROFS:
+		return "read-only filesystem";
+	case ENAMETOOLONG:
+		return "name too long";
+	case ENOSYS:
+		return "not supported";
+	case ENOTEMPTY:
+		return "directory not empty";
+	default:
+		return "unknown error";
+	}
+}

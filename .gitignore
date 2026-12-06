@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0
+# IronOS build output
+/build/
+/ironos
+*.o
+*.a
+*.efi
+*.img
+
+# QEMU and the font probes live here; none of it is source
+/tools/qemu/
+/tools/*.exe
+/tools/*.pdb

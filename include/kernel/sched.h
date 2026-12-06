@@ -1,0 +1,62 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef _IRONOS_SCHED_H
+#define _IRONOS_SCHED_H
+
+#include <kernel/types.h>
+
+#define TASK_NAME_LEN 16
+#define TASK_SLICE_TICKS 10
+
+#define TASK_FLAG_USER 1
+
+enum task_state {
+	TASK_RUNNING = 0,
+	TASK_READY,
+	TASK_SLEEPING,
+	TASK_DEAD,
+};
+
+struct task {
+	u32 pid;
+	u32 state;
+	u32 flags;
+	u32 ticks;		/* remaining slice, in timer ticks */
+	u64 sleep_until;	/* jiffies deadline when sleeping */
+	u64 kernel_rsp;		/* saved kernel stack pointer */
+	u64 stack_base;		/* allocated stack base, 0 for the boot task */
+	u64 kstack_top;		/* TSS.rsp0 while this task runs in ring 3 */
+	u64 cr3;		/* user page table, 0 for a kernel task */
+	u64 user_entry;
+	u64 user_stack;
+	u64 user_code_phys;
+	u64 user_stack_phys;
+	void (*fn)(void);	/* kernel thread entry point */
+	void (*release)(struct task *);
+	char name[TASK_NAME_LEN];
+	struct task *next;	/* ready queue link */
+	struct task *all_next;	/* global task list link */
+	int stack_slot;		/* static kernel stack pool slot, -1 for the boot task */
+	char *io_buf;		/* per-task syscall write buffer */
+};
+
+void sched_init(void);
+struct task *task_create(void (*fn)(void), const char *name);
+struct task *task_create_user(u64 cr3, u64 entry, u64 stack,
+			      u64 code_phys, u64 stack_phys,
+			      void (*release)(struct task *),
+			      const char *name);
+void schedule(void);
+void task_yield(void);
+void task_sleep_ms(u32 ms);
+void task_exit(void);
+
+struct task *task_current(void);
+struct task *task_first(void);
+struct task *task_next(struct task *t);
+
+void sched_tick(void);
+int sched_needs_resched(void);
+
+void sched_demo_start(void);
+
+#endif /* _IRONOS_SCHED_H */

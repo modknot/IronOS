@@ -1,0 +1,57 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef _IRONOS_SHELL_INTERNAL_H
+#define _IRONOS_SHELL_INTERNAL_H
+
+#include <kernel/fs.h>
+#include <kernel/types.h>
+
+#define SHELL_LINE_MAX 256
+#define SHELL_ARG_MAX 16
+
+extern struct inode *shell_cwd;
+
+void path_of(struct inode *inode, char *buf, size_t size);
+int shell_parse_uint(const char *s, u32 *out);
+u32 shell_join_args(int argc, char **argv, int first, char *buf, u32 size);
+
+void cmd_help(void);
+void cmd_uname(void);
+void cmd_pwd(struct inode *cwd);
+void cmd_cd(struct inode *cwd, int argc, char **argv);
+void cmd_ls(struct inode *cwd, int argc, char **argv);
+void cmd_cat(struct inode *cwd, int argc, char **argv);
+void cmd_echo(struct inode *cwd, int argc, char **argv);
+void cmd_mkdir(struct inode *cwd, int argc, char **argv);
+void cmd_touch(struct inode *cwd, int argc, char **argv);
+void cmd_rm(struct inode *cwd, int argc, char **argv);
+void cmd_stat(struct inode *cwd, int argc, char **argv);
+void cmd_free(void);
+void cmd_uptime(void);
+void cmd_date(void);
+void cmd_vmm(void);
+void cmd_disk(void);
+void cmd_fatls(void);
+void cmd_fatcat(struct inode *cwd, int argc, char **argv);
+void cmd_fatput(int argc, char **argv);
+void cmd_fatfs(void);
+void cmd_ntfsw(void);
+void cmd_settings(int argc, char **argv);
+void cmd_persist(void);
+void cmd_log(void);
+void cmd_pdata(int argc, char **argv);
+void cmd_bootinfo(void);
+void cmd_user(int argc, char **argv);
+void cmd_ps(void);
+void cmd_hda(void);
+void cmd_beep(int argc, char **argv);
+void cmd_net(void);
+void cmd_route(int argc, char **argv);
+void cmd_ping(int argc, char **argv);
+void cmd_udp(int argc, char **argv);
+void cmd_dhcp(int argc, char **argv);
+void cmd_tcp(int argc, char **argv);
+void cmd_dns(int argc, char **argv);
+void cmd_poweroff(void);
+void cmd_reboot(void);
+
+#endif /* _IRONOS_SHELL_INTERNAL_H */
