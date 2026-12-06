@@ -28,8 +28,8 @@ For the UEFI build you also need `x86_64-unknown-uefi`.
 make
 ```
 
-On Windows the Makefile expects zig at `D:/tools/zig/zig.exe`; override it
-if yours lives somewhere else:
+On Windows the Makefile uses `zig` from `PATH`; point `ZIG` at your own
+copy if it lives somewhere else:
 
 ```
 mingw32-make ZIG=<path-to-zig.exe>
@@ -181,8 +181,8 @@ FAT32 uses a 16 MiB image on the second IDE disk:
 
 ```
 qemu-system-x86_64 -machine q35 -m 256M ... \
-  -drive file=fat:rw:D:/ironos/build/uefi/esp,format=raw,if=ide,index=0 \
-  -drive file=D:/ironos/build/disk.img,format=raw,if=ide,index=1 ...
+  -drive file=fat:rw:build/uefi/esp,format=raw,if=ide,index=0 \
+  -drive file=build/disk.img,format=raw,if=ide,index=1 ...
 ```
 
 The boot stick has to stay on index 0, or the volume that mounts is the

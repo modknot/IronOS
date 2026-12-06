@@ -11,13 +11,13 @@ NAME		= IronOS
 ARCH		?= x86
 
 ifeq ($(OS),Windows_NT)
-ZIG		?= D:/tools/zig/zig.exe
+ZIG		?= zig
 RUSTC		?= rustc
 CC		:= $(ZIG) cc -target x86_64-freestanding-none
 LD		:= $(ZIG) cc -target x86_64-freestanding-none
 PLATFORM_CFLAGS	:= -mno-80387
 PLATFORM_LDFLAGS :=
-QEMU		?= D:/ironos/tools/qemu/qemu-system-x86_64.exe
+QEMU		?= qemu-system-x86_64
 else
 ZIG		?= zig
 RUSTC		?= rustc

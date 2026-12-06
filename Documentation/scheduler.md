@@ -114,16 +114,16 @@ the row loop writes pixels one at a time.
 ## Recovery pointer
 
 ```
-cd D:\ironos
-mingw32-make ZIG=D:/tools/zig/z2/zig-windows-x86_64-0.13.0/zig.exe uefi
+cd <repo>
+mingw32-make ZIG=<path-to-zig.exe> uefi
 ```
 
 QEMU UEFI:
 
 ```
 qemu-system-x86_64 -machine q35 -m 256M ^
-  -drive if=pflash,format=raw,readonly=on,file=D:/ironos/tools/qemu/share/edk2-x86_64-code.fd ^
-  -drive file=fat:rw:D:/ironos/build/uefi/esp,format=raw ^
+  -drive if=pflash,format=raw,readonly=on,file=<path-to-edk2-x86_64-code.fd> ^
+  -drive file=fat:rw:build/uefi/esp,format=raw ^
   -device VGA,id=vga0 -display none ^
   -serial tcp:127.0.0.1:5555,server=on,wait=on -no-reboot
 ```
