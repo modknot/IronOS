@@ -1,0 +1,94 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  uefi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qemu-system-x86 ovmf imagemagick
+          rustup target add x86_64-unknown-none x86_64-unknown-uefi
+
+      - name: Zig
+        run: |
+          curl -fsSL -o /tmp/zig.tar.xz \
+            https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz
+          tar -C /tmp -xf /tmp/zig.tar.xz
+          echo "/tmp/zig-linux-x86_64-0.13.0" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: make uefi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ironos-uefi
+          path: |
+            build/uefi/BOOTX64.EFI
+            build/uefi/SETUP.EFI
+            build/uefi/esp/EFI/BOOT/BOOTX64.EFI
+          if-no-files-found: error
+
+      - name: Build test image
+        run: |
+          make clean
+          make uefi UEFI_EXTRA_CFLAGS=-DIRONOS_CI_AUTOTERM
+
+      - name: Smoke and key injection
+        run: bash scripts/ci-smoke.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ironos-test
+          path: |
+            build/ci/serial.log
+            build/ci/desktop.png
+          if-no-files-found: warn
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [uefi]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package
+        run: |
+          tag="${{ github.ref_name }}"
+          mkdir -p pkg/esp/EFI/BOOT
+          cp artifacts/ironos-uefi/BOOTX64.EFI pkg/esp/EFI/BOOT/
+          cp artifacts/ironos-uefi/SETUP.EFI pkg/
+          cp artifacts/ironos-test/desktop.png pkg/ 2>/dev/null || true
+          cp LICENSE pkg/ 2>/dev/null || true
+          printf '%s\n' \
+            "IronOS UEFI image." \
+            "" \
+            "esp/EFI/BOOT/BOOTX64.EFI  boot this from a FAT32 partition or stick" \
+            "SETUP.EFI                 installer / setup payload" \
+            "desktop.png               screenshot from the CI run" \
+            "" \
+            "QEMU, UEFI firmware and the toolchain are not bundled." \
+            > pkg/README.txt
+          (cd pkg && zip -r "$GITHUB_WORKSPACE/IronOS-${tag}.zip" .)
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: IronOS-${{ github.ref_name }}.zip

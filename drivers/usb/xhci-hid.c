@@ -269,6 +269,9 @@ static char keycode_to_ascii(u8 code, u8 mods)
 		return shift ? shifted[code - 0x1e] : digits[code - 0x1e];
 	}
 
+	if (code >= 0x59 && code <= 0x61)
+		return (char)('1' + (code - 0x59));
+
 	switch (code) {
 	case 0x28:
 		return '\n';
@@ -298,6 +301,20 @@ static char keycode_to_ascii(u8 code, u8 mods)
 		return shift ? '>' : '.';
 	case 0x38:
 		return shift ? '?' : '/';
+	case 0x54:
+		return '/';
+	case 0x55:
+		return '*';
+	case 0x56:
+		return '-';
+	case 0x57:
+		return '+';
+	case 0x58:
+		return '\n';
+	case 0x62:
+		return '0';
+	case 0x63:
+		return '.';
 	default:
 		return 0;
 	}

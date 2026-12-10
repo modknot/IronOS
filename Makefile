@@ -58,6 +58,7 @@ obj-y := \
 	kernel/sched/sched-demo.o \
 	kernel/syscall.o \
 	kernel/proc/user.o \
+	user/user_prog.o \
 	kernel/persist/settings.o \
 	kernel/persist/log.o \
 	kernel/persist/data.o \
@@ -65,9 +66,11 @@ obj-y := \
 	kernel/font/font-ttf.o \
 	kernel/font/font-raster.o \
 	kernel/font/font.o \
+	assets/fonts/fonts.o \
 	kernel/gui/gui.o \
 	kernel/gui/gui-anim.o \
 	kernel/gui/gui-material.o \
+	kernel/gui/gui-state.o \
 	kernel/gui/gui-wm.o \
 	kernel/gui/gui-input.o \
 	kernel/gui/gui-draw.o \
@@ -79,6 +82,7 @@ obj-y := \
 	kernel/gui/gui-panel-files.o \
 	kernel/gui/gui-panel-network.o \
 	kernel/gui/gui-panel-clock.o \
+	kernel/gui/gui-panel-settings.o \
 	kernel/gui/wallpaper.o \
 	lib/string.o \
 	lib/vsprintf.o \
@@ -286,6 +290,7 @@ SETUP_IMAGE := build/uefi/SETUP.EFI
 UEFI_ESP := build/uefi/esp/EFI/BOOT
 UEFI_CFLAGS := -target x86_64-uefi -ffreestanding -nostdlib -std=gnu11 -O2 \
 	       -fno-stack-protector -mno-red-zone -Iinclude -Iarch/$(ARCH)/include
+UEFI_CFLAGS += $(UEFI_EXTRA_CFLAGS)
 
 uefi: $(UEFI_IMAGE) $(BOOTMGR_IMAGE) $(SETUP_IMAGE)
 

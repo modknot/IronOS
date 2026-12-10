@@ -100,6 +100,10 @@ void uefi_kernel_main(void)
 	persist_boot_mark();
 
 	sti();
+#ifdef IRONOS_CI_AUTOTERM
+	/* CI builds only: keys reach the shell without a click. */
+	gui_launch_app(0);
+#endif
 	gui_run();
 }
 

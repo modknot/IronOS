@@ -24,6 +24,9 @@ For the UEFI build you also need `x86_64-unknown-uefi`.
 
 ## Build and run (Multiboot / BIOS)
 
+This target links, but the image does not boot: QEMU exits within a second
+with nothing on COM1. Use the UEFI build below.
+
 ```
 make
 ```
@@ -92,6 +95,22 @@ sized from the firmware memory map rather than a fixed 4 GiB window, which
 is why a 6 GiB guest reports `total memory: 6093 MiB` and `Pages:
 2097152` in `free`.
 
+## CI
+
+`.github/workflows/build.yml` builds and boots the image on every push. It needs
+no local QEMU, EDK2 firmware or toolchain:
+
+- **uefi** — `make uefi`, uploads `BOOTX64.EFI` and `SETUP.EFI`, then rebuilds
+  with `-DIRONOS_CI_AUTOTERM` (terminal opens on boot), boots the staged ESP
+  under OVMF, captures a screenshot, injects every shifted symbol and the
+  numeric keypad through the QEMU monitor, and requires the exact echo on COM1.
+  Any panic/#PF/#GP fails the run.
+- **release** — on a `v*` tag, publishes `IronOS-<tag>.zip` with the EFI image,
+  the screenshot and `LICENSE`.
+
+Download the artefacts under Actions, or the zip from Releases. Nothing in
+the build is stored in the repository.
+
 ## Booting from a USB stick
 
 Firmware looks for `\EFI\BOOT\BOOTX64.EFI` on the first FAT partition, so
@@ -120,6 +139,13 @@ usual enumeration: Enable Slot, Address Device, GET DESCRIPTOR for device,
 configuration and HID report, SET_CONFIGURATION, SET_PROTOCOL (boot),
 Configure Endpoint on the interrupt IN endpoint. The eight-byte boot report
 goes into the same keyboard ring buffer the shell already reads.
+
+The PS/2 path keeps shift, caps and NumLock state, swallows the E0 prefix
+and Pause/Break's E1 sequence, maps keypad Enter and keypad `/` from their
+E0 forms, and turns 0x47-0x53 into digits and operators while NumLock is
+on. HID keycodes 0x59-0x63, 0x54-0x58 cover the same keypad block.
+`keyboard_selftest()` runs at boot and prints `kbd: selftest ok` only when
+every shifted symbol and every keypad character has a reachable entry.
 
 After enumeration the driver enables the local APIC, programs one MSI-X
 vector (0x40), sets IMAN.IP/IE and USBCMD.INTE, and events arrive as
