@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <asm/io.h>
 #include <kernel/hda.h>
+#include <kernel/mm.h>
 #include <kernel/printk.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
@@ -100,6 +101,12 @@ int hda_init(void)
 	/* Memory space and bus mastering are needed for CORB/RIRB and BDL. */
 	pci_write32(bus, dev, func, 0x04,
 		    pci_read32(bus, dev, func, 0x04) | 0x6);
+
+	if (kernel_map_mmio(bar, 0x4000) != 0) {
+		printk("hda: bar %llx has no mapping window\n",
+		       (unsigned long long)bar);
+		return -1;
+	}
 
 	hda_mmio = (volatile u8 *)(uintptr_t)bar;
 	gcap = hda_read32(HDA_GCAP);

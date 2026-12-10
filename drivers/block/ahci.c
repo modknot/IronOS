@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <kernel/block.h>
+#include <kernel/mm.h>
 #include <kernel/printk.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
@@ -79,6 +80,12 @@ int block_init(void)
 	bar = find_ahci(&bus, &dev, &func);
 	if (!bar) {
 		printk("ahci: controller not found\n");
+		return -1;
+	}
+
+	if (kernel_map_mmio(bar, 0x2000) != 0) {
+		printk("ahci: bar %llx has no mapping window\n",
+		       (unsigned long long)bar);
 		return -1;
 	}
 

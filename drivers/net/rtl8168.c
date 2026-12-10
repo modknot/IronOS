@@ -90,6 +90,11 @@ static void rtl_enable_pci(void)
 		base = (u64)(bar & ~0xfu);
 	}
 
+	if (kernel_map_mmio(base, 0x100) != 0) {
+		rtl_mmio = 0;
+		return;
+	}
+
 	rtl_mmio = (volatile u8 *)(uintptr_t)base;
 }
 

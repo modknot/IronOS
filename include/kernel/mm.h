@@ -51,14 +51,20 @@ u64 rust_mm_init(const struct bootmem_region *regions, u32 nr_regions,
 		 u64 kernel_start, u64 kernel_end, u64 max_addr);
 u64 rust_alloc_pages(u32 count);
 void rust_mm_reserve_pages(u64 addr, u32 count);
+
+/*
+ * Above 64 GiB the identity map stops, so a device BAR handed out there has
+ * to be mapped before the first register read. Cached attributes would make
+ * the reads return stale data, so the window is mapped PWT+PCD.
+ */
+int kernel_map_mmio(u64 phys, u64 size);
 void rust_free_pages(u64 addr, u32 count);
 u64 rust_total_pages(void);
 u64 rust_free_pages_count(void);
 u64 rust_total_memory_bytes(void);
 u64 rust_free_memory_bytes(void);
 
-void rust_slab_init(void);
-void *rust_kmalloc(size_t size);
+void rust_slab_init(void);void *rust_kmalloc(size_t size);
 void *rust_kzalloc(size_t size);
 void *rust_krealloc(const void *ptr, size_t size);
 void rust_kfree(const void *ptr);

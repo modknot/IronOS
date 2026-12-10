@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
 #include <asm/io.h>
+#include <kernel/mm.h>
 #include <kernel/printk.h>
 #include <kernel/types.h>
 #include <kernel/usb.h>
@@ -267,6 +268,11 @@ int xhci_init(void)
 	bar = find_xhci();
 	if (!bar) {
 		printk("xhci: controller not found\n");
+		return -1;
+	}
+	if (kernel_map_mmio(bar, 0x4000) != 0) {
+		printk("xhci: bar 0x%llx has no mapping window\n",
+		       (unsigned long long)bar);
 		return -1;
 	}
 
