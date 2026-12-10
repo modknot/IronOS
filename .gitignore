@@ -11,3 +11,6 @@
 /tools/qemu/
 /tools/*.exe
 /tools/*.pdb
+
+# Local launcher
+/run.bat
