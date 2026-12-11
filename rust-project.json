@@ -1,0 +1,11 @@
+{
+  "crates": [
+    {
+      "root_module": "rust/kernel/src/lib.rs",
+      "edition": "2021",
+      "deps": [],
+      "target": "x86_64-unknown-none",
+      "is_workspace_member": true
+    }
+  ]
+}

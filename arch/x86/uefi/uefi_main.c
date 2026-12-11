@@ -100,15 +100,6 @@ typedef struct {
 } GOP;
 
 typedef struct {
-	u32 Type;
-	u32 Pad;
-	u64 PhysicalStart;
-	u64 VirtualStart;
-	u64 NumberOfPages;
-	u64 Attribute;
-} MEM_DESC;
-
-typedef struct {
 	u32 Revision;
 	u32 pad0;
 	EFI_HANDLE ParentHandle;
@@ -315,17 +306,13 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, SYSTEM_TABLE *st)
 		cli();
 
 		{
-			u8 *p;
-			u32 entries = 0;
+			int entries = rust_bootmem_parse_uefi(map_buf, map_size,
+							 desc_size);
 
-			bootmem_reset();
-			for (p = map_buf; p < map_buf + map_size; p += desc_size) {
-				MEM_DESC *d = (MEM_DESC *)p;
-
-				entries++;
-				if (d->Type == 7)
-					bootmem_add_region(d->PhysicalStart,
-							   d->NumberOfPages << 12);
+			if (entries < 0) {
+				serial_puts("memory map parse failed\r\n");
+				for (;;)
+					;
 			}
 			serial_puts("memmap entries=");
 			serial_hex(entries);
