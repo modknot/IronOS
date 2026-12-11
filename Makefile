@@ -43,7 +43,6 @@ obj-y := \
 	arch/x86/kernel/setup.o \
 	arch/x86/kernel/entry.o \
 	arch/x86/kernel/traps.o \
-	arch/x86/kernel/pagetable.o \
 	arch/x86/kernel/irq.o \
 	arch/x86/kernel/sched.o \
 	kernel/printk.o \
@@ -125,7 +124,6 @@ obj-y := \
 	net/udp.o \
 	net/tcp.o \
 	net/dns.o \
-	mm/bootmem.o \
 	fs/vfs.o \
 	fs/ramfs/ramfs.o \
 	fs/persist/wal.o \
@@ -184,7 +182,6 @@ UEFI_C_SRCS := \
 	arch/x86/uefi/uefi-console.c \
 	arch/x86/kernel/setup.c \
 	arch/x86/kernel/traps.c \
-	arch/x86/kernel/pagetable.c \
 	arch/x86/kernel/irq.c \
 	kernel/printk.c \
 	kernel/panic.c \
@@ -263,7 +260,6 @@ UEFI_C_SRCS := \
 	net/udp.c \
 	net/tcp.c \
 	net/dns.c \
-	mm/bootmem.c \
 	fs/vfs.c \
 	fs/ramfs/ramfs.c \
 	fs/persist/wal.c \

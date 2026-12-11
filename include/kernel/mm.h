@@ -42,13 +42,12 @@ extern u64 kernel_image_start;
 extern u64 kernel_image_end;
 
 /*
- * The allocators themselves live in rust/kernel/src/mm.rs.  The helpers
- * below are the C-side entry points; every address and page number is a
- * 64-bit value, so nothing is truncated by the UEFI target's 32-bit
- * `unsigned long`.
+ * Memory management lives in the Rust kernel crate. These C ABI entry
+ * points keep existing C callers intact across the UEFI and Multiboot paths.
  */
 u64 rust_mm_init(const struct bootmem_region *regions, u32 nr_regions,
 		 u64 kernel_start, u64 kernel_end, u64 max_addr);
+int rust_bootmem_parse_uefi(const void *map, u64 map_size, u64 desc_size);
 u64 rust_alloc_pages(u32 count);
 void rust_mm_reserve_pages(u64 addr, u32 count);
 
@@ -58,23 +57,28 @@ void rust_mm_reserve_pages(u64 addr, u32 count);
  * the reads return stale data, so the window is mapped PWT+PCD.
  */
 int kernel_map_mmio(u64 phys, u64 size);
+void kernel_pagetable_init(void);
+u64 kernel_pagetable_cr3(void);
+void kernel_pagetable_reserve(void);
 void rust_free_pages(u64 addr, u32 count);
 u64 rust_total_pages(void);
 u64 rust_free_pages_count(void);
 u64 rust_total_memory_bytes(void);
 u64 rust_free_memory_bytes(void);
 
-void rust_slab_init(void);void *rust_kmalloc(size_t size);
+void rust_slab_init(void);
+void *rust_kmalloc(size_t size);
 void *rust_kzalloc(size_t size);
 void *rust_krealloc(const void *ptr, size_t size);
 void rust_kfree(const void *ptr);
 u32 rust_slab_stats(struct slab_stat *out, u32 max);
 void slab_print_stats(void);
 
-static __always_inline void page_alloc_init(void)
+static __always_inline u64 page_alloc_init(void)
 {
-	rust_mm_init(bootmem.regions, bootmem.nr_regions,
-		     kernel_image_start, kernel_image_end, bootmem.max_addr);
+	return rust_mm_init(bootmem.regions, bootmem.nr_regions,
+			    kernel_image_start, kernel_image_end,
+			    bootmem.max_addr);
 }
 
 static __always_inline u64 alloc_pages(u32 count)

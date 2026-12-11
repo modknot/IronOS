@@ -23,7 +23,6 @@
 #include "uefi-console.h"
 
 void setup_arch(void);
-void kernel_pagetable_init(void);
 void timer_init(void);
 void keyboard_init(void);
 void ps2_mouse_init(void);
@@ -43,8 +42,8 @@ void uefi_kernel_main(void)
 	printk("firmware is gone, kernel is running\n");
 
 	kernel_pagetable_init();
-	page_alloc_init();
-	extern void kernel_pagetable_reserve(void);
+	if (!page_alloc_init())
+		panic("physical page allocator initialization failed");
 	kernel_pagetable_reserve();
 	if (kernel_image_end > kernel_image_start)
 		rust_mm_reserve_pages(kernel_image_start,

@@ -6,8 +6,10 @@
 #![allow(dead_code)]
 
 mod allocator;
+mod bootmem;
 mod mm;
 mod string;
+mod sync;
 mod vmm;
 
 use core::panic::PanicInfo;
@@ -65,6 +67,57 @@ pub extern "C" fn rust_alloc_selftest() -> i32 {
 
     if text.len() == 0 {
         return -1;
+    }
+
+    unsafe {
+        let zeroed = mm::rust_kzalloc(257);
+        if zeroed.is_null() {
+            return -1;
+        }
+        for i in 0..257 {
+            if *zeroed.add(i) != 0 {
+                mm::rust_kfree(zeroed);
+                return -1;
+            }
+        }
+        mm::rust_kfree(zeroed);
+
+        let original = mm::rust_kmalloc(100);
+        if original.is_null() {
+            return -1;
+        }
+        for i in 0..100 {
+            *original.add(i) = i as u8;
+        }
+        let grown = mm::rust_krealloc(original, 8192);
+        if grown.is_null() {
+            mm::rust_kfree(original);
+            return -1;
+        }
+        for i in 0..100 {
+            if *grown.add(i) != i as u8 {
+                mm::rust_kfree(grown);
+                return -1;
+            }
+        }
+        mm::rust_kfree(grown);
+
+        let aligned = mm::rust_alloc_aligned(64, 4096);
+        if aligned.is_null() || aligned as usize & 4095 != 0 {
+            mm::rust_kfree(aligned);
+            return -1;
+        }
+        mm::rust_kfree(aligned);
+
+        let free_before = mm::rust_free_pages_count();
+        let pages = mm::rust_alloc_pages(2);
+        if pages == 0 {
+            return -1;
+        }
+        mm::rust_free_pages(pages, 2);
+        if mm::rust_free_pages_count() != free_before {
+            return -1;
+        }
     }
 
     0

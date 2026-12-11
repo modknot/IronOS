@@ -19,13 +19,11 @@ extern char __bss_start[];
 extern char __bss_end[];
 
 void shell_init(void);
-void kernel_pagetable_init(void);
 void xhci_irq_setup(void);
 void shell_run(void);
 void usb_probe(void);
 int xhci_init(void);
 
-extern u64 multiboot_info_addr;
 extern u64 kernel_image_start;
 extern u64 kernel_image_end;
 
@@ -46,7 +44,6 @@ void kernel_main(u64 magic, u64 info)
 	if (magic != MULTIBOOT_BOOTLOADER_MAGIC)
 		panic("bad multiboot magic 0x%llx", (unsigned long long)magic);
 
-	multiboot_info_addr = info;
 	printk("multiboot info at 0x%llx\n", (unsigned long long)info);
 
 	kernel_image_start = 0x100000;
@@ -54,7 +51,9 @@ void kernel_main(u64 magic, u64 info)
 
 	bootmem_parse(info);
 	kernel_pagetable_init();
-	page_alloc_init();
+	if (!page_alloc_init())
+		panic("physical page allocator initialization failed");
+	kernel_pagetable_reserve();
 	slab_init();
 
 	setup_arch();

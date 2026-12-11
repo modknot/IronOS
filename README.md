@@ -10,6 +10,12 @@ The code here does not link against another kernel. The boot path, the
 memory management, the scheduler, the file systems and the shell are all in
 this tree.
 
+## Rust editor support
+
+The kernel Rust crate is built directly with `rustc`, not Cargo. The root
+`rust-project.json` describes it to rust-analyzer; open the repository root in
+your editor so the analyzer can discover that project.
+
 ## Requirements
 
 - x86-64 machine, or QEMU (`qemu-system-x86_64`)
@@ -89,11 +95,17 @@ The Rust crate is built for `x86_64-unknown-uefi` and linked into the same
 PE, so the page allocator, slab, global allocator, growable string and
 sysinfo formatting all run there too.
 
+The memory-management implementation is Rust: boot-region parsing for
+Multiboot and UEFI, physical page allocation, slab and page-backed heap
+allocation, the global allocator, and kernel/process page tables. C and
+assembly retain the firmware and boot entry points and call the Rust routines
+through the existing C ABI. Physical allocations stay within the 64 GiB
+identity-mapped RAM window; high MMIO ranges are mapped separately.
+
 Nothing in the kernel is 32-bit. Pointers, `unsigned long`, page frame
 numbers and allocator statistics are all eight bytes. The page bitmap is
-sized from the firmware memory map rather than a fixed 4 GiB window, which
-is why a 6 GiB guest reports `total memory: 6093 MiB` and `Pages:
-2097152` in `free`.
+sized from the usable memory map, which is why a 6 GiB guest reports
+`total memory: 6093 MiB` and `Pages: 2097152` in `free`.
 
 ## CI
 

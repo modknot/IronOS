@@ -1,28 +1,29 @@
 // SPDX-License-Identifier: GPL-2.0
-// Page bitmap sized from the firmware memory map and carved out of usable
-// RAM. Frame numbers are u64, so no 4 GiB ceiling and no reliance on the
-// 32-bit unsigned long of the UEFI target. The slab serves
-// kmalloc/kzalloc/krealloc/kfree with a 16-byte header per object.
 
+use crate::sync::SpinLock;
 use core::cmp::min;
 
 const PAGE_SHIFT: u32 = 12;
 const PAGE_SIZE: u64 = 1 << PAGE_SHIFT;
 const PAGES_PER_WORD: u64 = 64;
-const LOW_RESERVED: u64 = 0x100000;
+const LOW_RESERVED: u64 = 0x10_0000;
+const DIRECT_MAP_LIMIT: u64 = 0x10_0000_0000;
 
-const NR_CACHES: usize = 9;
-const CACHE_SIZES: [u32; NR_CACHES] = [16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
-const HEADER_SIZE: u64 = 16;
-const KMALLOC_MAGIC: u32 = 0x4b4d414c; /* "KMAL" */
+const NR_CACHES: usize = 7;
+const CACHE_SIZES: [u32; NR_CACHES] = [64, 128, 256, 512, 1024, 2048, 4096];
+const HEADER_SIZE: usize = 32;
+const KMALLOC_MAGIC: u32 = 0x4b4d_414c;
+const LARGE_ALLOCATION: u32 = u32::MAX;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Region {
     pub start: u64,
     pub end: u64,
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct SlabStat {
     pub size: u32,
     pub objects: u32,
@@ -35,14 +36,114 @@ struct BlockHeader {
     magic: u32,
     cache: u32,
     requested: u64,
+    base: u64,
+    pages: u64,
 }
 
 struct PageAllocator {
     bitmap: *mut u64,
+    reserved: *mut u64,
     words: u64,
     max_pfn: u64,
     free_pfn: u64,
     total_bytes: u64,
+}
+
+unsafe impl Send for PageAllocator {}
+
+impl PageAllocator {
+    const fn new() -> Self {
+        Self {
+            bitmap: core::ptr::null_mut(),
+            reserved: core::ptr::null_mut(),
+            words: 0,
+            max_pfn: 0,
+            free_pfn: 0,
+            total_bytes: 0,
+        }
+    }
+
+    unsafe fn used(&self, pfn: u64) -> bool {
+        let word = pfn / PAGES_PER_WORD;
+        let bit = pfn % PAGES_PER_WORD;
+        (*self.bitmap.add(word as usize) >> bit) & 1 != 0
+    }
+
+    unsafe fn is_reserved(&self, pfn: u64) -> bool {
+        let word = pfn / PAGES_PER_WORD;
+        let bit = pfn % PAGES_PER_WORD;
+        (*self.reserved.add(word as usize) >> bit) & 1 != 0
+    }
+
+    unsafe fn set_used(&mut self, pfn: u64, used: bool) {
+        let word = pfn / PAGES_PER_WORD;
+        let bit = pfn % PAGES_PER_WORD;
+        let mask = 1u64 << bit;
+        let entry = self.bitmap.add(word as usize);
+        if used {
+            *entry |= mask;
+        } else {
+            *entry &= !mask;
+        }
+    }
+
+    unsafe fn set_reserved(&mut self, pfn: u64, reserved: bool) {
+        let word = pfn / PAGES_PER_WORD;
+        let bit = pfn % PAGES_PER_WORD;
+        let mask = 1u64 << bit;
+        let entry = self.reserved.add(word as usize);
+        if reserved {
+            *entry |= mask;
+        } else {
+            *entry &= !mask;
+        }
+    }
+
+    unsafe fn free_region(&mut self, start: u64, end: u64) {
+        if end <= start {
+            return;
+        }
+        let first = start / PAGE_SIZE + u64::from(start % PAGE_SIZE != 0);
+        let last = min(end / PAGE_SIZE, self.max_pfn);
+        let mut pfn = first;
+        while pfn < last {
+            self.set_used(pfn, false);
+            self.set_reserved(pfn, false);
+            pfn += 1;
+        }
+    }
+
+    unsafe fn reserve_range(&mut self, start: u64, end: u64) {
+        if end <= start {
+            return;
+        }
+        let first = start / PAGE_SIZE;
+        let last = min(
+            end / PAGE_SIZE + u64::from(end % PAGE_SIZE != 0),
+            self.max_pfn,
+        );
+        let mut pfn = first;
+        while pfn < last {
+            if !self.used(pfn) {
+                self.free_pfn = self.free_pfn.saturating_sub(1);
+            }
+            self.set_used(pfn, true);
+            self.set_reserved(pfn, true);
+            pfn += 1;
+        }
+    }
+
+    unsafe fn free_count(&self) -> u64 {
+        let mut count = 0u64;
+        let mut pfn = 0u64;
+        while pfn < self.max_pfn {
+            if !self.used(pfn) {
+                count += 1;
+            }
+            pfn += 1;
+        }
+        count
+    }
 }
 
 struct Cache {
@@ -53,106 +154,105 @@ struct Cache {
     slabs: u64,
 }
 
-const EMPTY_CACHE: Cache = Cache {
-    size: 0,
-    per_slab: 0,
-    free_list: core::ptr::null_mut(),
-    allocated: 0,
-    slabs: 0,
-};
+unsafe impl Send for Cache {}
 
-static mut PAGE_ALLOC: PageAllocator = PageAllocator {
-    bitmap: core::ptr::null_mut(),
-    words: 0,
-    max_pfn: 0,
-    free_pfn: 0,
-    total_bytes: 0,
-};
-
-static mut CACHES: [Cache; NR_CACHES] = [EMPTY_CACHE; NR_CACHES];
-
-#[inline]
-unsafe fn pa() -> &'static mut PageAllocator {
-    &mut *core::ptr::addr_of_mut!(PAGE_ALLOC)
+impl Cache {
+    const EMPTY: Self = Self {
+        size: 0,
+        per_slab: 0,
+        free_list: core::ptr::null_mut(),
+        allocated: 0,
+        slabs: 0,
+    };
 }
 
-#[inline]
-unsafe fn caches() -> &'static mut [Cache; NR_CACHES] {
-    &mut *core::ptr::addr_of_mut!(CACHES)
+struct MemoryState {
+    pages: PageAllocator,
+    caches: [Cache; NR_CACHES],
 }
 
-unsafe fn page_used(pfn: u64) -> bool {
-    let p = pa();
-    let word = pfn / PAGES_PER_WORD;
-    let bit = pfn % PAGES_PER_WORD;
-    (*p.bitmap.add(word as usize) >> bit) & 1 != 0
-}
-
-unsafe fn page_mark_used(pfn: u64) {
-    let p = pa();
-    let word = pfn / PAGES_PER_WORD;
-    let bit = pfn % PAGES_PER_WORD;
-    let w = p.bitmap.add(word as usize);
-    *w |= 1u64 << bit;
-}
-
-unsafe fn page_mark_free(pfn: u64) {
-    let p = pa();
-    let word = pfn / PAGES_PER_WORD;
-    let bit = pfn % PAGES_PER_WORD;
-    let w = p.bitmap.add(word as usize);
-    *w &= !(1u64 << bit);
-}
-
-unsafe fn mark_range_used(start: u64, end: u64) {
-    let p = pa();
-    if end <= start {
-        return;
+impl MemoryState {
+    const fn new() -> Self {
+        Self {
+            pages: PageAllocator::new(),
+            caches: [Cache::EMPTY; NR_CACHES],
+        }
     }
-    let first = start / PAGE_SIZE;
-    let last = min((end + PAGE_SIZE - 1) / PAGE_SIZE, p.max_pfn);
+}
+
+static MEMORY: SpinLock<MemoryState> = SpinLock::new(MemoryState::new());
+
+extern "C" {
+    fn printk(fmt: *const u8, ...);
+}
+
+unsafe fn alloc_pages_locked(state: &mut MemoryState, count: u32) -> u64 {
+    let pages = &mut state.pages;
+    let need = count as u64;
+    if need == 0 || pages.bitmap.is_null() || need > pages.max_pfn {
+        return 0;
+    }
+
+    let mut pfn = 1u64;
+    while pfn <= pages.max_pfn - need {
+        let mut run = 0u64;
+        while run < need && !pages.used(pfn + run) {
+            run += 1;
+        }
+        if run == need {
+            let mut index = 0u64;
+            while index < need {
+                pages.set_used(pfn + index, true);
+                index += 1;
+            }
+            pages.free_pfn -= need;
+            return pfn * PAGE_SIZE;
+        }
+        pfn += if run == 0 { 1 } else { run };
+    }
+    0
+}
+
+unsafe fn free_pages_locked(state: &mut MemoryState, addr: u64, count: u32) -> bool {
+    let pages = &mut state.pages;
+    if pages.bitmap.is_null() || count == 0 || addr % PAGE_SIZE != 0 {
+        return false;
+    }
+    let first = addr / PAGE_SIZE;
+    let Some(end) = first.checked_add(count as u64) else {
+        return false;
+    };
+    if end > pages.max_pfn {
+        return false;
+    }
+
     let mut pfn = first;
-    while pfn < last {
-        page_mark_used(pfn);
-        pfn += 1;
-    }
-}
-
-unsafe fn free_region(start: u64, end: u64) {
-    let p = pa();
-    if end <= start {
-        return;
-    }
-    let first = (start + PAGE_SIZE - 1) / PAGE_SIZE;
-    let last = min(end / PAGE_SIZE, p.max_pfn);
-    let mut pfn = first;
-    while pfn < last {
-        page_mark_free(pfn);
-        pfn += 1;
-    }
-}
-
-unsafe fn count_free() -> u64 {
-    let p = pa();
-    let mut n = 0u64;
-    let mut pfn = 0u64;
-    while pfn < p.max_pfn {
-        if !page_used(pfn) {
-            n += 1;
+    while pfn < end {
+        if !pages.used(pfn) || pages.is_reserved(pfn) {
+            return false;
         }
         pfn += 1;
     }
-    n
+
+    pfn = first;
+    while pfn < end {
+        pages.set_used(pfn, false);
+        pfn += 1;
+    }
+    pages.free_pfn += count as u64;
+    true
 }
 
-/// Initialise the page allocator from the firmware memory map.
-///
-/// `regions` points at an array of usable ranges, `kernel_start`/`kernel_end`
-/// describe the loaded image and `max_addr` is the highest usable physical
-/// address.  Returns the number of usable bytes accounted for, or 0 when the
-/// bitmap cannot be placed.
-#[no_mangle]
-pub unsafe extern "C" fn rust_mm_init(
+unsafe fn reserve_pages_locked(state: &mut MemoryState, addr: u64, count: u32) {
+    let start = addr & !(PAGE_SIZE - 1);
+    let Some(end) = start.checked_add(count as u64 * PAGE_SIZE) else {
+        return;
+    };
+    state.pages.reserve_range(start, end);
+}
+
+unsafe fn initialize_pages(
+    pages: &mut PageAllocator,
     regions: *const Region,
     nr_regions: u32,
     kernel_start: u64,
@@ -163,275 +263,318 @@ pub unsafe extern "C" fn rust_mm_init(
         return 0;
     }
 
-    let mut total = 0u64;
     let mut highest = 0u64;
+    let mut usable_bytes = 0u64;
     let mut i = 0usize;
     while i < nr_regions as usize {
-        let r = &*regions.add(i);
-        if r.end > r.start {
-            total += r.end - r.start;
-            if r.end > highest {
-                highest = r.end;
+        let region = &*regions.add(i);
+        if region.end > region.start {
+            highest = highest.max(region.end);
+            let start = region.start.min(DIRECT_MAP_LIMIT);
+            let end = region.end.min(DIRECT_MAP_LIMIT);
+            if end > start {
+                let Some(total) = usable_bytes.checked_add(end - start) else {
+                    return 0;
+                };
+                usable_bytes = total;
             }
         }
         i += 1;
     }
 
-    let cap = min(max_addr, highest);
+    let cap = min(min(max_addr, highest), DIRECT_MAP_LIMIT);
     if cap < PAGE_SIZE {
         return 0;
     }
 
     let max_pfn = cap / PAGE_SIZE;
-    let words = (max_pfn + PAGES_PER_WORD - 1) / PAGES_PER_WORD;
-    let bmp_bytes = ((words * 8 + PAGE_SIZE - 1) / PAGE_SIZE) * PAGE_SIZE;
+    let words = max_pfn.div_ceil(PAGES_PER_WORD);
+    let bitmap_data_bytes = match words.checked_mul(16) {
+        Some(bytes) => bytes,
+        None => return 0,
+    };
+    let bitmap_bytes = match bitmap_data_bytes.checked_add(PAGE_SIZE - 1) {
+        Some(bytes) => bytes / PAGE_SIZE * PAGE_SIZE,
+        None => return 0,
+    };
 
-    /*
-     * Place the bitmap at the top of a usable region, preferring one that
-     * does not overlap the kernel image.  Every region is considered so a
-     * fragmented memory map still gets a chance.
-     */
-    let mut bmp_addr = 0u64;
+    let mut bitmap_addr = 0u64;
     i = 0;
     while i < nr_regions as usize {
-        let r = &*regions.add(i);
-        if r.end > r.start + bmp_bytes {
-            let cand = (r.end - bmp_bytes) & !(PAGE_SIZE - 1);
-            if cand >= r.start
-                && !(cand < kernel_end && cand + bmp_bytes > kernel_start)
-            {
-                bmp_addr = cand;
+        let region = &*regions.add(i);
+        let region_end = min(region.end, cap);
+        if region_end > region.start && region_end - region.start >= bitmap_bytes {
+            let candidate = (region_end - bitmap_bytes) & !(PAGE_SIZE - 1);
+            let Some(candidate_end) = candidate.checked_add(bitmap_bytes) else {
+                i += 1;
+                continue;
+            };
+            let overlaps_kernel = candidate < kernel_end && candidate_end > kernel_start;
+            if candidate >= region.start && candidate != 0 && !overlaps_kernel {
+                bitmap_addr = candidate;
                 break;
             }
         }
         i += 1;
     }
-    if bmp_addr == 0 {
+    if bitmap_addr == 0 {
         return 0;
     }
 
-    let p = pa();
-    p.bitmap = bmp_addr as *mut u64;
-    p.words = words;
-    p.max_pfn = max_pfn;
-    p.free_pfn = 0;
-    p.total_bytes = total;
+    pages.bitmap = bitmap_addr as *mut u64;
+    pages.reserved = pages.bitmap.add(words as usize);
+    pages.words = words;
+    pages.max_pfn = max_pfn;
+    pages.free_pfn = 0;
+    pages.total_bytes = usable_bytes;
 
-    let mut w = 0usize;
-    while w < words as usize {
-        *p.bitmap.add(w) = !0u64;
-        w += 1;
+    let mut word = 0u64;
+    while word < words {
+        *pages.bitmap.add(word as usize) = !0u64;
+        *pages.reserved.add(word as usize) = !0u64;
+        word += 1;
     }
 
     i = 0;
     while i < nr_regions as usize {
-        let r = &*regions.add(i);
-        free_region(r.start, r.end);
+        let region = &*regions.add(i);
+        pages.free_region(region.start, min(region.end, cap));
         i += 1;
     }
 
-    mark_range_used(0, LOW_RESERVED);
-    mark_range_used(bmp_addr, bmp_addr + bmp_bytes);
-    mark_range_used(kernel_start, kernel_end);
-
-    p.free_pfn = count_free();
-    total
+    pages.reserve_range(0, LOW_RESERVED);
+    pages.reserve_range(bitmap_addr, bitmap_addr + bitmap_bytes);
+    pages.reserve_range(kernel_start, kernel_end);
+    pages.free_pfn = pages.free_count();
+    usable_bytes
 }
 
-/// Allocate `count` contiguous 4 KiB pages and return their physical
-/// (identity-mapped virtual) address, or 0 when no run is available.
-#[no_mangle]
-pub unsafe extern "C" fn rust_alloc_pages(count: u32) -> u64 {
-    let p = pa();
-    let need = count as u64;
-    if need == 0 || p.bitmap.is_null() || need > p.max_pfn {
-        return 0;
+fn align_up(value: usize, align: usize) -> Option<usize> {
+    value.checked_add(align - 1).map(|v| v & !(align - 1))
+}
+
+fn cache_index_for(size: usize) -> Option<usize> {
+    let need = size.checked_add(HEADER_SIZE)?;
+    CACHE_SIZES.iter().position(|&class| need <= class as usize)
+}
+
+unsafe fn grow_cache(state: &mut MemoryState, index: usize) -> bool {
+    let page = alloc_pages_locked(state, 1);
+    if page == 0 {
+        return false;
     }
 
-    let mut pfn = 1u64;
-    while pfn + need <= p.max_pfn {
-        let mut run = 0u64;
-        while run < need && !page_used(pfn + run) {
-            run += 1;
-        }
-        if run == need {
-            let mut j = 0u64;
-            while j < need {
-                page_mark_used(pfn + j);
-                j += 1;
-            }
-            p.free_pfn = p.free_pfn.saturating_sub(need);
-            return pfn * PAGE_SIZE;
-        }
-        pfn += if run == 0 { 1 } else { run };
+    let cache = &mut state.caches[index];
+    cache.slabs += 1;
+    let mut object = 0u32;
+    while object < cache.per_slab {
+        let ptr = (page as *mut u8).add((object * cache.size) as usize);
+        *(ptr as *mut *mut u8) = cache.free_list;
+        cache.free_list = ptr;
+        object += 1;
     }
-    0
+    true
+}
+
+unsafe fn alloc_large(state: &mut MemoryState, size: usize, align: usize) -> *mut u8 {
+    let Some(total) = size
+        .checked_add(HEADER_SIZE)
+        .and_then(|n| n.checked_add(align - 1))
+    else {
+        return core::ptr::null_mut();
+    };
+    let pages = total.div_ceil(PAGE_SIZE as usize);
+    if pages == 0 || pages > u32::MAX as usize {
+        return core::ptr::null_mut();
+    }
+    let base = alloc_pages_locked(state, pages as u32);
+    if base == 0 {
+        return core::ptr::null_mut();
+    }
+
+    let Some(user_addr) = (base as usize)
+        .checked_add(HEADER_SIZE)
+        .and_then(|addr| align_up(addr, align))
+    else {
+        let _ = free_pages_locked(state, base, pages as u32);
+        return core::ptr::null_mut();
+    };
+    let Some(end) = base.checked_add((pages as u64) * PAGE_SIZE) else {
+        let _ = free_pages_locked(state, base, pages as u32);
+        return core::ptr::null_mut();
+    };
+    if user_addr
+        .checked_add(size)
+        .map_or(true, |user_end| user_end as u64 > end)
+    {
+        let _ = free_pages_locked(state, base, pages as u32);
+        return core::ptr::null_mut();
+    }
+
+    let user = user_addr as *mut u8;
+    let header = user.sub(HEADER_SIZE) as *mut BlockHeader;
+    header.write(BlockHeader {
+        magic: KMALLOC_MAGIC,
+        cache: LARGE_ALLOCATION,
+        requested: size as u64,
+        base,
+        pages: pages as u64,
+    });
+    user
+}
+
+unsafe fn alloc_locked(state: &mut MemoryState, size: usize, align: usize) -> *mut u8 {
+    if size == 0 || align == 0 || !align.is_power_of_two() {
+        return core::ptr::null_mut();
+    }
+
+    if align <= 16 {
+        if let Some(index) = cache_index_for(size) {
+            if state.caches[index].free_list.is_null() && !grow_cache(state, index) {
+                return core::ptr::null_mut();
+            }
+
+            let cache = &mut state.caches[index];
+            let object = cache.free_list;
+            if object.is_null() {
+                return core::ptr::null_mut();
+            }
+            cache.free_list = *(object as *mut *mut u8);
+            cache.allocated += 1;
+
+            let header = object as *mut BlockHeader;
+            header.write(BlockHeader {
+                magic: KMALLOC_MAGIC,
+                cache: index as u32,
+                requested: size as u64,
+                base: 0,
+                pages: 0,
+            });
+            return object.add(HEADER_SIZE);
+        }
+    }
+
+    alloc_large(state, size, align)
+}
+
+unsafe fn free_locked(state: &mut MemoryState, ptr: *mut u8) {
+    if ptr.is_null() || (ptr as usize) < HEADER_SIZE {
+        return;
+    }
+    let header = ptr.sub(HEADER_SIZE) as *mut BlockHeader;
+    if (*header).magic != KMALLOC_MAGIC {
+        return;
+    }
+
+    if (*header).cache == LARGE_ALLOCATION {
+        let base = (*header).base;
+        let pages = (*header).pages;
+        if pages > 0 && pages <= u32::MAX as u64 {
+            (*header).magic = 0;
+            let _ = free_pages_locked(state, base, pages as u32);
+        }
+        return;
+    }
+
+    let index = (*header).cache as usize;
+    if index >= NR_CACHES {
+        return;
+    }
+    (*header).magic = 0;
+    *(header as *mut *mut u8) = state.caches[index].free_list;
+    state.caches[index].free_list = header as *mut u8;
+    state.caches[index].allocated = state.caches[index].allocated.saturating_sub(1);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_mm_init(
+    regions: *const Region,
+    nr_regions: u32,
+    kernel_start: u64,
+    kernel_end: u64,
+    max_addr: u64,
+) -> u64 {
+    let mut state = MEMORY.lock();
+    initialize_pages(
+        &mut state.pages,
+        regions,
+        nr_regions,
+        kernel_start,
+        kernel_end,
+        max_addr,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_alloc_pages(count: u32) -> u64 {
+    alloc_pages_locked(&mut MEMORY.lock(), count)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_mm_reserve_pages(addr: u64, count: u32) {
-    let p = pa();
-    if p.bitmap.is_null() {
-        return;
-    }
-    let first = addr / PAGE_SIZE;
-    let mut j = 0u64;
-    while j < count as u64 {
-        let cur = first + j;
-        if cur < p.max_pfn && !page_used(cur) {
-            page_mark_used(cur);
-            p.free_pfn = p.free_pfn.saturating_sub(1);
-        }
-        j += 1;
-    }
+    reserve_pages_locked(&mut MEMORY.lock(), addr, count);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_free_pages(addr: u64, count: u32) {
-    let p = pa();
-    if p.bitmap.is_null() {
-        return;
-    }
-    let pfn = addr / PAGE_SIZE;
-    let mut j = 0u64;
-    while j < count as u64 {
-        let cur = pfn + j;
-        if cur < p.max_pfn && page_used(cur) {
-            page_mark_free(cur);
-            p.free_pfn += 1;
-        }
-        j += 1;
-    }
+    let _ = free_pages_locked(&mut MEMORY.lock(), addr, count);
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_total_pages() -> u64 {
-    pa().max_pfn
+    MEMORY.lock().pages.max_pfn
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_free_pages_count() -> u64 {
-    pa().free_pfn
+    MEMORY.lock().pages.free_pfn
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_total_memory_bytes() -> u64 {
-    pa().total_bytes
+    MEMORY.lock().pages.total_bytes
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_free_memory_bytes() -> u64 {
-    pa().free_pfn * PAGE_SIZE
+    MEMORY.lock().pages.free_pfn * PAGE_SIZE
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_slab_init() {
-    let c = caches();
+    let mut state = MEMORY.lock();
     let mut i = 0usize;
     while i < NR_CACHES {
-        c[i].size = CACHE_SIZES[i];
-        c[i].per_slab = (PAGE_SIZE / CACHE_SIZES[i] as u64) as u32;
-        c[i].free_list = core::ptr::null_mut();
-        c[i].allocated = 0;
-        c[i].slabs = 0;
+        state.caches[i].size = CACHE_SIZES[i];
+        state.caches[i].per_slab = (PAGE_SIZE as u32) / CACHE_SIZES[i];
+        state.caches[i].free_list = core::ptr::null_mut();
+        state.caches[i].allocated = 0;
+        state.caches[i].slabs = 0;
         i += 1;
     }
 }
 
-unsafe fn cache_index_for(size: u64) -> usize {
-    let need = size + HEADER_SIZE;
-    let mut i = 0usize;
-    while i < NR_CACHES {
-        if need <= CACHE_SIZES[i] as u64 {
-            return i;
-        }
-        i += 1;
-    }
-    NR_CACHES
-}
-
-unsafe fn grow_cache(index: usize) {
-    let c = caches();
-    let page = rust_alloc_pages(1);
-    if page == 0 {
-        return;
-    }
-    let base = page as *mut u8;
-    c[index].slabs += 1;
-
-    let size = c[index].size as u64;
-    let per_slab = c[index].per_slab as u64;
-    let mut obj = 0u64;
-    while obj < per_slab {
-        let ptr = base.add((obj * size) as usize);
-        (*(ptr as *mut *mut u8)) = c[index].free_list;
-        c[index].free_list = ptr;
-        obj += 1;
-    }
+pub unsafe fn rust_alloc_aligned(size: usize, align: usize) -> *mut u8 {
+    alloc_locked(&mut MEMORY.lock(), size, align)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_kmalloc(size: usize) -> *mut u8 {
-    if size == 0 {
-        return core::ptr::null_mut();
-    }
-    let index = cache_index_for(size as u64);
-    if index >= NR_CACHES {
-        return core::ptr::null_mut();
-    }
-
-    let c = caches();
-    if c[index].free_list.is_null() {
-        grow_cache(index);
-    }
-    if c[index].free_list.is_null() {
-        return core::ptr::null_mut();
-    }
-
-    let object = c[index].free_list;
-    c[index].free_list = *(object as *mut *mut u8);
-    c[index].allocated += 1;
-
-    let header = object as *mut BlockHeader;
-    (*header).magic = KMALLOC_MAGIC;
-    (*header).cache = index as u32;
-    (*header).requested = size as u64;
-
-    object.add(HEADER_SIZE as usize)
+    alloc_locked(&mut MEMORY.lock(), size, 16)
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_kzalloc(size: usize) -> *mut u8 {
     let ptr = rust_kmalloc(size);
     if !ptr.is_null() {
-        let mut i = 0usize;
-        while i < size {
-            *ptr.add(i) = 0;
-            i += 1;
-        }
+        core::ptr::write_bytes(ptr, 0, size);
     }
     ptr
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_kfree(ptr: *mut u8) {
-    if ptr.is_null() {
-        return;
-    }
-    let header = ptr.sub(HEADER_SIZE as usize) as *mut BlockHeader;
-    if (*header).magic != KMALLOC_MAGIC {
-        return;
-    }
-    let index = (*header).cache as usize;
-    if index >= NR_CACHES {
-        return;
-    }
-
-    let c = caches();
-    (*header).magic = 0;
-    (*(header as *mut *mut u8)) = c[index].free_list;
-    c[index].free_list = header as *mut u8;
-    c[index].allocated = c[index].allocated.saturating_sub(1);
+    free_locked(&mut MEMORY.lock(), ptr);
 }
 
 #[no_mangle]
@@ -439,42 +582,74 @@ pub unsafe extern "C" fn rust_krealloc(ptr: *mut u8, size: usize) -> *mut u8 {
     if ptr.is_null() {
         return rust_kmalloc(size);
     }
-    let header = ptr.sub(HEADER_SIZE as usize) as *mut BlockHeader;
-    if (*header).magic != KMALLOC_MAGIC {
+    if size == 0 {
+        rust_kfree(ptr);
         return core::ptr::null_mut();
     }
-    let old_size = (*header).requested as usize;
+
+    let old_size = {
+        let _state = MEMORY.lock();
+        if (ptr as usize) < HEADER_SIZE {
+            return core::ptr::null_mut();
+        }
+        let header = ptr.sub(HEADER_SIZE) as *const BlockHeader;
+        if (*header).magic != KMALLOC_MAGIC {
+            return core::ptr::null_mut();
+        }
+        (*header).requested as usize
+    };
+
     let new_ptr = rust_kmalloc(size);
     if new_ptr.is_null() {
         return core::ptr::null_mut();
     }
-    let copy = min(old_size, size);
-    let mut i = 0usize;
-    while i < copy {
-        *new_ptr.add(i) = *ptr.add(i);
-        i += 1;
-    }
+    core::ptr::copy_nonoverlapping(ptr, new_ptr, min(old_size, size));
     rust_kfree(ptr);
     new_ptr
 }
 
-/// Fill up to `max` cache statistics records and return the number written.
 #[no_mangle]
 pub unsafe extern "C" fn rust_slab_stats(out: *mut SlabStat, max: u32) -> u32 {
     if out.is_null() {
         return 0;
     }
-    let c = caches();
-    let mut n = 0u32;
-    let mut i = 0usize;
-    while i < NR_CACHES && n < max {
-        let stat = &mut *out.add(n as usize);
-        stat.size = c[i].size;
-        stat.objects = c[i].per_slab;
-        stat.allocated = c[i].allocated;
-        stat.slabs = c[i].slabs;
-        n += 1;
+    let state = MEMORY.lock();
+    let n = min(NR_CACHES as u32, max);
+    let mut i = 0u32;
+    while i < n {
+        let cache = &state.caches[i as usize];
+        out.add(i as usize).write(SlabStat {
+            size: cache.size,
+            objects: cache.per_slab,
+            allocated: cache.allocated,
+            slabs: cache.slabs,
+        });
         i += 1;
     }
     n
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn slab_print_stats() {
+    let mut stats = [SlabStat {
+        size: 0,
+        objects: 0,
+        allocated: 0,
+        slabs: 0,
+    }; NR_CACHES];
+    let count = rust_slab_stats(stats.as_mut_ptr(), NR_CACHES as u32);
+    let mut total = 0u64;
+    for stat in stats.iter().take(count as usize) {
+        if stat.allocated == 0 {
+            continue;
+        }
+        printk(
+            b"slab: size %4u: %llu allocated in %llu slabs\n\0".as_ptr(),
+            stat.size,
+            stat.allocated,
+            stat.slabs,
+        );
+        total += stat.allocated;
+    }
+    printk(b"slab: %llu objects allocated in total\n\0".as_ptr(), total);
 }
