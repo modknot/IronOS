@@ -10,11 +10,6 @@ The code here does not link against another kernel. The boot path, the
 memory management, the scheduler, the file systems and the shell are all in
 this tree.
 
-## Rust editor support
-
-The kernel Rust crate is built directly with `rustc`, not Cargo. The root
-`rust-project.json` describes it to rust-analyzer; open the repository root in
-your editor so the analyzer can discover that project.
 
 ## Requirements
 
