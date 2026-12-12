@@ -31,6 +31,11 @@ static int prefix_bits(u32 mask)
 	return bits;
 }
 
+static int valid_prefix_mask(u32 mask)
+{
+	return (mask & (mask + 1)) == 0;
+}
+
 void net_route_reset(void)
 {
 	memset(routes, 0, sizeof(routes));
@@ -40,6 +45,9 @@ int net_route_add(u32 dst, u32 mask, u32 gateway)
 {
 	int i;
 	int free_slot = -1;
+
+	if (!valid_prefix_mask(mask))
+		return -1;
 
 	for (i = 0; i < ROUTE_SLOTS; i++) {
 		if (routes[i].used && routes[i].dst == dst &&
@@ -81,6 +89,8 @@ int net_route_lookup(u32 dst, u32 *nexthop)
 	}
 
 	if (best < 0)
+		return -1;
+	if (!nexthop)
 		return -1;
 	*nexthop = routes[best].gateway ? routes[best].gateway : dst;
 	return 0;

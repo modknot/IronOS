@@ -87,6 +87,7 @@ struct net_stats {
 	u64 rx_bytes;
 	u64 tx_bytes;
 	u64 rx_dropped;
+	u64 tx_errors;
 };
 
 /* Addresses are stored as a|b<<8|c<<16|d<<24 so a direct u32 store puts

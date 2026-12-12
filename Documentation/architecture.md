@@ -111,6 +111,13 @@ registers one triple and the stack above never calls anything
 driver-specific. `net-addr.c` and `arp.c` are the two files here that aren't
 protocol handlers.
 
+The Ethernet receive path rejects oversized frames and traffic addressed to
+another unicast MAC, while counting discarded frames separately. Successful
+transmits and transmit errors are accounted independently. Routing entries
+accept only contiguous prefix masks and select the longest matching prefix.
+ARP learns addresses from requests and replies, expires entries after 30
+seconds and retries resolution at 250 ms intervals.
+
 `virtio-net.c` is the reset/feature/netdev front end, `virtio-net-pci.c`
 binds the legacy I/O window (vendor 0x1af4, device 0x1000/0x1041) and
 reads the MAC, `virtio-net-ring.c` drives the split queues. Queue 0 receives,
@@ -136,14 +143,19 @@ chip, xid, BAR, MAC and link state so you can tell which branch ran.
 
 DHCP is synchronous and runs inside `net_init`: DISCOVER, an OFFER or a
 direct ACK (slirp answers with the ACK straight away), an optional REQUEST,
-then address, mask, router and DNS. The waits here spin on PIT channel 2
-instead of the timer, which isn't live yet during `net_init`.
+then address, mask, router and DNS. Replies are checked for transaction ID,
+client MAC, IPv4 header and UDP length. Renewals merge missing fields from
+the stored lease. The waits here spin on PIT channel 2 instead of the timer,
+which isn't live yet during `net_init`.
 
-IPv4 headers are 20 bytes, no options, no reassembly, plus ICMP echo. UDP
-keeps one synchronous receive slot, TCP is a single-connection client
-(SYN, SYN-ACK, data, ACK, FIN), DNS sends a type-A query. Only virtio-net
-has a slirp fallback with fixed address, gateway and resolver. An 8168
-without a lease stays unaddressed on purpose.
+IPv4 headers are 20 bytes with no options, checksums and TTL are validated,
+and datagrams are fragmented/reassembled in fixed slots. ICMP handles echo
+requests/replies; malformed fragments and overlapping ranges are rejected.
+UDP keeps four receive slots, TCP is a single-connection client (SYN,
+SYN-ACK, data, ACK, FIN) with sequence-wrap-aware acknowledgement checks,
+and DNS sends and validates type-A queries. Only virtio-net has a slirp
+fallback with fixed address, gateway and resolver. An 8168 without a lease
+stays unaddressed on purpose.
 
 ## Processes
 

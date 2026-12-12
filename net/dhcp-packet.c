@@ -17,6 +17,37 @@ static u32 dhcp_xid(void)
 	return dhcp_active_xid;
 }
 
+static u16 dhcp_get_u16(const u8 *p)
+{
+	return (u16)((u16)p[0] << 8 | p[1]);
+}
+
+static u32 dhcp_get_u32(const u8 *p)
+{
+	return (u32)p[0] | ((u32)p[1] << 8) |
+	       ((u32)p[2] << 16) | ((u32)p[3] << 24);
+}
+
+static void dhcp_put_u16(u8 *p, u16 v)
+{
+	p[0] = (u8)(v >> 8);
+	p[1] = (u8)v;
+}
+
+static void dhcp_put_u32(u8 *p, u32 v)
+{
+	p[0] = (u8)v;
+	p[1] = (u8)(v >> 8);
+	p[2] = (u8)(v >> 16);
+	p[3] = (u8)(v >> 24);
+}
+
+static u32 dhcp_get_be32(const u8 *p)
+{
+	return ((u32)p[0] << 24) | ((u32)p[1] << 16) |
+	       ((u32)p[2] << 8) | p[3];
+}
+
 static int dhcp_build(u8 type, u32 requested_ip, u32 server_ip, u32 src_ip,
 		      u32 *len)
 {
@@ -56,8 +87,8 @@ static int dhcp_build(u8 type, u32 requested_ip, u32 server_ip, u32 src_ip,
 	ip[9] = IP_PROTO_UDP;
 	ip[10] = 0;
 	ip[11] = 0;
-	*(u32 *)(ip + 12) = src_ip;
-	*(u32 *)(ip + 16) = dst_ip;
+	dhcp_put_u32(ip + 12, src_ip);
+	dhcp_put_u32(ip + 16, dst_ip);
 
 	udp[0] = 0;
 	udp[1] = 68;
@@ -68,11 +99,11 @@ static int dhcp_build(u8 type, u32 requested_ip, u32 server_ip, u32 src_ip,
 	dhcp[1] = 1;			/* Ethernet */
 	dhcp[2] = 6;
 	dhcp[3] = 0;
-	*(u32 *)(dhcp + 4) = dhcp_xid();
-	*(u16 *)(dhcp + 8) = 0;
-	*(u16 *)(dhcp + 10) = net_htons(0x8000);
+	dhcp_put_u32(dhcp + 4, dhcp_xid());
+	dhcp_put_u16(dhcp + 8, 0);
+	dhcp_put_u16(dhcp + 10, 0x8000);
 	if (type == DHCP_RELEASE)
-		*(u32 *)(dhcp + 12) = requested_ip;
+		dhcp_put_u32(dhcp + 12, requested_ip);
 	memcpy(dhcp + 28, mac, ETH_ALEN);
 	memcpy(dhcp + 236, dhcp_cookie, sizeof(dhcp_cookie));
 
@@ -89,14 +120,14 @@ static int dhcp_build(u8 type, u32 requested_ip, u32 server_ip, u32 src_ip,
 	if (requested_ip) {
 		*opt++ = 50;
 		*opt++ = 4;
-		*(u32 *)opt = requested_ip;
+		dhcp_put_u32(opt, requested_ip);
 		opt += 4;
 	}
 
 	if (server_ip) {
 		*opt++ = 54;
 		*opt++ = 4;
-		*(u32 *)opt = server_ip;
+		dhcp_put_u32(opt, server_ip);
 		opt += 4;
 	}
 
@@ -111,13 +142,13 @@ static int dhcp_build(u8 type, u32 requested_ip, u32 server_ip, u32 src_ip,
 
 	total = (u32)(opt - dhcp);
 
-	udp[4] = (u8)((8 + total) >> 8);
-	udp[5] = (u8)(8 + total);
+	dhcp_put_u16(udp + 4, (u16)(8 + total));
 	udp[6] = 0;
 	udp[7] = 0;
 
-	*(u16 *)(ip + 2) = net_htons((u16)(20 + 8 + total));
-	*(u16 *)(ip + 10) = net_csum_fold(net_csum_add(0, ip, 20));
+	dhcp_put_u16(ip + 2, (u16)(20 + 8 + total));
+	dhcp_put_u16(ip + 10,
+		     net_htons(net_csum_fold(net_csum_add(0, ip, 20))));
 
 	*len = ETH_HDR_LEN + 20 + 8 + total;
 	return 0;
@@ -171,42 +202,42 @@ static void dhcp_parse_options(const u8 *opts, u32 len, struct dhcp_offer *o)
 		switch (code) {
 		case 1:
 			if (olen == 4) {
-				o->mask = *(const u32 *)(opts + i + 2);
+				o->mask = dhcp_get_u32(opts + i + 2);
 				o->have_mask = 1;
 			}
 			break;
 		case 3:
 			if (olen >= 4) {
-				o->gateway = *(const u32 *)(opts + i + 2);
+				o->gateway = dhcp_get_u32(opts + i + 2);
 				o->have_gateway = 1;
 			}
 			break;
 		case 6:
 			if (olen >= 4) {
-				o->dns = *(const u32 *)(opts + i + 2);
+				o->dns = dhcp_get_u32(opts + i + 2);
 				o->have_dns = 1;
 			}
 			break;
 		case 51:
 			if (olen == 4) {
 				o->lease_seconds =
-					net_ntohl(*(const u32 *)(opts + i + 2));
+					dhcp_get_be32(opts + i + 2);
 				o->have_lease = 1;
 			}
 			break;
 		case 58:
 			if (olen == 4)
 				o->renew_seconds =
-					net_ntohl(*(const u32 *)(opts + i + 2));
+					dhcp_get_be32(opts + i + 2);
 			break;
 		case 59:
 			if (olen == 4)
 				o->rebind_seconds =
-					net_ntohl(*(const u32 *)(opts + i + 2));
+					dhcp_get_be32(opts + i + 2);
 			break;
 		case 54:
 			if (olen == 4) {
-				o->server = *(const u32 *)(opts + i + 2);
+				o->server = dhcp_get_u32(opts + i + 2);
 				o->have_server = 1;
 			}
 			break;
@@ -225,6 +256,9 @@ int dhcp_parse(const u8 *frame, u32 len, u8 *msg_type,
 	const u8 *ip;
 	const u8 *udp;
 	const u8 *dhcp;
+	u8 mac[ETH_ALEN];
+	u32 ip_total;
+	u32 udp_len;
 	u32 dhcp_len;
 	u32 opts_len;
 	const u8 *opts;
@@ -237,19 +271,33 @@ int dhcp_parse(const u8 *frame, u32 len, u8 *msg_type,
 		return -1;
 
 	ip = frame + ETH_HDR_LEN;
-	if (ip[9] != IP_PROTO_UDP || *(const u16 *)(ip + 6) & 0x3fff)
+	if ((ip[0] & 0xf0) != 0x40 || (ip[0] & 0x0f) != 5 ||
+	    ip[9] != IP_PROTO_UDP || dhcp_get_u16(ip + 6) & 0x3fff)
+		return -1;
+
+	ip_total = dhcp_get_u16(ip + 2);
+	if (ip_total < 28 || ETH_HDR_LEN + ip_total > len)
+		return -1;
+	if (net_csum_fold(net_csum_add(0, ip, 20)) != 0)
 		return -1;
 
 	udp = ip + 20;
-	if (net_ntohs(*(const u16 *)udp) != 67 ||
-	    net_ntohs(*(const u16 *)(udp + 2)) != 68)
+	if (dhcp_get_u16(udp) != 67 || dhcp_get_u16(udp + 2) != 68)
 		return -1;
 
 	dhcp = udp + 8;
-	dhcp_len = net_ntohs(*(const u16 *)(udp + 4)) - 8;
+	udp_len = dhcp_get_u16(udp + 4);
+	if (udp_len < 248 || udp_len > ip_total - 20)
+		return -1;
+	dhcp_len = udp_len - 8;
 	if (dhcp_len < 240 || dhcp_len > len - DHCP_OFF)
 		return -1;
-	if (dhcp[0] != 2 || *(const u32 *)(dhcp + 4) != dhcp_xid())
+	if (dhcp[0] != 2 || dhcp_get_u32(dhcp + 4) != dhcp_xid())
+		return -1;
+	if (dhcp[2] != ETH_ALEN)
+		return -1;
+	net_get_mac(mac);
+	if (memcmp(dhcp + 28, mac, ETH_ALEN))
 		return -1;
 
 	opts = dhcp_options(dhcp, dhcp_len, &opts_len);
@@ -280,7 +328,7 @@ int dhcp_parse(const u8 *frame, u32 len, u8 *msg_type,
 		}
 	}
 
-	o->ip = *(const u32 *)(dhcp + 16);
+	o->ip = dhcp_get_u32(dhcp + 16);
 	o->have_ip = o->ip != 0;
 	dhcp_parse_options(opts, opts_len, o);
 	return 0;

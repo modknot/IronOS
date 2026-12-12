@@ -10,6 +10,27 @@
 static struct net_stats stats;
 static const struct netdev_ops *netdev;
 
+static int eth_frame_for_us(const struct eth_hdr *eth)
+{
+	u8 mac[ETH_ALEN];
+	int i;
+
+	if (eth->dst[0] & 1) {
+		for (i = 0; i < ETH_ALEN; i++) {
+			if (eth->dst[i] != 0xff)
+				return 0;
+		}
+		return 1;
+	}
+
+	net_get_mac(mac);
+	for (i = 0; i < ETH_ALEN; i++) {
+		if (eth->dst[i] != mac[i])
+			return 0;
+	}
+	return 1;
+}
+
 int net_register_device(const struct netdev_ops *ops)
 {
 	if (!ops || !ops->send || !ops->receive || !ops->get_mac)
@@ -67,7 +88,8 @@ void net_poll(void)
 	while (net_ready() && net_receive_raw(&frame, &len) == 0) {
 		struct eth_hdr *eth = (struct eth_hdr *)frame;
 
-		if (len < ETH_HDR_LEN) {
+		if (len < ETH_HDR_LEN || len > NET_FRAME_MAX ||
+		    !eth_frame_for_us(eth)) {
 			stats.rx_dropped++;
 			continue;
 		}
@@ -88,11 +110,21 @@ void net_poll(void)
 
 int net_send_frame(const void *frame, u32 len)
 {
+	int rc;
+
 	if (!net_ready())
 		return -1;
 
+	if (!frame || len < ETH_HDR_LEN || len > NET_FRAME_MAX)
+		return -1;
+
+	rc = netdev->send(frame, len);
+	if (rc < 0) {
+		stats.tx_errors++;
+		return rc;
+	}
+
 	stats.tx_packets++;
 	stats.tx_bytes += len;
-
-	return netdev->send(frame, len);
+	return 0;
 }

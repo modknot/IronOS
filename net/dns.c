@@ -25,6 +25,11 @@ struct dns_hdr {
 
 static u16 dns_id = 0x6a01;
 
+static u16 dns_u16(const u8 *p)
+{
+	return (u16)((u16)p[0] << 8 | p[1]);
+}
+
 static int dns_encode_name(u8 *out, u32 max, const char *name)
 {
 	u32 n = 0;
@@ -123,6 +128,9 @@ int net_dns_lookup(const char *name, u32 *out_ip, u32 timeout_ms)
 	int attempt;
 	char encoded[128];
 
+	if (!name || !out_ip || !*name)
+		return -1;
+
 	nlen = dns_encode_name((u8 *)encoded, sizeof(encoded), name);
 	if (nlen < 0 || (u32)nlen + 16 > sizeof(query))
 		return -1;
@@ -145,8 +153,8 @@ int net_dns_lookup(const char *name, u32 *out_ip, u32 timeout_ms)
 		return -1;
 
 	wait_ms = timeout_ms / 3;
-	if (wait_ms < 500)
-		wait_ms = 500;
+	if (!wait_ms)
+		wait_ms = 1;
 
 	rlen = -1;
 	for (attempt = 0; attempt < 3; attempt++) {
@@ -198,6 +206,10 @@ int net_dns_lookup(const char *name, u32 *out_ip, u32 timeout_ms)
 			printk("dns: question short\n");
 			return -1;
 		}
+		if (dns_u16(p) != 1 || dns_u16(p + 2) != 1) {
+			printk("dns: question type invalid\n");
+			return -1;
+		}
 		p += 4;
 	}
 
@@ -217,9 +229,9 @@ int net_dns_lookup(const char *name, u32 *out_ip, u32 timeout_ms)
 			return -1;
 		}
 
-		type = net_ntohs(*(const u16 *)(const void *)p);
-		class = net_ntohs(*(const u16 *)(const void *)(p + 2));
-		rdlen = net_ntohs(*(const u16 *)(const void *)(p + 8));
+		type = dns_u16(p);
+		class = dns_u16(p + 2);
+		rdlen = dns_u16(p + 8);
 		rdata = p + 10;
 
 		if (rdata + rdlen > end) {

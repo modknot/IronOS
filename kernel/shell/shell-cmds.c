@@ -224,6 +224,7 @@ void cmd_help(void)
 	printk("  beep [ms]       play a test tone through HDA\n");
 	printk("  net             show network device and counters\n");
 	printk("  route           show the IPv4 route table\n");
+	printk("  dhcp configure|renew|release  manage the IPv4 lease\n");
 	printk("  ping <ip> [n]   ICMP echo to an address\n");
 	printk("  udp <ip> <port> <text>  send a UDP datagram and wait for a reply\n");
 	printk("  tcp <ip> <port> <text>  TCP request/response exchange\n");

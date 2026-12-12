@@ -100,7 +100,8 @@ static int ip_emit(u32 dst, u8 proto, u16 id, u16 frag, const void *payload,
 	ip->src = net_local_ip();
 	ip->dst = dst;
 
-	memcpy(frame + ETH_HDR_LEN + 20, payload, len);
+	if (len)
+		memcpy(frame + ETH_HDR_LEN + 20, payload, len);
 
 	ip->checksum = net_csum_fold(net_csum_add(0, ip, 20));
 	return net_send_frame(frame, ETH_HDR_LEN + 20 + len);
@@ -112,7 +113,8 @@ int ip_send(u32 dst, u8 proto, const void *payload, u32 len)
 	u16 id;
 	u32 off;
 
-	if (len > IP_REASS_MAX)
+	if (!net_ready() || !net_local_ip() || (!payload && len) ||
+	    len > IP_REASS_MAX)
 		return -1;
 	if (route_mac(dst, mac) < 0)
 		return -1;
@@ -162,7 +164,7 @@ static void icmp_input(const u8 *pkt, u32 len, u32 src)
 		r->code = 0;
 		r->checksum = 0;
 		r->checksum = net_csum_fold(net_csum_add(0, reply, len));
-		ip_send(src, IP_PROTO_ICMP, reply, len);
+		(void)ip_send(src, IP_PROTO_ICMP, reply, len);
 		return;
 	}
 
@@ -210,6 +212,9 @@ void ip_input(const u8 *frame, u32 len)
 
 	if ((ip->version_ihl & 0xf0) != 0x40)
 		return;
+	if (ip->ttl == 0 || ip->src == 0 ||
+	    (ip->src & 0xf0u) == 0xe0u)
+		return;
 
 	total = net_ntohs(ip->total_len);
 	if (total < 20 || ETH_HDR_LEN + total > len)
@@ -228,6 +233,8 @@ void ip_input(const u8 *frame, u32 len)
 		return;
 
 	frag = net_ntohs(ip->frag);
+	if (frag & 0x8000)
+		return;
 	payload = frame + ETH_HDR_LEN + hdr_len;
 	payload_len = total - hdr_len;
 
@@ -250,6 +257,8 @@ int net_ping_ex(u32 ip, u32 count, u32 payload_len)
 	int replies = 0;
 	char ipbuf[24];
 
+	if (!count || count > 100)
+		return -1;
 	if (payload_len > 2048)
 		payload_len = 2048;
 	pkt_len = 8 + payload_len;

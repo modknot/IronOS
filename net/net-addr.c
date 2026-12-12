@@ -141,9 +141,10 @@ void net_print_stats(void)
 	       (unsigned long long)st->rx_packets,
 	       (unsigned long long)st->rx_bytes,
 	       (unsigned long long)st->rx_dropped);
-	printk("tx: %llu packets, %llu bytes\n",
+	printk("tx: %llu packets, %llu bytes, %llu errors\n",
 	       (unsigned long long)st->tx_packets,
-	       (unsigned long long)st->tx_bytes);
+	       (unsigned long long)st->tx_bytes,
+	       (unsigned long long)st->tx_errors);
 }
 
 int net_parse_ip(const char *s, u32 *out)

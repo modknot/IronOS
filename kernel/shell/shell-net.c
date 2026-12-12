@@ -87,7 +87,13 @@ void cmd_udp(int argc, char **argv)
 void cmd_dhcp(int argc, char **argv)
 {
 	if (argc < 2) {
-		printk("usage: dhcp renew|release\n");
+		printk("usage: dhcp configure|renew|release\n");
+		return;
+	}
+
+	if (!strcmp(argv[1], "configure")) {
+		if (net_dhcp_configure() < 0)
+			printk("dhcp: configuration failed\n");
 		return;
 	}
 
@@ -103,7 +109,7 @@ void cmd_dhcp(int argc, char **argv)
 		return;
 	}
 
-	printk("usage: dhcp renew|release\n");
+	printk("usage: dhcp configure|renew|release\n");
 }
 
 void cmd_tcp(int argc, char **argv)

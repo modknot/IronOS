@@ -68,6 +68,17 @@ void paint_network(const struct window *w)
 	gfx_text(x + gui_scale_px(136), y, buf, COL_TEXT, COL_BODY);
 	y += gui_scale_px(28);
 
+	{
+		u32 lease = net_dhcp_lease_seconds();
+
+		snprintf(buf, sizeof(buf), "%u %s", (unsigned int)lease,
+			 gui_l("seconds", "秒"));
+		gfx_text(x, y, gui_l("Lease remaining ", "剩余租期       "),
+			 COL_MUTED, COL_BODY);
+		gfx_text(x + gui_scale_px(136), y, buf, COL_TEXT, COL_BODY);
+		y += gui_scale_px(28);
+	}
+
 	gfx_hline(x, y - gui_scale_px(6), w->w - gui_scale_px(32), COL_PANEL_LINE);
 	gfx_text(x, y, gui_l("Statistics", "统计"), COL_PROMPT, COL_BODY);
 	y += gui_scale_px(24);
@@ -96,6 +107,13 @@ void paint_network(const struct window *w)
 				 gui_l("dropped %llu frames",
 				       "丢弃 %llu 帧"),
 				 (unsigned long long)st->rx_dropped);
+			gfx_text(x, y, buf, COL_MUTED, COL_BODY);
+			y += gui_scale_px(20);
+
+			snprintf(buf, sizeof(buf),
+				 gui_l("TX errors %llu",
+				       "发送错误 %llu"),
+				 (unsigned long long)st->tx_errors);
 			gfx_text(x, y, buf, COL_MUTED, COL_BODY);
 		}
 	}

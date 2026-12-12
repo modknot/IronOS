@@ -52,6 +52,31 @@ static void dhcp_store(const struct dhcp_offer *o)
 	dhcp_lease_at = get_jiffies();
 }
 
+static int dhcp_merge_offer(struct dhcp_offer *dst,
+			    const struct dhcp_offer *src)
+{
+	if (!dst->have_ip)
+		dst->have_ip = src->have_ip;
+	if (dst->have_ip && src->have_ip && dst->ip != src->ip)
+		return -1;
+	if (!dst->have_mask && src->have_mask)
+		dst->mask = src->mask;
+	if (!dst->have_gateway && src->have_gateway)
+		dst->gateway = src->gateway;
+	if (!dst->have_dns && src->have_dns)
+		dst->dns = src->dns;
+	if (!dst->have_server && src->have_server)
+		dst->server = src->server;
+	if (!dst->have_lease && src->have_lease)
+		dst->lease_seconds = src->lease_seconds;
+	dst->have_mask |= src->have_mask;
+	dst->have_gateway |= src->have_gateway;
+	dst->have_dns |= src->have_dns;
+	dst->have_server |= src->have_server;
+	dst->have_lease |= src->have_lease;
+	return 0;
+}
+
 u32 net_dhcp_lease_seconds(void)
 {
 	u64 elapsed;
@@ -76,6 +101,7 @@ static void dhcp_apply(const struct dhcp_offer *o)
 int net_dhcp_renew(void)
 {
 	struct dhcp_offer ack;
+	struct dhcp_offer merged;
 
 	if (!dhcp_lease.have_ip || !dhcp_lease.have_server)
 		return -1;
@@ -85,11 +111,14 @@ int net_dhcp_renew(void)
 		return -1;
 	if (dhcp_wait(DHCP_ACK, &ack, 1500, NULL) < 0)
 		return -1;
-	if (!ack.have_ip)
-		ack = dhcp_lease;
+	merged = dhcp_lease;
+	if (dhcp_merge_offer(&merged, &ack) < 0)
+		return -1;
+	if (!merged.have_ip || merged.ip != dhcp_lease.ip)
+		return -1;
 
-	dhcp_apply(&ack);
-	dhcp_store(&ack);
+	dhcp_apply(&merged);
+	dhcp_store(&merged);
 	printk("dhcp: lease renewed %u.%u.%u.%u\n",
 	       (unsigned int)(net_local_ip() & 0xff),
 	       (unsigned int)((net_local_ip() >> 8) & 0xff),
@@ -155,14 +184,17 @@ int net_dhcp_configure(void)
 			continue;
 
 		dhcp_apply(&ack);
-		if (ack.have_ip && !ack.have_gateway && offer.have_gateway)
-			net_set_ip(ack.ip,
-				   ack.have_mask ? ack.mask : offer.mask,
-				   offer.gateway,
-				   ack.have_dns ? ack.dns : offer.dns);
-		if (!ack.have_ip)
+		if (ack.have_ip) {
+			struct dhcp_offer merged = ack;
+
+			if (dhcp_merge_offer(&merged, &offer) < 0)
+				continue;
+			dhcp_apply(&merged);
+			dhcp_store(&merged);
+		} else {
 			dhcp_apply(&offer);
-		dhcp_store(ack.have_ip ? &ack : &offer);
+			dhcp_store(&offer);
+		}
 
 leased:
 		printk("dhcp: lease %u.%u.%u.%u\n",

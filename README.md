@@ -227,7 +227,9 @@ wrong one.
 triple per driver, so nothing above it talks to virtio directly.
 `net-addr.c` does IPv4 and DHCP, `arp.c` the neighbour cache. `route.c`
 holds eight destination-prefix entries and selects the longest mask;
-`net_set_ip()` installs the local subnet and default gateway.
+`net_set_ip()` installs the local subnet and default gateway. Ethernet input
+filters frames for the local MAC or broadcast, and transmit failures are
+reported separately from successful packet counters.
 
 `ipv4.c` checks the full header and emits ICMP echo; datagrams larger than
 1500 bytes are split on the 8-byte boundary (1480 bytes per fragment).
@@ -237,9 +239,11 @@ for per-port waits. `tcp.c` is a single synchronous client: the last
 unacknowledged segment is copied for retransmission, RTO starts at 1 s,
 doubles, caps at 16 s, and gives up after five retries. `dns.c` follows
 compression pointers with a jump limit, checks the response ID/flags, skips
-CNAME records, and retries three times. `dhcp.c`/`dhcp-packet.c` parse
-options 51/58/59, keep the lease duration, renew from the leased source
-address, and send RELEASE as a unicast type-7 message to the leasing server.
+CNAME records, validates question type/class, and retries three times.
+`dhcp.c`/`dhcp-packet.c` validate the DHCP transaction, client MAC and
+IPv4 header, parse options 51/58/59, merge renewed option fields, keep the
+lease duration, renew from the leased source address, and send RELEASE as a
+unicast type-7 message to the leasing server.
 
 virtio-net is three files; its legacy split ring has to be 4096-byte
 aligned or every completion disappears without a word. The receive buffer
@@ -252,9 +256,10 @@ internal PHY through the GPHY window at `0xa400`, the MAC comes from
 `MAC0_BKP` where present and `IDR0` otherwise, and transmit sets NPQ in
 `TxPoll`.
 
-DHCP is synchronous and runs before the timer IRQ is unmasked, so its
-timeouts use the PIT channel-2 delay. virtio-net keeps 10.0.2.15/24 with
-gateway 10.0.2.2 as a slirp fallback. The 8168 has no such default.
+DHCP is synchronous and runs after timer setup but before the timer IRQ is
+unmasked, so its timeouts use the PIT channel-2 delay. Both boot paths
+initialize the network stack. virtio-net keeps 10.0.2.15/24 with gateway
+10.0.2.2 as a slirp fallback. The 8168 has no such default.
 
 ```
 qemu-system-x86_64 ... -netdev user,id=n0 -device virtio-net-pci,netdev=n0

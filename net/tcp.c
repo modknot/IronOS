@@ -22,6 +22,9 @@
 #define TCP_STATE_SYN_SENT	1
 #define TCP_STATE_ESTABLISHED	2
 
+#define TCP_SEQ_LT(a, b)		((s32)((a) - (b)) < 0)
+#define TCP_SEQ_LE(a, b)		((s32)((a) - (b)) <= 0)
+
 static struct tcp_conn {
 	int state;
 	int rst;
@@ -99,15 +102,16 @@ static void tcp_ack(u32 ack, u8 flags)
 	if (!(flags & TCP_ACK))
 		return;
 
-	if (ack > tc.snd_nxt) {
+	if (TCP_SEQ_LT(ack, tc.snd_una) || TCP_SEQ_LT(tc.snd_nxt, ack)) {
 		tc.failed = 1;
 		return;
 	}
 
-	if (ack > tc.snd_una)
+	if (TCP_SEQ_LT(tc.snd_una, ack))
 		tc.snd_una = ack;
 
-	if (tc.pending && ack >= tc.pending_seq + tc.pending_len)
+	if (tc.pending &&
+	    TCP_SEQ_LE(tc.pending_seq + tc.pending_len, ack))
 		tcp_clear_pending();
 }
 
@@ -263,10 +267,10 @@ int net_tcp_request(u32 ip, u16 port, const void *req, u32 reqlen,
 	int ret = -1;
 	u32 copy;
 
-	if (!net_ready())
+	if (!net_ready() || !net_local_ip() || !ip || !port)
 		return -1;
 
-	if (reqlen > TCP_MSS)
+	if (reqlen > TCP_MSS || (reqlen && !req))
 		return -1;
 
 	if (net_arp_resolve(ip, mac, 2000) < 0)

@@ -39,8 +39,10 @@ int net_udp_bind(u16 port)
 {
 	int i;
 
+	if (!port)
+		return -1;
 	if (slot_for_port(port))
-		return 0;
+		return -1;
 
 	for (i = 0; i < UDP_SLOTS; i++) {
 		if (!udp_slots[i].bound) {
@@ -78,7 +80,8 @@ int net_udp_send(u32 ip, u16 dport, u16 sport, const void *data, u32 len)
 	u32 total = 8 + len;
 	u16 csum;
 
-	if (len > NET_MTU - 20 - 8)
+	if (!net_ready() || !net_local_ip() || (!data && len) ||
+	    !dport || !sport || len > NET_MTU - 20 - 8)
 		return -1;
 
 	memset(udp, 0, sizeof(*udp));
@@ -86,7 +89,8 @@ int net_udp_send(u32 ip, u16 dport, u16 sport, const void *data, u32 len)
 	udp->dport = net_htons(dport);
 	udp->len = net_htons((u16)total);
 
-	memcpy(pkt + 8, data, len);
+	if (len)
+		memcpy(pkt + 8, data, len);
 
 	csum = net_csum_pseudo(net_local_ip(), ip, IP_PROTO_UDP, pkt, total);
 	if (csum == 0)
@@ -105,6 +109,10 @@ void udp_input(const u8 *pkt, u32 len, u32 src, u32 dst)
 
 	if (len < sizeof(*udp))
 		return;
+	if (src == 0 ||
+	    (dst != net_local_ip() && dst != 0xffffffffUL &&
+	     dst != (net_local_ip() | ~net_netmask())))
+		return;
 
 	ulen = net_ntohs(udp->len);
 	if (ulen < 8 || ulen > len)
@@ -116,6 +124,8 @@ void udp_input(const u8 *pkt, u32 len, u32 src, u32 dst)
 	}
 
 	dport = net_ntohs(udp->dport);
+	if (!dport)
+		return;
 	slot = slot_for_port(dport);
 	if (!slot) {
 		int i;

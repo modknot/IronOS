@@ -9,6 +9,7 @@
 
 # QEMU and the font probes live here; none of it is source
 /tools/qemu/
+/tools/zig/
 /tools/*.exe
 /tools/*.pdb
 

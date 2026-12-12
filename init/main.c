@@ -5,6 +5,7 @@
 #include <kernel/fs.h>
 #include <kernel/keyboard.h>
 #include <kernel/mm.h>
+#include <kernel/net.h>
 #include <kernel/printk.h>
 #include <kernel/sched.h>
 #include <kernel/vmm.h>
@@ -58,6 +59,7 @@ void kernel_main(u64 magic, u64 info)
 
 	setup_arch();
 	timer_init();
+	net_init();
 	keyboard_init();
 	usb_probe();
 	xhci_init();

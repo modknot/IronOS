@@ -47,8 +47,17 @@ static void arp_store(u32 ip, const u8 *mac)
 			slot = i;
 	}
 
-	if (slot < 0)
+	if (slot < 0) {
+		u64 oldest = arp_cache[0].updated;
+
 		slot = 0;
+		for (i = 1; i < ARP_CACHE_SIZE; i++) {
+			if (arp_cache[i].updated < oldest) {
+				oldest = arp_cache[i].updated;
+				slot = i;
+			}
+		}
+	}
 
 	arp_cache[slot].valid = 1;
 	arp_cache[slot].ip = ip;
@@ -65,8 +74,6 @@ static int arp_send_request(u32 ip)
 	int i;
 
 	memset(frame, 0, sizeof(frame));
-	net_get_mac(mac);
-
 	net_get_mac(mac);
 
 	for (i = 0; i < ETH_ALEN; i++) {
@@ -92,7 +99,11 @@ int net_arp_resolve(u32 ip, u8 mac[ETH_ALEN], u32 timeout_ms)
 {
 	struct arp_entry *entry;
 	u64 deadline;
+	u64 next_request;
 	u32 nexthop;
+
+	if (!mac)
+		return -1;
 
 	if (net_route_lookup(ip, &nexthop) == 0)
 		ip = nexthop;
@@ -103,10 +114,15 @@ int net_arp_resolve(u32 ip, u8 mac[ETH_ALEN], u32 timeout_ms)
 		return 0;
 	}
 
-	arp_send_request(ip);
-
 	deadline = get_jiffies() + timeout_ms;
+	next_request = 0;
 	while (get_jiffies() < deadline) {
+		if (get_jiffies() >= next_request) {
+			if (arp_send_request(ip) < 0)
+				return -1;
+			next_request = get_jiffies() + 250;
+		}
+
 		entry = arp_lookup(ip);
 		if (entry) {
 			memcpy(mac, entry->mac, ETH_ALEN);
@@ -131,11 +147,16 @@ void arp_input(const u8 *frame, u32 len)
 	if (len < ETH_HDR_LEN + sizeof(struct arp_hdr))
 		return;
 	if (net_ntohs(arp->hw_type) != 1 ||
-	    net_ntohs(arp->proto_type) != ETH_TYPE_IP)
+	    net_ntohs(arp->proto_type) != ETH_TYPE_IP ||
+	    arp->hw_len != ETH_ALEN || arp->proto_len != 4 ||
+	    arp->sender_ip == 0 || (arp->sender_mac[0] & 1))
 		return;
 
+	arp_store(arp->sender_ip, arp->sender_mac);
+
 	if (net_ntohs(arp->opcode) == 2) {
-		arp_store(arp->sender_ip, arp->sender_mac);
+		if (arp->target_ip != net_local_ip())
+			return;
 		return;
 	}
 
