@@ -105,7 +105,7 @@ check() {
 check "IronOS UEFI: entry"
 check "gfx: back="
 check "kbd: selftest ok"
-check "IronOS shell"
+check "IronOS secure shell"
 
 want='!@#$%^&*()_+{}|:"<>?~1234567890+-*/.'
 if grep -Fq "$want" "$log"; then
