@@ -5,6 +5,7 @@
 #include <kernel/fs.h>
 #include <kernel/printk.h>
 #include <kernel/sched.h>
+#include <kernel/sha256.h>
 #include <kernel/security.h>
 #include <kernel/string.h>
 
@@ -39,13 +40,6 @@ struct auth_database_v1 {
 	u32 count;
 	struct auth_account accounts[AUTH_ACCOUNT_MAX];
 	u32 crc;
-};
-
-struct sha256_state {
-	u32 state[8];
-	u64 bit_count;
-	u8 block[64];
-	u32 block_used;
 };
 
 static const u32 sha256_k[64] = {
@@ -91,7 +85,7 @@ static void store_be32(u8 *p, u32 value)
 	p[3] = (u8)value;
 }
 
-static void sha256_transform(struct sha256_state *ctx, const u8 *block)
+static void sha256_transform(struct iron_sha256_ctx *ctx, const u8 *block)
 {
 	u32 w[64];
 	u32 a, b, c, d, e, f, g, h;
@@ -145,7 +139,7 @@ static void sha256_transform(struct sha256_state *ctx, const u8 *block)
 	ctx->state[7] += h;
 }
 
-static void sha256_init(struct sha256_state *ctx)
+void iron_sha256_init(struct iron_sha256_ctx *ctx)
 {
 	static const u32 initial[8] = {
 		0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
@@ -157,8 +151,8 @@ static void sha256_init(struct sha256_state *ctx)
 	ctx->block_used = 0;
 }
 
-static void sha256_update(struct sha256_state *ctx, const void *input,
-			  size_t length)
+void iron_sha256_update(struct iron_sha256_ctx *ctx, const void *input,
+			size_t length)
 {
 	const u8 *bytes = input;
 
@@ -179,7 +173,7 @@ static void sha256_update(struct sha256_state *ctx, const void *input,
 	}
 }
 
-static void sha256_final(struct sha256_state *ctx, u8 digest[32])
+void iron_sha256_final(struct iron_sha256_ctx *ctx, u8 digest[32])
 {
 	u64 bits = ctx->bit_count;
 	u32 i;
@@ -202,11 +196,11 @@ static void sha256_final(struct sha256_state *ctx, u8 digest[32])
 
 static void sha256(const void *data, size_t length, u8 digest[32])
 {
-	struct sha256_state ctx;
+	struct iron_sha256_ctx ctx;
 
-	sha256_init(&ctx);
-	sha256_update(&ctx, data, length);
-	sha256_final(&ctx, digest);
+	iron_sha256_init(&ctx);
+	iron_sha256_update(&ctx, data, length);
+	iron_sha256_final(&ctx, digest);
 }
 
 static void hmac_sha256(const u8 *key, size_t key_len,
@@ -216,7 +210,7 @@ static void hmac_sha256(const u8 *key, size_t key_len,
 	u8 key_block[64];
 	u8 inner_hash[32];
 	u8 pad[64];
-	struct sha256_state ctx;
+	struct iron_sha256_ctx ctx;
 	u32 i;
 
 	memset(key_block, 0, sizeof(key_block));
@@ -226,17 +220,17 @@ static void hmac_sha256(const u8 *key, size_t key_len,
 		memcpy(key_block, key, key_len);
 	for (i = 0; i < sizeof(pad); i++)
 		pad[i] = key_block[i] ^ 0x36;
-	sha256_init(&ctx);
-	sha256_update(&ctx, pad, sizeof(pad));
-	sha256_update(&ctx, message, message_len);
-	sha256_final(&ctx, inner_hash);
+	iron_sha256_init(&ctx);
+	iron_sha256_update(&ctx, pad, sizeof(pad));
+	iron_sha256_update(&ctx, message, message_len);
+	iron_sha256_final(&ctx, inner_hash);
 
 	for (i = 0; i < sizeof(pad); i++)
 		pad[i] = key_block[i] ^ 0x5c;
-	sha256_init(&ctx);
-	sha256_update(&ctx, pad, sizeof(pad));
-	sha256_update(&ctx, inner_hash, sizeof(inner_hash));
-	sha256_final(&ctx, digest);
+	iron_sha256_init(&ctx);
+	iron_sha256_update(&ctx, pad, sizeof(pad));
+	iron_sha256_update(&ctx, inner_hash, sizeof(inner_hash));
+	iron_sha256_final(&ctx, digest);
 	memset(key_block, 0, sizeof(key_block));
 	memset(inner_hash, 0, sizeof(inner_hash));
 	memset(pad, 0, sizeof(pad));

@@ -181,8 +181,12 @@ void net_udp_flush(void);
 void udp_input(const u8 *pkt, u32 len, u32 src, u32 dst);
 
 /* TCP client (net/tcp.c). */
+typedef int (*net_tcp_data_callback)(const u8 *data, u32 len, void *arg);
 int net_tcp_request(u32 ip, u16 port, const void *req, u32 reqlen,
 		    void *resp, u32 max, u32 timeout_ms);
+int net_tcp_request_stream(u32 ip, u16 port, const void *req, u32 reqlen,
+			   net_tcp_data_callback callback, void *arg,
+			   u32 timeout_ms);
 void tcp_input(const u8 *pkt, u32 len, u32 src, u32 dst);
 
 /* DNS over UDP (net/dns.c). */

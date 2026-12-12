@@ -1,0 +1,30 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef _IRONOS_IPKG_H
+#define _IRONOS_IPKG_H
+
+#include <kernel/types.h>
+
+#define IPKG_VERSION 1
+#define IPKG_FILE_MAX 8
+#define IPKG_PACKAGE_MAX (4U * 1024U * 1024U)
+
+#define IPKG_FILE_BIN 1
+#define IPKG_FILE_LIB 2
+
+struct ipkg_header {
+	u8 magic[8];
+	u32 version;
+	u32 file_count;
+	char package_name[64];
+	char package_version[32];
+	u32 payload_size;
+} __attribute__((packed));
+
+struct ipkg_record {
+	u32 kind;
+	u32 size;
+	u32 crc32;
+	char name[64];
+} __attribute__((packed));
+
+#endif /* _IRONOS_IPKG_H */

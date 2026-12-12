@@ -4,11 +4,16 @@
 
 #include <kernel/types.h>
 
-/* Virtual layout of the demo user address space. */
+/* Virtual layout shared by user images, libraries, and the user stack. */
 #define USER_CODE_BASE  0x0000008000000000ULL
-#define USER_STACK_BASE 0x0000008000001000ULL
-#define USER_STACK_TOP  (USER_STACK_BASE + 0x1000ULL)
+#define USER_MODULE_SPAN 0x01000000ULL
+#define USER_MODULE_MAX 8
+#define USER_STACK_BASE (USER_CODE_BASE + USER_MODULE_SPAN * USER_MODULE_MAX)
+#define USER_STACK_PAGES 4
+#define USER_STACK_TOP  (USER_STACK_BASE + USER_STACK_PAGES * 0x1000ULL)
+#define USER_REGION_END (USER_STACK_TOP)
 
 int user_spawn(void);
+int user_exec(const char *path);
 
 #endif /* _IRONOS_PROC_H */

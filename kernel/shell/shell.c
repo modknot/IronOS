@@ -7,6 +7,7 @@
 #include <kernel/fs.h>
 #include <kernel/keyboard.h>
 #include <kernel/mm.h>
+#include <kernel/proc.h>
 #include <kernel/printk.h>
 #include <kernel/rtc.h>
 #include <kernel/security.h>
@@ -295,6 +296,12 @@ static void run_command(int argc, char **argv)
 		cmd_touch(shell_cwd, argc, argv);
 	else if (!strcmp(argv[0], "rm"))
 		cmd_rm(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "install"))
+		cmd_install(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "pkg"))
+		cmd_pkg(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "run"))
+		cmd_run(argc, argv);
 	else if (!strcmp(argv[0], "stat"))
 		cmd_stat(shell_cwd, argc, argv);
 	else if (!strcmp(argv[0], "chmod"))

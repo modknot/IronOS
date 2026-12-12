@@ -92,6 +92,66 @@ isr80:
 	pushq $0x80
 	jmp isr_common
 
+	/*
+	 * The x86-64 SYSCALL instruction does not switch stacks. The kernel
+	 * uses one non-preemptible stack because FMASK clears IF on entry.
+	 */
+	.globl linux_syscall_entry
+linux_syscall_entry:
+	cli
+	movq %rsp, linux_syscall_user_rsp(%rip)
+	movq %rcx, linux_syscall_user_rip(%rip)
+	movq %r11, linux_syscall_user_rflags(%rip)
+	leaq linux_syscall_stack_top(%rip), %rsp
+
+	pushq %rbx
+	pushq %rbp
+	pushq %r12
+	pushq %r13
+	pushq %r14
+	pushq %r15
+	pushq %rdi
+	pushq %rsi
+	pushq %rdx
+	pushq %r10
+	pushq %r8
+	pushq %r9
+
+	subq $16, %rsp
+	movq %r9, (%rsp)
+	movq %r8, %r9
+	movq %r10, %r8
+	movq %rdx, %rcx
+	movq %rsi, %rdx
+	movq %rdi, %rsi
+	movq %rax, %rdi
+	call linux_syscall_dispatch
+	addq $16, %rsp
+
+	popq %r9
+	popq %r8
+	popq %r10
+	popq %rdx
+	popq %rsi
+	popq %rdi
+	popq %r15
+	popq %r14
+	popq %r13
+	popq %r12
+	popq %rbp
+	popq %rbx
+
+	movq linux_syscall_user_rflags(%rip), %rcx
+	andq $0x8d5, %rcx
+	orq $0x202, %rcx
+	pushq $0x23
+	movq linux_syscall_user_rsp(%rip), %rdx
+	pushq %rdx
+	pushq %rcx
+	pushq $0x1b
+	pushq linux_syscall_user_rip(%rip)
+	iretq
+
 /* MSI vector used by the xHCI controller (vector 64). */
 	.globl irq64
 irq64:
@@ -207,10 +267,35 @@ user_enter_task:
 	pushq $0x202		/* RFLAGS, IF set */
 	pushq $0x1b		/* user CS */
 	pushq %rsi		/* user RIP */
+	xorq %rax, %rax
+	xorq %rbx, %rbx
+	xorq %rcx, %rcx
+	xorq %rdx, %rdx
+	xorq %rsi, %rsi
+	xorq %rdi, %rdi
+	xorq %rbp, %rbp
+	xorq %r8, %r8
+	xorq %r9, %r9
+	xorq %r10, %r10
+	xorq %r11, %r11
+	xorq %r12, %r12
+	xorq %r13, %r13
+	xorq %r14, %r14
+	xorq %r15, %r15
 	iretq
 
 	.section .bss
 	.align 8
 	.globl kernel_cr3_save
 kernel_cr3_save:
+	.zero 8
+	.align 16
+linux_syscall_stack:
+	.skip 16384
+linux_syscall_stack_top:
+linux_syscall_user_rsp:
+	.zero 8
+linux_syscall_user_rip:
+	.zero 8
+linux_syscall_user_rflags:
 	.zero 8

@@ -51,12 +51,16 @@ obj-y := \
 	kernel/shell/shell.o \
 	kernel/shell/shell-cmds.o \
 	kernel/shell/shell-fs.o \
+	kernel/shell/shell-pkg.o \
+	kernel/shell/shell-ipkg.o \
+	kernel/shell/shell-fetch.o \
 	kernel/shell/shell-net.o \
 	kernel/shell/shell-util.o \
 	kernel/sched/sched.o \
 	kernel/sched/sched-demo.o \
 	kernel/syscall.o \
 	kernel/proc/user.o \
+	kernel/proc/elf.o \
 	user/user_prog.o \
 	kernel/persist/settings.o \
 	kernel/persist/log.o \
@@ -196,12 +200,16 @@ UEFI_C_SRCS := \
 	kernel/shell/shell.c \
 	kernel/shell/shell-cmds.c \
 	kernel/shell/shell-fs.c \
+	kernel/shell/shell-pkg.c \
+	kernel/shell/shell-ipkg.c \
+	kernel/shell/shell-fetch.c \
 	kernel/shell/shell-net.c \
 	kernel/shell/shell-util.c \
 	kernel/sched/sched.c \
 	kernel/sched/sched-demo.c \
 	kernel/syscall.c \
 	kernel/proc/user.c \
+	kernel/proc/elf.c \
 	kernel/persist/settings.c \
 	kernel/persist/log.c \
 	kernel/persist/data.c \

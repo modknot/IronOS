@@ -38,6 +38,8 @@ static struct tcp_conn {
 	u32 rxlen;
 	int got_fin;
 	u8 rxbuf[TCP_RX_MAX];
+	net_tcp_data_callback data_callback;
+	void *data_callback_arg;
 
 	int pending;
 	u8 pending_flags;
@@ -203,13 +205,20 @@ void tcp_input(const u8 *pkt, u32 len, u32 src, u32 dst)
 
 	if (dlen > 0) {
 		if (seq == tc.rcv_nxt) {
-			u32 copy = dlen;
+			if (tc.data_callback) {
+				if (tc.data_callback(data, dlen,
+						     tc.data_callback_arg) < 0) {
+					tc.failed = 1;
+					return;
+				}
+			} else {
+				u32 copy = dlen;
 
-			if (tc.rxlen + copy > TCP_RX_MAX)
-				copy = TCP_RX_MAX - tc.rxlen;
-
-			memcpy(tc.rxbuf + tc.rxlen, data, copy);
-			tc.rxlen += copy;
+				if (tc.rxlen + copy > TCP_RX_MAX)
+					copy = TCP_RX_MAX - tc.rxlen;
+				memcpy(tc.rxbuf + tc.rxlen, data, copy);
+				tc.rxlen += copy;
+			}
 			tc.rcv_nxt = seq + dlen;
 		}
 		tcp_send_seg(tc.rip, tc.rport, tc.lport, tc.snd_nxt,
@@ -259,8 +268,10 @@ static int data_arrived(void)
 	return tc.rxlen > 0 || tc.got_fin;
 }
 
-int net_tcp_request(u32 ip, u16 port, const void *req, u32 reqlen,
-		    void *resp, u32 max, u32 timeout_ms)
+static int tcp_request(u32 ip, u16 port, const void *req, u32 reqlen,
+		       void *resp, u32 max,
+		       net_tcp_data_callback callback, void *arg,
+		       u32 timeout_ms)
 {
 	u8 mac[ETH_ALEN];
 	u64 deadline;
@@ -283,6 +294,8 @@ int net_tcp_request(u32 ip, u16 port, const void *req, u32 reqlen,
 	tc.snd_nxt = 0x10000000UL;
 	tc.snd_una = tc.snd_nxt;
 	tc.state = TCP_STATE_SYN_SENT;
+	tc.data_callback = callback;
+	tc.data_callback_arg = arg;
 
 	if (tcp_send_seg(ip, port, tc.lport, tc.snd_nxt, 0,
 			 TCP_SYN, NULL, 0) < 0)
@@ -313,12 +326,17 @@ int net_tcp_request(u32 ip, u16 port, const void *req, u32 reqlen,
 	deadline = get_jiffies() + timeout_ms;
 	(void)tcp_wait(deadline, data_arrived);
 
-	copy = tc.rxlen;
-	if (copy > max)
-		copy = max;
-	if (resp && copy)
-		memcpy(resp, tc.rxbuf, copy);
-	ret = (int)copy;
+	if (callback) {
+		if (!tc.rst && !tc.failed && tc.got_fin)
+			ret = 0;
+	} else {
+		copy = tc.rxlen;
+		if (copy > max)
+			copy = max;
+		if (resp && copy)
+			memcpy(resp, tc.rxbuf, copy);
+		ret = (int)copy;
+	}
 
 	if (!tc.rst && !tc.failed) {
 		tcp_send_seg(ip, port, tc.lport, tc.snd_nxt, tc.rcv_nxt,
@@ -331,4 +349,21 @@ int net_tcp_request(u32 ip, u16 port, const void *req, u32 reqlen,
 	tc.state = TCP_STATE_IDLE;
 
 	return ret;
+}
+
+int net_tcp_request(u32 ip, u16 port, const void *req, u32 reqlen,
+		    void *resp, u32 max, u32 timeout_ms)
+{
+	return tcp_request(ip, port, req, reqlen, resp, max, NULL, NULL,
+			   timeout_ms);
+}
+
+int net_tcp_request_stream(u32 ip, u16 port, const void *req, u32 reqlen,
+			   net_tcp_data_callback callback, void *arg,
+			   u32 timeout_ms)
+{
+	if (!callback)
+		return -1;
+	return tcp_request(ip, port, req, reqlen, NULL, 0, callback, arg,
+			   timeout_ms);
 }

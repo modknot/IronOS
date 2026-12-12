@@ -7,7 +7,6 @@
 
 #define TASK_NAME_LEN 16
 #define TASK_SLICE_TICKS 10
-
 #define TASK_FLAG_USER 1
 
 enum task_state {
@@ -32,6 +31,7 @@ struct task {
 	u64 user_stack;
 	u64 user_code_phys;
 	u64 user_stack_phys;
+	void *user_data;
 	void (*fn)(void);	/* kernel thread entry point */
 	void (*release)(struct task *);
 	char name[TASK_NAME_LEN];
@@ -46,6 +46,8 @@ void sched_init(void);
 struct task *task_create(void (*fn)(void), const char *name);
 struct task *task_create_user(u64 cr3, u64 entry, u64 stack,
 			      u64 code_phys, u64 stack_phys,
+			      void *user_data,
+			      const struct security_cred *cred,
 			      void (*release)(struct task *),
 			      const char *name);
 void schedule(void);

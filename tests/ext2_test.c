@@ -16,10 +16,11 @@
 #include <kernel/partition.h>
 #include <kernel/sched.h>
 #include <kernel/security.h>
+#include <kernel/sha256.h>
 #include <kernel/string.h>
 #include <kernel/wal.h>
 
-static u8 disk_image[128 * BLOCK_SECTOR_SIZE];
+static u8 disk_image[256 * BLOCK_SECTOR_SIZE];
 static struct task test_task;
 struct test_auth_account {
 	char name[16];
@@ -50,7 +51,7 @@ struct test_auth_database_v2 {
 static struct partition_info test_partition = {
 	.used = 1,
 	.start_lba = 0,
-	.sectors = 128,
+	.sectors = 256,
 	.fs = PART_FS_EXT2,
 };
 
@@ -66,6 +67,24 @@ static void put32(u8 *p, u32 value)
 	p[1] = (u8)(value >> 8);
 	p[2] = (u8)(value >> 16);
 	p[3] = (u8)(value >> 24);
+}
+
+static void test_sha256_streaming(void)
+{
+	static const u8 expected[32] = {
+		0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea,
+		0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22, 0x23,
+		0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c,
+		0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00, 0x15, 0xad,
+	};
+	struct iron_sha256_ctx context;
+	u8 digest[32];
+
+	iron_sha256_init(&context);
+	iron_sha256_update(&context, "a", 1);
+	iron_sha256_update(&context, "bc", 2);
+	iron_sha256_final(&context, digest);
+	assert(memcmp(digest, expected, sizeof(expected)) == 0);
 }
 
 struct task *task_current(void)
@@ -180,6 +199,50 @@ static int write_qemu_fixture(const char *path)
 	return fclose(image);
 }
 
+static void add_qemu_file_fixture(const char *source_path,
+				  const char *target_path)
+{
+	struct inode *inode;
+	FILE *file;
+	long size;
+	u8 *data;
+
+	file = fopen(source_path, "rb");
+	assert(file);
+	assert(fseek(file, 0, SEEK_END) == 0);
+	size = ftell(file);
+	assert(size > 0 && size <= 4 * 1024 * 1024);
+	assert(fseek(file, 0, SEEK_SET) == 0);
+	data = malloc((size_t)size);
+	assert(data);
+	assert(fread(data, (size_t)size, 1, file) == 1);
+	assert(fclose(file) == 0);
+
+	inode = vfs_create_file(ramfs_root(), target_path);
+	assert(inode);
+	assert(vfs_write(inode, data, (size_t)size, 0) == size);
+	assert(vfs_chmod(inode, 0644) == 0);
+	assert(vfs_set_label(inode, "public_content_t") == 0);
+	free(data);
+}
+
+static void add_qemu_elf_fixture(void)
+{
+	const char *elf_path = getenv("IRONOS_QEMU_ELF");
+	const char *library_path = getenv("IRONOS_QEMU_SO");
+	const char *linux_path = getenv("IRONOS_QEMU_LINUX_ELF");
+	const char *package_path = getenv("IRONOS_QEMU_IPKG");
+
+	if (elf_path)
+		add_qemu_file_fixture(elf_path, "/posix/tmp/hello.elf");
+	if (library_path)
+		add_qemu_file_fixture(library_path, "/posix/tmp/libhello.so");
+	if (linux_path)
+		add_qemu_file_fixture(linux_path, "/posix/tmp/linux.elf");
+	if (package_path)
+		add_qemu_file_fixture(package_path, "/posix/tmp/linux-demo.ipkg");
+}
+
 int main(void)
 {
 	u8 *super = disk_image + 2 * BLOCK_SECTOR_SIZE;
@@ -211,13 +274,14 @@ int main(void)
 	u8 *xattr;
 	u32 allocated_block;
 
+	test_sha256_streaming();
 	put32(super, 64);
-	put32(super + 4, 60);
-	put32(super + 12, 46);
+	put32(super + 4, 124);
+	put32(super + 12, 110);
 	put32(super + 16, 54);
 	put32(super + 20, 1);
 	put32(super + 24, 0);
-	put32(super + 32, 63);
+	put32(super + 32, 123);
 	put32(super + 40, 64);
 	put16(super + 56, 0xef53);
 	put32(super + 76, 1);
@@ -228,7 +292,7 @@ int main(void)
 	put32(group, 3);
 	put32(group + 4, 4);
 	put32(group + 8, 5);
-	put16(group + 12, 46);
+	put16(group + 12, 110);
 	put16(group + 14, 54);
 	for (u32 block = 1; block <= 14; block++)
 		disk_image[3 * 1024 + ((block - 1) >> 3)] |=
@@ -415,8 +479,10 @@ int main(void)
 	{
 		const char *fixture_path = getenv("IRONOS_QEMU_EXT2_FIXTURE");
 
-		if (fixture_path)
+		if (fixture_path) {
+			add_qemu_elf_fixture();
 			assert(write_qemu_fixture(fixture_path) == 0);
+		}
 	}
 	puts("ext2 tests: ok");
 	return 0;

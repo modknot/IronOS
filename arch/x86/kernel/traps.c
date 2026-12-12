@@ -50,6 +50,16 @@ static void do_exception(struct pt_regs *regs)
 {
 	const char *name = "unknown";
 
+	if ((regs->cs & 3) == 3) {
+		if (regs->vector < 32)
+			name = exception_names[regs->vector];
+		printk("user: pid %u terminated by %s at 0x%llx\n",
+		       task_current()->pid, name,
+		       (unsigned long long)regs->rip);
+		task_exit();
+		return;
+	}
+
 	if (regs->vector < 32)
 		name = exception_names[regs->vector];
 

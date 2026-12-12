@@ -102,6 +102,78 @@ numbers and allocator statistics are all eight bytes. The page bitmap is
 sized from the usable memory map, which is why a 6 GiB guest reports
 `total memory: 6093 MiB` and `Pages: 2097152` in `free`.
 
+## Installing and running software
+
+The shell can install local ELF files from the mounted filesystem. As root:
+
+```
+install /posix/tmp/libdemo.so lib
+install /posix/tmp/demo.elf bin
+pkg install /posix/tmp/demo.ipkg
+pkg list
+run /posix/bin/demo.elf
+pkg remove bin demo.elf
+```
+
+`install` copies a regular file into persistent `/posix/lib` or `/posix/bin`;
+executable files receive mode `0755`, libraries `0644`. Each shared library
+must be installed separately. `pkg list` lists files in those directories,
+and installation/removal are root-only. Version-1 `.ipkg` archives can hold
+up to eight named executables/libraries. They include package name/version
+metadata and per-file CRC32 checks for corruption, but no dependency solver,
+signature, or independent package database. Create one on a host with:
+
+```
+python scripts/mkipkg.py --name demo --version 1.0 --output demo.ipkg \
+  --bin demo.elf --lib libdemo.so
+```
+
+Packages can be fetched over HTTP by providing the SHA-256 digest through an
+independent trusted channel:
+
+```
+pkg fetch http://mirror.example/demo.ipkg <trusted-sha256>
+pkg install /posix/tmp/demo.ipkg
+```
+
+The fetcher accepts only HTTP 200 responses with `Content-Length` (no
+redirects, compression, or chunked transfer), writes to `/posix/tmp`, and
+removes partial files or hash mismatches. It does not implement TLS; the
+provided digest must not come from the same untrusted HTTP response. Download
+and installation are separate commands, and fetching never executes a package.
+
+Applications must be x86-64 ELF64 `ET_DYN` images built for the IronOS syscall
+ABI in [`include/ironos/syscall.h`](include/ironos/syscall.h). A small no-libc
+application can be built with a Zig toolchain as follows:
+
+```
+zig cc -target x86_64-linux-musl -O2 -fPIC -nostdlib -shared \
+  -Wl,--hash-style=sysv -Wl,-soname,libdemo.so \
+  -o libdemo.so demo-lib.c
+zig cc -target x86_64-linux-musl -O2 -fPIC -nostdlib -shared \
+  -Wl,--hash-style=sysv -Wl,-e,_start -Iinclude -L. \
+  -o demo.elf demo.c -ldemo
+```
+
+  For a static, no-libc Linux x86-64 program, IronOS also supports the Linux
+  `syscall` instruction with `write` to stdout/stderr, `getpid`, `exit`, and
+  `exit_group`. This is a small syscall ABI subset, not glibc compatibility:
+  `PT_INTERP`, dynamic glibc, Linux C runtime startup, and other syscalls are not
+  supported. A minimal assembly test ELF can be built with:
+
+  ```
+  zig cc -target x86_64-linux-musl -nostdlib -fPIC -shared \
+    -Wl,--hash-style=sysv -Wl,-e,_start \
+    -o linux-demo.elf tests/linux_syscall_hello.S
+  ```
+
+  The Linux target emits the ELF container; programs must not depend on Linux
+  libraries. The loader supports SysV ELF hashes and a limited set of x86-64
+  RELA relocations, resolves IronOS `DT_NEEDED` names from `/posix/lib`, and
+  rejects `PT_INTERP`. Programs start with an empty `argv`/`envp` and a minimal
+  auxiliary vector. Files larger than 4 MiB and unsupported ELF features are
+  rejected.
+
 ## CI
 
 `.github/workflows/build.yml` builds and boots the image on every push. It needs

@@ -6,6 +6,7 @@ use crate::sync::SpinLock;
 const PRESENT: u64 = 1;
 const WRITE: u64 = 2;
 const USER: u64 = 4;
+const NX: u64 = 1 << 63;
 const LARGE: u64 = 1 << 7;
 const PAGE_MASK: u64 = 0x000f_ffff_ffff_f000;
 const PAGE_2M_MASK: u64 = 0x000f_ffff_ffe0_0000;
@@ -26,6 +27,7 @@ static mut MMIO_PD: [PageTable; MMIO_WINDOWS] = [PageTable([0; 512]); MMIO_WINDO
 static mut MMIO_BASE: [u64; MMIO_WINDOWS] = [0; MMIO_WINDOWS];
 static mut MMIO_PML4: [u16; MMIO_WINDOWS] = [u16::MAX; MMIO_WINDOWS];
 static mut MMIO_COUNT: usize = 0;
+static mut NX_ENABLED: bool = false;
 
 static VMM_LOCK: SpinLock<()> = SpinLock::new(());
 
@@ -129,6 +131,33 @@ pub unsafe extern "C" fn kernel_pagetable_init() {
     let pd = core::ptr::addr_of_mut!(KERNEL_PD) as *mut PageTable;
     let mmio_pdpt = core::ptr::addr_of_mut!(MMIO_PDPT) as *mut PageTable;
     let mmio_pd = core::ptr::addr_of_mut!(MMIO_PD) as *mut PageTable;
+
+    let max_leaf = core::arch::x86_64::__cpuid(0x8000_0000).eax;
+    if max_leaf >= 0x8000_0001 {
+        let features = core::arch::x86_64::__cpuid(0x8000_0001).edx;
+        if features & (1 << 20) != 0 {
+            let mut low: u32;
+            let mut high: u32;
+            core::arch::asm!(
+                "rdmsr",
+                in("ecx") 0xc000_0080u32,
+                out("eax") low,
+                out("edx") high,
+                options(nostack, preserves_flags)
+            );
+            let efer = ((high as u64) << 32) | low as u64 | (1 << 11);
+            low = efer as u32;
+            high = (efer >> 32) as u32;
+            core::arch::asm!(
+                "wrmsr",
+                in("ecx") 0xc000_0080u32,
+                in("eax") low,
+                in("edx") high,
+                options(nostack, preserves_flags)
+            );
+            NX_ENABLED = true;
+        }
+    }
 
     core::ptr::write_bytes(pml4, 0, 512);
     core::ptr::write_bytes(pdpt, 0, 512);
@@ -335,7 +364,10 @@ pub unsafe extern "C" fn rust_vmm_map(space: u64, virt: u64, phys: u64, flags: u
     if *leaf & PRESENT != 0 {
         return -1;
     }
-    let extra = (flags as u64) & (WRITE | USER);
+    let mut extra = (flags as u64) & (WRITE | USER);
+    if NX_ENABLED && flags & 8 == 0 {
+        extra |= NX;
+    }
     *leaf = phys | PRESENT | extra;
     0
 }
@@ -368,8 +400,47 @@ pub unsafe extern "C" fn rust_vmm_map_2m(space: u64, virt: u64, phys: u64, flags
     if *leaf & PRESENT != 0 {
         return -1;
     }
-    let extra = (flags as u64) & (WRITE | USER);
+    let mut extra = (flags as u64) & (WRITE | USER);
+    if NX_ENABLED && flags & 8 == 0 {
+        extra |= NX;
+    }
     *leaf = phys | PRESENT | LARGE | extra;
+    0
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_vmm_protect(space: u64, virt: u64, flags: u32) -> i32 {
+    if !valid_root(space) || !is_canonical(virt) || virt & 0xfff != 0 {
+        return -1;
+    }
+
+    let _guard = VMM_LOCK.lock();
+    let i4 = (virt >> 39) & 0x1ff;
+    let i3 = (virt >> 30) & 0x1ff;
+    let i2 = (virt >> 21) & 0x1ff;
+    let i1 = (virt >> 12) & 0x1ff;
+    let e4 = *entry(space, i4);
+    if e4 & PRESENT == 0 {
+        return -1;
+    }
+    let e3 = *entry(e4 & PAGE_MASK, i3);
+    if e3 & PRESENT == 0 || e3 & LARGE != 0 {
+        return -1;
+    }
+    let e2 = *entry(e3 & PAGE_MASK, i2);
+    if e2 & PRESENT == 0 || e2 & LARGE != 0 {
+        return -1;
+    }
+    let leaf = entry(e2 & PAGE_MASK, i1);
+    if *leaf & PRESENT == 0 {
+        return -1;
+    }
+
+    *leaf &= !(WRITE | USER | NX);
+    *leaf |= (flags as u64) & (WRITE | USER);
+    if NX_ENABLED && flags & 8 == 0 {
+        *leaf |= NX;
+    }
     0
 }
 

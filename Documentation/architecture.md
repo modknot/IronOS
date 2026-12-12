@@ -151,11 +151,9 @@ metadata reads), `ext2-file.c` (file I/O), `ext2-alloc.c` (bitmap allocation),
 xattrs, and supports creating directories/files, direct and single-indirect
 file growth, truncation, and unlinking files or empty directories with
 block/inode reclamation. FAT32 and NTFS still synthesize ownership and mode and do not
-persist permission metadata. Supplementary-group administration, account
-removal, and executable loading are not implemented. SUID/SGID bits can be
-stored but cannot change execution credentials until an executable loader
-exists; therefore these bits must not be treated as an enforced privilege
-transition.
+persist permission metadata. Supplementary-group administration is not
+implemented. SUID/SGID bits can be stored but do not change execution
+credentials and must not be treated as an enforced privilege transition.
 
 ## Network
 
@@ -209,7 +207,12 @@ UDP keeps four receive slots, TCP is a single-connection client (SYN,
 SYN-ACK, data, ACK, FIN) with sequence-wrap-aware acknowledgement checks,
 and DNS sends and validates type-A queries. Only virtio-net has a slirp
 fallback with fixed address, gateway and resolver. An 8168 without a lease
-stays unaddressed on purpose.
+stays unaddressed on purpose. TCP also exposes a synchronous receive-callback
+path for bounded streaming clients; the package fetcher uses it to write HTTP
+body segments to ext2 while updating SHA-256. It accepts only HTTP responses
+with a fixed Content-Length and requires the expected digest out of band.
+There is no TLS implementation, so downloads are not confidential and the
+digest must be trusted independently of the HTTP server.
 
 ## Processes
 
@@ -218,13 +221,17 @@ because the table is built by hand and therefore ends exactly where the
 limit says it does; QEMU checks this and faults on `ltr` if the TSS
 descriptor is last. The selector values are in the README.
 
-Vector 0x80 is a DPL 3 interrupt gate to `isr80`. `rax` picks the call: 0
-exit, 1 write, 2 getpid.
+Vector 0x80 is a DPL 3 interrupt gate to `isr80` for the IronOS syscall ABI.
+Linux x86-64 programs enter through the `SYSCALL` MSRs and a dedicated
+non-preemptible kernel stack. The initial Linux syscall subset is write to
+stdout/stderr, getpid, exit and exit_group; unsupported calls return `-ENOSYS`.
+`PT_INTERP` is rejected, so this does not load glibc or a Linux dynamic linker.
 
 Ring 3 is an ordinary task now: `TASK_FLAG_USER`, its own CR3, a kernel
 stack from the BSS pool. `switch_to` writes CR3 on every user switch, and
 `task_start` sets `TSS.rsp0` before entering. `SYS_EXIT` marks the task
-dead; the next `schedule()` reaps it and releases the address space.
+dead; Linux syscalls return with `iretq`. The next `schedule()` reaps the
+task and releases the address space.
 `scheduler.md` has the frame layout and the traps.
 
 ## Desktop

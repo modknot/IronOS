@@ -47,7 +47,8 @@ int user_spawn(void)
 	}
 
 	for (addr = 0; addr < IDENTITY_LIMIT; addr += 0x200000ULL) {
-		if (rust_vmm_map_2m(space, addr, addr, VMM_WRITE) != 0) {
+		if (rust_vmm_map_2m(space, addr, addr,
+				    VMM_WRITE | VMM_EXEC) != 0) {
 			printk("user: identity map failed at 0x%llx\n",
 			       (unsigned long long)addr);
 			destroy_user(space, 0, 0);
@@ -92,7 +93,7 @@ int user_spawn(void)
 	memset((void *)(uintptr_t)stack_phys, 0, PAGE_SIZE);
 
 	if (rust_vmm_map(space, USER_CODE_BASE, code_phys,
-			 VMM_WRITE | VMM_USER) != 0 ||
+			 VMM_WRITE | VMM_USER | VMM_EXEC) != 0 ||
 	    rust_vmm_map(space, USER_STACK_BASE, stack_phys,
 			 VMM_WRITE | VMM_USER) != 0) {
 		printk("user: cannot map the user image\n");
@@ -110,7 +111,9 @@ int user_spawn(void)
 	 */
 	flags = irq_save_flags();
 	t = task_create_user(space, USER_CODE_BASE, USER_STACK_TOP,
-			     code_phys, stack_phys, user_task_release, "user");
+			     code_phys, stack_phys, NULL,
+			     NULL,
+			     user_task_release, "user");
 	if (!t) {
 		irq_restore_flags(flags);
 		destroy_user(space, code_phys, stack_phys);

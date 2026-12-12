@@ -255,6 +255,8 @@ struct task *task_create(void (*fn)(void), const char *name)
 
 struct task *task_create_user(u64 cr3, u64 entry, u64 stack,
 			      u64 code_phys, u64 stack_phys,
+			      void *user_data,
+			      const struct security_cred *cred,
 			      void (*release)(struct task *),
 			      const char *name)
 {
@@ -264,19 +266,24 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack,
 		return 0;
 
 	t->flags = TASK_FLAG_USER;
-	t->cred.uid = 65534;
-	t->cred.gid = 65534;
-	t->cred.group_count = 0;
-	t->cred.caps = 0;
-	t->umask = 0077;
-	memset(t->cred.groups, 0, sizeof(t->cred.groups));
-	memset(t->cred.domain, 0, sizeof(t->cred.domain));
-	strncpy(t->cred.domain, "user_t", sizeof(t->cred.domain) - 1);
+	if (cred) {
+		t->cred = *cred;
+	} else {
+		t->cred.uid = 65534;
+		t->cred.gid = 65534;
+		t->cred.group_count = 0;
+		t->cred.caps = 0;
+		t->umask = 0077;
+		memset(t->cred.groups, 0, sizeof(t->cred.groups));
+		memset(t->cred.domain, 0, sizeof(t->cred.domain));
+		strncpy(t->cred.domain, "user_t", sizeof(t->cred.domain) - 1);
+	}
 	t->cr3 = cr3;
 	t->user_entry = entry;
 	t->user_stack = stack;
 	t->user_code_phys = code_phys;
 	t->user_stack_phys = stack_phys;
+	t->user_data = user_data;
 	t->release = release;
 	task_link(t);
 	return t;
