@@ -45,12 +45,13 @@ int net_route_add(u32 dst, u32 mask, u32 gateway)
 {
 	int i;
 	int free_slot = -1;
+	u32 network = dst & mask;
 
 	if (!valid_prefix_mask(mask))
 		return -1;
 
 	for (i = 0; i < ROUTE_SLOTS; i++) {
-		if (routes[i].used && routes[i].dst == dst &&
+		if (routes[i].used && routes[i].dst == network &&
 		    routes[i].mask == mask) {
 			routes[i].gateway = gateway;
 			return 0;
@@ -62,7 +63,7 @@ int net_route_add(u32 dst, u32 mask, u32 gateway)
 	if (free_slot < 0)
 		return -1;
 	routes[free_slot].used = 1;
-	routes[free_slot].dst = dst & mask;
+	routes[free_slot].dst = network;
 	routes[free_slot].mask = mask;
 	routes[free_slot].gateway = gateway;
 	return 0;

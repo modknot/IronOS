@@ -15,6 +15,7 @@
 struct udp_slot {
 	int valid;
 	int bound;
+	int permanent;
 	u16 local_port;
 	u32 ip;
 	u16 port;
@@ -38,15 +39,20 @@ static struct udp_slot *slot_for_port(u16 port)
 int net_udp_bind(u16 port)
 {
 	int i;
+	struct udp_slot *slot;
 
 	if (!port)
 		return -1;
-	if (slot_for_port(port))
-		return -1;
+	slot = slot_for_port(port);
+	if (slot) {
+		slot->permanent = 1;
+		return 0;
+	}
 
 	for (i = 0; i < UDP_SLOTS; i++) {
 		if (!udp_slots[i].bound) {
 			udp_slots[i].bound = 1;
+			udp_slots[i].permanent = 1;
 			udp_slots[i].local_port = port;
 			udp_slots[i].valid = 0;
 			return 0;
@@ -61,16 +67,18 @@ void net_udp_unbind(u16 port)
 
 	if (!slot)
 		return;
-	slot->bound = 0;
-	slot->valid = 0;
+	memset(slot, 0, sizeof(*slot));
 }
 
 void net_udp_flush(void)
 {
 	int i;
 
-	for (i = 0; i < UDP_SLOTS; i++)
+	for (i = 0; i < UDP_SLOTS; i++) {
 		udp_slots[i].valid = 0;
+		if (!udp_slots[i].permanent)
+			memset(&udp_slots[i], 0, sizeof(udp_slots[i]));
+	}
 }
 
 int net_udp_send(u32 ip, u16 dport, u16 sport, const void *data, u32 len)
@@ -134,6 +142,7 @@ void udp_input(const u8 *pkt, u32 len, u32 src, u32 dst)
 			if (!udp_slots[i].bound) {
 				slot = &udp_slots[i];
 				slot->bound = 1;
+				slot->permanent = 0;
 				slot->local_port = dport;
 				break;
 			}
@@ -167,6 +176,8 @@ static int udp_recv_slot(struct udp_slot *slot, u32 *ip, u16 *port,
 		copy = max;
 	memcpy(buf, slot->data, copy);
 	slot->valid = 0;
+	if (!slot->permanent)
+		memset(slot, 0, sizeof(*slot));
 	return (int)copy;
 }
 

@@ -23,6 +23,7 @@ struct frag_slot {
 	u8 bitmap[IP_REASS_MAX / 8];
 	u8 data[IP_REASS_MAX];
 	u32 total;
+	u32 max_end;
 	int have_total;
 	u64 updated;
 };
@@ -54,15 +55,15 @@ static struct frag_slot *slot_for(u32 src, u32 dst, u16 id, u8 proto)
 	int oldest = 0;
 
 	for (i = 0; i < FRAG_SLOTS; i++) {
+		if (slots[i].used && get_jiffies() - slots[i].updated >
+		    FRAG_TTL_MS)
+			slot_reset(&slots[i]);
 		if (slots[i].used && slots[i].src == src &&
 		    slots[i].dst == dst && slots[i].id == id &&
 		    slots[i].proto == proto)
 			return &slots[i];
 		if (!slots[i].used && free_slot < 0)
 			free_slot = i;
-		if (slots[i].used && get_jiffies() - slots[i].updated >
-		    FRAG_TTL_MS)
-			slot_reset(&slots[i]);
 	}
 	if (free_slot < 0) {
 		for (i = 1; i < FRAG_SLOTS; i++) {
@@ -99,18 +100,30 @@ int ip_frag_input(u32 src, u32 dst, u8 proto, u16 id, u16 frag,
 	if (!s)
 		return 0;
 
+	if (s->have_total &&
+	    (offset + len > s->total ||
+	     (more && offset + len >= s->total))) {
+		slot_reset(s);
+		return 0;
+	}
+
 	for (i = offset; i < offset + len; i++) {
-		if (s->bitmap[i / 8] & (1u << (i % 8)))
+		if (s->bitmap[i / 8] & (1u << (i % 8))) {
+			slot_reset(s);
 			return 0;
+		}
 	}
 
 	memcpy(s->data + offset, payload, len);
 	for (i = offset; i < offset + len; i++)
 		s->bitmap[i / 8] |= (u8)(1u << (i % 8));
+	if (offset + len > s->max_end)
+		s->max_end = offset + len;
 	s->updated = get_jiffies();
 
 	if (!more) {
-		if (s->have_total && s->total != offset + len) {
+		if ((s->have_total && s->total != offset + len) ||
+		    s->max_end > offset + len) {
 			slot_reset(s);
 			return 0;
 		}
