@@ -10,11 +10,16 @@
 #define S_IFMT   0170000
 #define S_IFREG  0100000
 #define S_IFDIR  0040000
+#define S_ISUID  04000
+#define S_ISGID  02000
+#define S_ISVTX  01000
 
 #define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
 #define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
 
 struct inode;
+
+#define INODE_LABEL_MAX 64
 
 /*
  * Per-filesystem operations.  An inode with a NULL ops table belongs to
@@ -32,11 +37,15 @@ struct inode_ops {
 	struct inode *(*create)(struct inode *dir, const char *name);
 	struct inode *(*mkdir)(struct inode *dir, const char *name);
 	int (*unlink)(struct inode *dir, const char *name);
+	int (*setattr)(struct inode *inode, u16 mode, u32 uid, u32 gid);
+	int (*set_label)(struct inode *inode, const char *label);
 };
 
 struct inode {
 	u64 ino;
 	u16 mode;
+	u32 uid;
+	u32 gid;
 	u64 size;
 	u8 *data;
 	u64 capacity;
@@ -44,6 +53,7 @@ struct inode {
 	struct dentry *children;
 	const struct inode_ops *ops;	/* NULL means ramfs */
 	void *private;			/* filesystem specific data */
+	char label[INODE_LABEL_MAX];
 };
 
 struct dentry {
@@ -72,6 +82,9 @@ int vfs_unlink(struct inode *cwd, const char *path);
 ssize_t vfs_read(struct inode *inode, void *buf, size_t count, u64 pos);
 ssize_t vfs_write(struct inode *inode, const void *buf, size_t count, u64 pos);
 int vfs_truncate(struct inode *inode, u64 size);
+int vfs_chmod(struct inode *inode, u16 mode);
+int vfs_chown(struct inode *inode, u32 uid, u32 gid);
+int vfs_set_label(struct inode *inode, const char *label);
 
 const char *vfs_basename(const char *path);
 

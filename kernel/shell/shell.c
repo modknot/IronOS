@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
 #include <asm/io.h>
+#include <kernel/auth.h>
 #include <kernel/console.h>
+#include <kernel/errno.h>
 #include <kernel/fs.h>
 #include <kernel/keyboard.h>
 #include <kernel/mm.h>
 #include <kernel/printk.h>
 #include <kernel/rtc.h>
+#include <kernel/security.h>
 #include <kernel/shell.h>
 #include <kernel/string.h>
 #include <kernel/timer.h>
@@ -17,6 +20,88 @@
 #include "shell.h"
 
 struct inode *shell_cwd;
+
+enum shell_auth_state {
+	SHELL_AUTH_BLOCKED,
+	SHELL_AUTH_SETUP_PASSWORD,
+	SHELL_AUTH_SETUP_CONFIRM,
+	SHELL_AUTH_LOGIN_NAME,
+	SHELL_AUTH_LOGIN_PASSWORD,
+	SHELL_AUTH_SU_PASSWORD,
+	SHELL_AUTH_SUDO_PASSWORD,
+	SHELL_AUTH_USERADD_PASSWORD,
+	SHELL_AUTH_PASSWD_OLD,
+	SHELL_AUTH_PASSWD_NEW,
+	SHELL_AUTH_PASSWD_CONFIRM,
+	SHELL_AUTHENTICATED,
+};
+
+static enum shell_auth_state shell_auth_state = SHELL_AUTH_BLOCKED;
+static char auth_name[AUTH_NAME_MAX + 1];
+static char auth_target[AUTH_NAME_MAX + 1];
+static char auth_pending_user[AUTH_NAME_MAX + 1];
+static char auth_password[AUTH_PASSWORD_MAX + 1];
+static char auth_new_password[AUTH_PASSWORD_MAX + 1];
+static char sudo_command[SHELL_LINE_MAX];
+static int auth_database_error;
+static u32 auth_failures;
+static unsigned int auth_lock_until;
+
+static int shell_secret_input(void)
+{
+	return shell_auth_state == SHELL_AUTH_SETUP_PASSWORD ||
+	       shell_auth_state == SHELL_AUTH_SETUP_CONFIRM ||
+	       shell_auth_state == SHELL_AUTH_LOGIN_PASSWORD ||
+	       shell_auth_state == SHELL_AUTH_SU_PASSWORD ||
+	       shell_auth_state == SHELL_AUTH_SUDO_PASSWORD ||
+	       shell_auth_state == SHELL_AUTH_USERADD_PASSWORD ||
+	       shell_auth_state == SHELL_AUTH_PASSWD_OLD ||
+	       shell_auth_state == SHELL_AUTH_PASSWD_NEW ||
+	       shell_auth_state == SHELL_AUTH_PASSWD_CONFIRM;
+}
+
+static void shell_set_credentials(const struct security_cred *credentials)
+{
+	struct security_cred *current = security_current_cred();
+
+	if (current)
+		*current = *credentials;
+}
+
+static void shell_clear_credentials(void)
+{
+	struct security_cred credentials;
+
+	memset(&credentials, 0, sizeof(credentials));
+	credentials.uid = 65534;
+	credentials.gid = 65534;
+	strncpy(credentials.domain, "user_t", sizeof(credentials.domain) - 1);
+	shell_set_credentials(&credentials);
+	memset(auth_name, 0, sizeof(auth_name));
+	shell_auth_state = SHELL_AUTH_LOGIN_NAME;
+}
+
+static int shell_authenticate(const char *name, const char *password,
+			      struct security_cred *credentials)
+{
+	unsigned int now = get_uptime_seconds();
+	int ret;
+
+	if ((int)(auth_lock_until - now) > 0)
+		return -EBUSY;
+	ret = auth_login(name, password, credentials);
+	if (ret < 0) {
+		auth_failures++;
+		if (auth_failures >= 5) {
+			auth_failures = 0;
+			auth_lock_until = now + 30;
+		}
+		return ret;
+	}
+	auth_failures = 0;
+	auth_lock_until = 0;
+	return 0;
+}
 
 void path_of(struct inode *inode, char *buf, size_t size)
 {
@@ -77,14 +162,16 @@ static int shell_readline(char *buf, size_t size)
 			if (len) {
 				len--;
 				buf[len] = '\0';
-				printk("\b \b");
+				if (!shell_secret_input())
+					printk("\b \b");
 			}
 			continue;
 		}
 
 		if (c >= 32 && c < 127 && len + 1 < size) {
 			buf[len++] = (char)c;
-			printk("%c", (char)c);
+			if (!shell_secret_input())
+				printk("%c", (char)c);
 		}
 	}
 }
@@ -119,7 +206,76 @@ static void run_command(int argc, char **argv)
 	if (!argc)
 		return;
 
-	if (!strcmp(argv[0], "help"))
+	if (!strcmp(argv[0], "login")) {
+		shell_clear_credentials();
+		printk("logged out\n");
+	} else if (!strcmp(argv[0], "logout") || !strcmp(argv[0], "exit")) {
+		shell_clear_credentials();
+		printk("logged out\n");
+	} else if (!strcmp(argv[0], "su")) {
+		const char *target = argc > 1 ? argv[1] : "root";
+
+		if (strlen(target) > AUTH_NAME_MAX) {
+			printk("su: invalid account name\n");
+		} else if (security_current_cred()->uid == 0 &&
+			   !strcmp(target, "root")) {
+			printk("already root\n");
+		} else {
+			strncpy(auth_target, target, sizeof(auth_target) - 1);
+			shell_auth_state = SHELL_AUTH_SU_PASSWORD;
+			printk("password for %s: ", auth_target);
+		}
+	} else if (!strcmp(argv[0], "sudo")) {
+		if (argc < 2) {
+			printk("usage: sudo <command>\n");
+		} else if (!strcmp(argv[1], "useradd") ||
+			   !strcmp(argv[1], "passwd") ||
+			   !strcmp(argv[1], "login") ||
+			   !strcmp(argv[1], "logout") ||
+			   !strcmp(argv[1], "exit") ||
+			   !strcmp(argv[1], "su") ||
+			   !strcmp(argv[1], "sudo")) {
+			printk("sudo: interactive auth commands are unsupported; use su\n");
+		} else if (security_current_cred()->uid == 0) {
+			run_command(argc - 1, argv + 1);
+		} else {
+			shell_join_args(argc, argv, 1, sudo_command,
+					sizeof(sudo_command));
+			shell_auth_state = SHELL_AUTH_SUDO_PASSWORD;
+			printk("root password: ");
+		}
+	} else if (!strcmp(argv[0], "useradd")) {
+		if (argc != 2 || security_current_cred()->uid != 0 ||
+		    strlen(argv[1]) > AUTH_NAME_MAX) {
+			printk("usage: useradd <name> (root only)\n");
+		} else {
+			strncpy(auth_pending_user, argv[1],
+				sizeof(auth_pending_user) - 1);
+			shell_auth_state = SHELL_AUTH_USERADD_PASSWORD;
+			printk("new password for %s: ", auth_pending_user);
+		}
+	} else if (!strcmp(argv[0], "userdel")) {
+		if (argc != 2 || security_current_cred()->uid != 0) {
+			printk("usage: userdel <name> (root only; home is retained)\n");
+		} else {
+			int ret = auth_delete_user(argv[1]);
+
+			if (ret < 0)
+				printk("userdel: failed (%d)\n", ret);
+			else
+				printk("user %s deleted; home directory retained\n",
+				       argv[1]);
+		}
+	} else if (!strcmp(argv[0], "passwd")) {
+		if (!auth_name[0]) {
+			printk("passwd: no active account\n");
+		} else {
+			shell_auth_state = SHELL_AUTH_PASSWD_OLD;
+			printk("current password: ");
+		}
+	} else if (!strcmp(argv[0], "whoami")) {
+		printk("%s\n", auth_name[0] ? auth_name : "guest");
+	} else if (!strcmp(argv[0], "help"))
 		cmd_help();
 	else if (!strcmp(argv[0], "uname"))
 		cmd_uname();
@@ -141,6 +297,18 @@ static void run_command(int argc, char **argv)
 		cmd_rm(shell_cwd, argc, argv);
 	else if (!strcmp(argv[0], "stat"))
 		cmd_stat(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "chmod"))
+		cmd_chmod(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "chown"))
+		cmd_chown(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "id"))
+		cmd_id();
+	else if (!strcmp(argv[0], "umask"))
+		cmd_umask(argc, argv);
+	else if (!strcmp(argv[0], "label"))
+		cmd_label(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "policy"))
+		cmd_policy(shell_cwd, argc, argv);
 	else if (!strcmp(argv[0], "free"))
 		cmd_free();
 	else if (!strcmp(argv[0], "uptime"))
@@ -151,16 +319,34 @@ static void run_command(int argc, char **argv)
 		cmd_vmm();
 	else if (!strcmp(argv[0], "disk"))
 		cmd_disk();
-	else if (!strcmp(argv[0], "fatls"))
-		cmd_fatls();
-	else if (!strcmp(argv[0], "fatcat"))
-		cmd_fatcat(shell_cwd, argc, argv);
-	else if (!strcmp(argv[0], "fatput"))
-		cmd_fatput(argc, argv);
-	else if (!strcmp(argv[0], "fatfs"))
-		cmd_fatfs();
-	else if (!strcmp(argv[0], "ntfsw"))
-		cmd_ntfsw();
+	else if (!strcmp(argv[0], "fatls")) {
+		if (security_current_cred()->uid == 0)
+			cmd_fatls();
+		else
+			printk("fatls: requires root\n");
+	} else if (!strcmp(argv[0], "fatcat")) {
+		if (security_current_cred()->uid == 0)
+			cmd_fatcat(shell_cwd, argc, argv);
+		else
+			printk("fatcat: requires root\n");
+	}
+	else if (!strcmp(argv[0], "fatput")) {
+		if (security_current_cred()->uid == 0)
+			cmd_fatput(argc, argv);
+		else
+			printk("fatput: requires root\n");
+	}
+	else if (!strcmp(argv[0], "fatfs")) {
+		if (security_current_cred()->uid == 0)
+			cmd_fatfs();
+		else
+			printk("fatfs: requires root\n");
+	} else if (!strcmp(argv[0], "ntfsw")) {
+		if (security_current_cred()->uid == 0)
+			cmd_ntfsw();
+		else
+			printk("ntfsw: requires root\n");
+	}
 	else if (!strcmp(argv[0], "settings"))
 		cmd_settings(argc, argv);
 	else if (!strcmp(argv[0], "persist"))
@@ -197,10 +383,17 @@ static void run_command(int argc, char **argv)
 		slab_print_stats();
 	else if (!strcmp(argv[0], "clear"))
 		console_clear();
-	else if (!strcmp(argv[0], "reboot"))
-		cmd_reboot();
-	else if (!strcmp(argv[0], "poweroff"))
-		cmd_poweroff();
+	else if (!strcmp(argv[0], "reboot")) {
+		if (security_current_cred()->uid == 0)
+			cmd_reboot();
+		else
+			printk("reboot: requires root\n");
+	} else if (!strcmp(argv[0], "poweroff")) {
+		if (security_current_cred()->uid == 0)
+			cmd_poweroff();
+		else
+			printk("poweroff: requires root\n");
+	}
 	else
 		printk("%s: command not found\n", argv[0]);
 }
@@ -235,8 +428,200 @@ static void shell_print_prompt(void)
 {
 	char prompt[PATH_MAX];
 
+	switch (shell_auth_state) {
+	case SHELL_AUTH_BLOCKED:
+		printk("authentication unavailable (error %d); attach a writable ext2 volume\n",
+		       auth_database_error);
+		return;
+	case SHELL_AUTH_SETUP_PASSWORD:
+		printk("first boot: set root password (8-63 chars): ");
+		return;
+	case SHELL_AUTH_SETUP_CONFIRM:
+		printk("confirm root password: ");
+		return;
+	case SHELL_AUTH_LOGIN_NAME:
+		printk("login name: ");
+		return;
+	case SHELL_AUTH_LOGIN_PASSWORD:
+		printk("password: ");
+		return;
+	case SHELL_AUTH_SU_PASSWORD:
+		printk("password for %s: ", auth_target);
+		return;
+	case SHELL_AUTH_SUDO_PASSWORD:
+		printk("root password: ");
+		return;
+	case SHELL_AUTH_USERADD_PASSWORD:
+		printk("new password for %s: ", auth_pending_user);
+		return;
+	case SHELL_AUTH_PASSWD_OLD:
+		printk("current password: ");
+		return;
+	case SHELL_AUTH_PASSWD_NEW:
+		printk("new password: ");
+		return;
+	case SHELL_AUTH_PASSWD_CONFIRM:
+		printk("confirm new password: ");
+		return;
+	case SHELL_AUTHENTICATED:
+		break;
+	}
 	path_of(shell_cwd, prompt, sizeof(prompt));
-	printk("ironos:%s # ", prompt);
+	printk("ironos:%s %c ", prompt,
+	       security_current_cred()->uid == 0 ? '#' : '$');
+}
+
+static void shell_process_line(char *line)
+{
+	char *argv[SHELL_ARG_MAX + 1];
+	struct security_cred credentials;
+	int argc;
+	int ret;
+
+	if (shell_auth_state == SHELL_AUTH_BLOCKED) {
+		printk("no commands are available until authentication storage is fixed\n");
+		return;
+	}
+	if (shell_auth_state == SHELL_AUTHENTICATED) {
+		argc = shell_tokenize(line, argv, SHELL_ARG_MAX);
+		run_command(argc, argv);
+		return;
+	}
+
+	switch (shell_auth_state) {
+	case SHELL_AUTH_SETUP_PASSWORD:
+		if (strlen(line) < 8 || strlen(line) > AUTH_PASSWORD_MAX) {
+			printk("password must be 8-63 characters\n");
+			break;
+		}
+		strncpy(auth_password, line, sizeof(auth_password) - 1);
+		shell_auth_state = SHELL_AUTH_SETUP_CONFIRM;
+		break;
+	case SHELL_AUTH_SETUP_CONFIRM:
+		if (strcmp(auth_password, line)) {
+			memset(auth_password, 0, sizeof(auth_password));
+			shell_auth_state = SHELL_AUTH_SETUP_PASSWORD;
+			printk("passwords do not match\n");
+			break;
+		}
+		ret = auth_root_setup(auth_password);
+		memset(auth_password, 0, sizeof(auth_password));
+		if (ret < 0) {
+			auth_database_error = ret;
+			shell_auth_state = SHELL_AUTH_BLOCKED;
+			printk("could not save root credentials: %d\n", ret);
+		} else {
+			shell_auth_state = SHELL_AUTH_LOGIN_NAME;
+			printk("root password saved\n");
+		}
+		break;
+	case SHELL_AUTH_LOGIN_NAME:
+		if (!line[0] || strlen(line) > AUTH_NAME_MAX) {
+			printk("invalid login name\n");
+			break;
+		}
+		memset(auth_name, 0, sizeof(auth_name));
+		strncpy(auth_name, line, sizeof(auth_name) - 1);
+		shell_auth_state = SHELL_AUTH_LOGIN_PASSWORD;
+		break;
+	case SHELL_AUTH_LOGIN_PASSWORD:
+		ret = shell_authenticate(auth_name, line, &credentials);
+		if (ret < 0) {
+			memset(auth_name, 0, sizeof(auth_name));
+			printk("login incorrect\n");
+			shell_auth_state = SHELL_AUTH_LOGIN_NAME;
+		} else {
+			shell_set_credentials(&credentials);
+			shell_auth_state = SHELL_AUTHENTICATED;
+			printk("welcome, %s\n", auth_name);
+		}
+		break;
+	case SHELL_AUTH_SU_PASSWORD:
+		ret = shell_authenticate(auth_target, line, &credentials);
+		if (ret < 0) {
+			printk("su: authentication failed\n");
+		} else {
+			shell_set_credentials(&credentials);
+			strncpy(auth_name, auth_target, sizeof(auth_name) - 1);
+			shell_auth_state = SHELL_AUTHENTICATED;
+			printk("switched to %s\n", auth_name);
+		}
+		break;
+	case SHELL_AUTH_SUDO_PASSWORD:
+		ret = shell_authenticate("root", line, &credentials);
+		if (ret < 0) {
+			printk("sudo: authentication failed\n");
+		} else {
+			struct security_cred original = *security_current_cred();
+			char original_name[sizeof(auth_name)];
+
+			shell_set_credentials(&credentials);
+			memcpy(original_name, auth_name, sizeof(auth_name));
+			strcpy(auth_name, "root");
+			shell_auth_state = SHELL_AUTHENTICATED;
+			argc = shell_tokenize(sudo_command, argv, SHELL_ARG_MAX);
+			run_command(argc, argv);
+			shell_set_credentials(&original);
+			memcpy(auth_name, original_name, sizeof(auth_name));
+			memset(sudo_command, 0, sizeof(sudo_command));
+		}
+		break;
+	case SHELL_AUTH_USERADD_PASSWORD:
+		if (strlen(line) > AUTH_PASSWORD_MAX) {
+			printk("useradd: password must be at most 63 characters\n");
+			memset(auth_pending_user, 0, sizeof(auth_pending_user));
+			shell_auth_state = SHELL_AUTHENTICATED;
+			break;
+		}
+		strncpy(auth_password, line, sizeof(auth_password) - 1);
+		ret = auth_add_user(auth_pending_user, auth_password);
+		memset(auth_password, 0, sizeof(auth_password));
+		if (ret < 0)
+			printk("useradd: failed (%d)\n", ret);
+		else
+			printk("user %s created\n", auth_pending_user);
+		memset(auth_pending_user, 0, sizeof(auth_pending_user));
+		shell_auth_state = SHELL_AUTHENTICATED;
+		break;
+	case SHELL_AUTH_PASSWD_OLD:
+		if (strlen(line) > AUTH_PASSWORD_MAX) {
+			printk("passwd: invalid current password\n");
+			shell_auth_state = SHELL_AUTHENTICATED;
+			break;
+		}
+		strncpy(auth_password, line, sizeof(auth_password) - 1);
+		shell_auth_state = SHELL_AUTH_PASSWD_NEW;
+		break;
+	case SHELL_AUTH_PASSWD_NEW:
+		if (strlen(line) < 8 || strlen(line) > AUTH_PASSWORD_MAX) {
+			printk("password must be 8-63 characters\n");
+			memset(auth_password, 0, sizeof(auth_password));
+			shell_auth_state = SHELL_AUTH_PASSWD_OLD;
+			break;
+		}
+		strncpy(auth_new_password, line, sizeof(auth_new_password) - 1);
+		shell_auth_state = SHELL_AUTH_PASSWD_CONFIRM;
+		break;
+	case SHELL_AUTH_PASSWD_CONFIRM:
+		if (strcmp(auth_new_password, line)) {
+			printk("passwords do not match\n");
+			memset(auth_new_password, 0, sizeof(auth_new_password));
+			shell_auth_state = SHELL_AUTH_PASSWD_NEW;
+			break;
+		}
+		ret = auth_change_password(auth_name, auth_password,
+					   auth_new_password);
+		if (ret < 0)
+			printk("passwd: update failed (%d)\n", ret);
+		else
+			printk("password updated\n");
+		memset(auth_password, 0, sizeof(auth_password));
+		memset(auth_new_password, 0, sizeof(auth_new_password));
+		shell_auth_state = SHELL_AUTHENTICATED;
+		break;
+	default:
+		break;
+	}
 }
 
 void shell_begin(void)
@@ -244,7 +629,7 @@ void shell_begin(void)
 	if (!shell_cwd)
 		shell_init();
 
-	printk("\nIronOS shell. Type 'help' for a list of commands.\n");
+	printk("\nIronOS secure shell. Type 'help' after login.\n");
 	shell_print_prompt();
 }
 
@@ -255,15 +640,12 @@ void shell_begin(void)
  */
 void shell_feed_char(char c)
 {
-	char *argv[SHELL_ARG_MAX + 1];
-	int argc;
-
 	if (c == '\r' || c == '\n') {
 		printk("\n");
 		shell_input[shell_input_len] = '\0';
-		argc = shell_tokenize(shell_input, argv, SHELL_ARG_MAX);
-		run_command(argc, argv);
+		shell_process_line(shell_input);
 		shell_input_len = 0;
+		memset(shell_input, 0, sizeof(shell_input));
 		shell_print_prompt();
 		return;
 	}
@@ -272,39 +654,48 @@ void shell_feed_char(char c)
 		if (shell_input_len) {
 			shell_input_len--;
 			shell_input[shell_input_len] = '\0';
-			printk("\b \b");
+			if (!shell_secret_input())
+				printk("\b \b");
 		}
 		return;
 	}
 
 	if (c >= 32 && c < 127 && shell_input_len + 1 < sizeof(shell_input)) {
 		shell_input[shell_input_len++] = c;
-		printk("%c", c);
+		if (!shell_secret_input())
+			printk("%c", c);
 	}
 }
 
 void shell_init(void)
 {
+	int status;
+
 	shell_cwd = ramfs_root();
 	create_demo_files();
+	status = auth_database_load();
+	shell_clear_credentials();
+	auth_database_error = status;
+	if (!status)
+		shell_auth_state = SHELL_AUTH_LOGIN_NAME;
+	else if (status == -ENOENT)
+		shell_auth_state = SHELL_AUTH_SETUP_PASSWORD;
+	else
+		shell_auth_state = SHELL_AUTH_BLOCKED;
 }
 
 void shell_run(void)
 {
 	char line[SHELL_LINE_MAX];
-	char *argv[SHELL_ARG_MAX + 1];
 
-	printk("\nIronOS shell. Type 'help' for a list of commands.\n");
+	if (!shell_cwd)
+		shell_init();
+	printk("\nIronOS secure shell. Type 'help' after login.\n");
 
 	for (;;) {
-		char prompt[PATH_MAX];
-		int argc;
-
-		path_of(shell_cwd, prompt, sizeof(prompt));
-		printk("ironos:%s # ", prompt);
-
+		shell_print_prompt();
 		shell_readline(line, sizeof(line));
-		argc = shell_tokenize(line, argv, SHELL_ARG_MAX);
-		run_command(argc, argv);
+		shell_process_line(line);
+		memset(line, 0, sizeof(line));
 	}
 }

@@ -126,6 +126,8 @@ obj-y := \
 	net/dns.o \
 	fs/vfs.o \
 	fs/ramfs/ramfs.o \
+	security/security.o \
+	security/auth.o \
 	fs/persist/wal.o \
 	fs/fat/fat32.o \
 	fs/fat/fat32-io.o \
@@ -137,6 +139,11 @@ obj-y := \
 	fs/ntfs/ntfs-index.o \
 	fs/ntfs/ntfs-file.o \
 	fs/ntfs/ntfs-vfs.o \
+	fs/ext2/ext2.o \
+	fs/ext2/ext2-file.o \
+	fs/ext2/ext2-alloc.o \
+	fs/ext2/ext2-dir.o \
+	fs/ext2/ext2-mount.o \
 	init/main.o
 
 OBJS := $(patsubst %.o,build/%.o,$(obj-y))
@@ -262,6 +269,8 @@ UEFI_C_SRCS := \
 	net/dns.c \
 	fs/vfs.c \
 	fs/ramfs/ramfs.c \
+	security/security.c \
+	security/auth.c \
 	fs/persist/wal.c \
 	fs/fat/fat32.c \
 	fs/fat/fat32-io.c \
@@ -272,7 +281,12 @@ UEFI_C_SRCS := \
 	fs/ntfs/ntfs-attr.c \
 	fs/ntfs/ntfs-index.c \
 	fs/ntfs/ntfs-file.c \
-	fs/ntfs/ntfs-vfs.c
+	fs/ntfs/ntfs-vfs.c \
+	fs/ext2/ext2.c \
+	fs/ext2/ext2-file.c \
+	fs/ext2/ext2-alloc.c \
+	fs/ext2/ext2-dir.c \
+	fs/ext2/ext2-mount.c
 
 UEFI_OBJS := $(patsubst %.c,build/uefi/%.o,$(UEFI_C_SRCS)) build/uefi/entry.o \
 	     build/uefi/sched.o build/uefi/user_prog.o \

@@ -2,13 +2,18 @@
 #include <asm/cpu.h>
 #include <asm/io.h>
 #include <kernel/console.h>
+#include <kernel/block.h>
+#include <kernel/ext2.h>
 #include <kernel/fs.h>
 #include <kernel/keyboard.h>
 #include <kernel/mm.h>
 #include <kernel/net.h>
+#include <kernel/partition.h>
 #include <kernel/printk.h>
 #include <kernel/sched.h>
+#include <kernel/security.h>
 #include <kernel/vmm.h>
+#include <kernel/wal.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
 
@@ -64,6 +69,11 @@ void kernel_main(u64 magic, u64 info)
 	usb_probe();
 	xhci_init();
 	xhci_irq_setup();
+	if (block_init() == 0) {
+		wal_init();
+		part_scan();
+		ext2_mount_all();
+	}
 
 	printk("total memory: %llu MiB, free: %llu KiB\n",
 	       (unsigned long long)(total_memory_bytes() >> 20),
@@ -78,9 +88,9 @@ void kernel_main(u64 magic, u64 info)
 
 	printk("boot self-test: OK\n");
 
-	shell_init();
-
 	sched_init();
+	security_init();
+	shell_init();
 	sched_demo_start();
 
 	sti();

@@ -4,6 +4,8 @@
 #include <kernel/fat32.h>
 #include <kernel/fs.h>
 #include <kernel/printk.h>
+#include <kernel/sched.h>
+#include <kernel/security.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
 
@@ -194,9 +196,216 @@ void cmd_stat(struct inode *cwd, int argc, char **argv)
 	}
 
 	printk("inode: %llu\n", (unsigned long long)inode->ino);
-	printk("mode: 0x%x (%s)\n", inode->mode,
+	printk("mode: %04o (%s)\n", inode->mode & 07777,
 	       S_ISDIR(inode->mode) ? "directory" : "regular");
+	printk("owner: %u:%u\n", inode->uid, inode->gid);
+	printk("label: %s\n", inode->label);
 	printk("size: %llu bytes\n", (unsigned long long)inode->size);
+}
+
+static int parse_octal_mode(const char *text, u16 *mode)
+{
+	u32 value = 0;
+
+	if (!text || !*text)
+		return -EINVAL;
+	while (*text) {
+		if (*text < '0' || *text > '7')
+			return -EINVAL;
+		value = value * 8 + (u32)(*text++ - '0');
+		if (value > 07777)
+			return -EINVAL;
+	}
+	*mode = (u16)value;
+	return 0;
+}
+
+void cmd_chmod(struct inode *cwd, int argc, char **argv)
+{
+	struct inode *inode;
+	u16 mode;
+	int ret;
+
+	if (argc < 3 || parse_octal_mode(argv[1], &mode) < 0) {
+		printk("usage: chmod <octal-mode> <path>\n");
+		return;
+	}
+	inode = vfs_lookup_path(argv[2], cwd);
+	if (!inode) {
+		printk("chmod: %s: no such file or permission denied\n", argv[2]);
+		return;
+	}
+	ret = vfs_chmod(inode, mode);
+	if (ret < 0)
+		printk("chmod: %s: %s\n", argv[2], strerror(ret));
+}
+
+void cmd_chown(struct inode *cwd, int argc, char **argv)
+{
+	struct inode *inode;
+	char owner_group[32];
+	char *separator;
+	u32 uid;
+	u32 gid;
+	int ret;
+
+	if (argc < 3 || strlen(argv[1]) >= sizeof(owner_group)) {
+		printk("usage: chown <uid[:gid]> <path>\n");
+		return;
+	}
+	strcpy(owner_group, argv[1]);
+	separator = strchr(owner_group, ':');
+	if (separator)
+		*separator++ = '\0';
+	if (shell_parse_uint(owner_group, &uid) < 0) {
+		printk("chown: invalid uid\n");
+		return;
+	}
+	inode = vfs_lookup_path(argv[2], cwd);
+	if (!inode) {
+		printk("chown: %s: no such file or permission denied\n", argv[2]);
+		return;
+	}
+	gid = inode->gid;
+	if (separator && shell_parse_uint(separator, &gid) < 0) {
+		printk("chown: invalid gid\n");
+		return;
+	}
+	ret = vfs_chown(inode, uid, gid);
+	if (ret < 0)
+		printk("chown: %s: %s\n", argv[2], strerror(ret));
+}
+
+void cmd_id(void)
+{
+	struct security_cred *cred = security_current_cred();
+	u32 i;
+
+	if (!cred)
+		return;
+	printk("uid=%u gid=%u groups=", cred->uid, cred->gid);
+	printk("%u", cred->gid);
+	for (i = 0; i < cred->group_count; i++)
+		printk(",%u", cred->groups[i]);
+	printk(" domain=%s\n", cred->domain);
+}
+
+void cmd_umask(int argc, char **argv)
+{
+	struct task *task = task_current();
+	u16 mask;
+	size_t i;
+	u32 value = 0;
+
+	if (!task)
+		return;
+	if (argc == 1) {
+		printk("%04o\n", task->umask);
+		return;
+	}
+	if (strlen(argv[1]) > 4) {
+		printk("umask: expected octal mode\n");
+		return;
+	}
+	for (i = 0; argv[1][i]; i++) {
+		if (argv[1][i] < '0' || argv[1][i] > '7') {
+			printk("umask: expected octal mode\n");
+			return;
+		}
+		value = value * 8 + (u32)(argv[1][i] - '0');
+	}
+	if (value > 0777) {
+		printk("umask: mode out of range\n");
+		return;
+	}
+	mask = (u16)value;
+	task->umask = mask;
+}
+
+void cmd_label(struct inode *cwd, int argc, char **argv)
+{
+	struct inode *inode;
+	int ret;
+
+	if (argc < 2) {
+		printk("usage: label <path> [type]\n");
+		return;
+	}
+	inode = vfs_lookup_path(argv[1], cwd);
+	if (!inode) {
+		printk("label: %s: no such file or permission denied\n", argv[1]);
+		return;
+	}
+	if (argc == 2) {
+		printk("%s\n", inode->label);
+		return;
+	}
+	ret = vfs_set_label(inode, argv[2]);
+	if (ret < 0)
+		printk("label: %s: %s\n", argv[1], strerror(ret));
+}
+
+void cmd_policy(struct inode *cwd, int argc, char **argv)
+{
+	static char policy_text[16384];
+	static const char persistent_path[] = "/posix/etc/selinux.policy";
+	struct inode *inode;
+	ssize_t n;
+	size_t length = 0;
+	int ret;
+
+	if (argc == 2 && !strcmp(argv[1], "status")) {
+		printk("policy: %s\n", security_policy_ready() ?
+		       "enforcing" : "invalid (fail-closed)");
+		return;
+	}
+	if (argc != 3 || strcmp(argv[1], "load")) {
+		printk("usage: policy status | policy load <path>\n");
+		return;
+	}
+	inode = vfs_lookup_path(argv[2], cwd);
+	if (!inode || !S_ISREG(inode->mode)) {
+		printk("policy: cannot read %s\n", argv[2]);
+		return;
+	}
+	while (length < sizeof(policy_text)) {
+		n = vfs_read(inode, policy_text + length,
+			     sizeof(policy_text) - length, length);
+		if (n < 0) {
+			printk("policy: read failed: %s\n", strerror((int)n));
+			return;
+		}
+		if (!n)
+			break;
+		length += (size_t)n;
+	}
+	if (length == sizeof(policy_text)) {
+		printk("policy: file too large\n");
+		return;
+	}
+	ret = security_load_policy(policy_text, length);
+	if (ret < 0) {
+		printk("policy: rejected\n");
+	} else {
+		struct inode *saved = vfs_lookup_path(persistent_path, cwd);
+
+		if (!saved) {
+			if (!vfs_lookup_path("/posix/etc", cwd) &&
+			    vfs_mkdir(cwd, "/posix/etc") < 0) {
+				printk("policy: loaded, but cannot create /posix/etc\n");
+				return;
+			}
+			saved = vfs_create_file(cwd, persistent_path);
+		}
+		if (!saved || vfs_write(saved, policy_text, length, 0) !=
+		    (ssize_t)length || vfs_truncate(saved, length) < 0 ||
+		    vfs_chmod(saved, 0600) < 0 ||
+		    vfs_set_label(saved, "system_conf_t") < 0) {
+			printk("policy: loaded, but persistence failed\n");
+			return;
+		}
+		printk("policy: loaded\n");
+	}
 }
 
 void cmd_cd(struct inode *cwd, int argc, char **argv)
@@ -216,6 +425,10 @@ void cmd_cd(struct inode *cwd, int argc, char **argv)
 
 	if (!S_ISDIR(target->mode)) {
 		printk("cd: %s: not a directory\n", argv[1]);
+		return;
+	}
+	if (security_inode_permission(target, MAY_EXEC) < 0) {
+		printk("cd: %s: permission denied\n", argv[1]);
 		return;
 	}
 

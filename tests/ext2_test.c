@@ -1,0 +1,423 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#include <assert.h>
+#include <stdlib.h>
+#include <stdio.h>
+
+#ifdef PATH_MAX
+#undef PATH_MAX
+#endif
+
+#include <kernel/block.h>
+#include <kernel/auth.h>
+#include <kernel/crc32.h>
+#include <kernel/ext2.h>
+#include <kernel/fs.h>
+#include <kernel/mm.h>
+#include <kernel/partition.h>
+#include <kernel/sched.h>
+#include <kernel/security.h>
+#include <kernel/string.h>
+#include <kernel/wal.h>
+
+static u8 disk_image[128 * BLOCK_SECTOR_SIZE];
+static struct task test_task;
+struct test_auth_account {
+	char name[16];
+	u32 uid;
+	u32 gid;
+	u32 rounds;
+	u8 salt[16];
+	u8 digest[32];
+};
+
+struct test_auth_database_v1 {
+	char magic[8];
+	u32 version;
+	u32 count;
+	struct test_auth_account accounts[4];
+	u32 crc;
+};
+
+struct test_auth_database_v2 {
+	char magic[8];
+	u32 version;
+	u32 count;
+	u32 next_uid;
+	struct test_auth_account accounts[4];
+	u32 crc;
+};
+
+static struct partition_info test_partition = {
+	.used = 1,
+	.start_lba = 0,
+	.sectors = 128,
+	.fs = PART_FS_EXT2,
+};
+
+static void put16(u8 *p, u16 value)
+{
+	p[0] = (u8)value;
+	p[1] = (u8)(value >> 8);
+}
+
+static void put32(u8 *p, u32 value)
+{
+	p[0] = (u8)value;
+	p[1] = (u8)(value >> 8);
+	p[2] = (u8)(value >> 16);
+	p[3] = (u8)(value >> 24);
+}
+
+struct task *task_current(void)
+{
+	return &test_task;
+}
+
+void printk(const char *fmt, ...)
+{
+	(void)fmt;
+}
+
+void *rust_kzalloc(size_t size)
+{
+	return calloc(1, size);
+}
+
+void *rust_kmalloc(size_t size)
+{
+	return malloc(size);
+}
+
+void rust_kfree(const void *ptr)
+{
+	free((void *)ptr);
+}
+
+int block_read(u64 lba, u32 count, void *buffer)
+{
+	if (lba + count > ARRAY_SIZE(disk_image) / BLOCK_SECTOR_SIZE)
+		return -1;
+	memcpy(buffer, disk_image + lba * BLOCK_SECTOR_SIZE,
+	       count * BLOCK_SECTOR_SIZE);
+	return 0;
+}
+
+int block_write(u64 lba, u32 count, const void *buffer)
+{
+	if (lba + count > ARRAY_SIZE(disk_image) / BLOCK_SECTOR_SIZE)
+		return -1;
+	memcpy(disk_image + lba * BLOCK_SECTOR_SIZE, buffer,
+	       count * BLOCK_SECTOR_SIZE);
+	return 0;
+}
+
+int block_flush(void)
+{
+	return 0;
+}
+
+u64 block_sectors(void)
+{
+	return ARRAY_SIZE(disk_image) / BLOCK_SECTOR_SIZE;
+}
+
+int part_count(void)
+{
+	return 1;
+}
+
+const struct partition_info *part_get(int index)
+{
+	return index == 0 ? &test_partition : NULL;
+}
+
+int wal_ready(void)
+{
+	return 0;
+}
+
+int wal_begin(void)
+{
+	return 0;
+}
+
+int wal_abort(void)
+{
+	return 0;
+}
+
+int wal_commit(void)
+{
+	return 0;
+}
+
+int wal_write_sector(u64 lba, const void *data)
+{
+	return block_write(lba, 1, data);
+}
+
+static int write_qemu_fixture(const char *path)
+{
+	u8 mbr[BLOCK_SECTOR_SIZE] = { 0 };
+	FILE *image;
+	u8 *entry = mbr + 0x1be;
+
+	entry[4] = 0x83;
+	put32(entry + 8, 2048);
+	put32(entry + 12, ARRAY_SIZE(disk_image) / BLOCK_SECTOR_SIZE);
+	mbr[510] = 0x55;
+	mbr[511] = 0xaa;
+
+	image = fopen(path, "wb");
+	if (!image)
+		return -1;
+	if (fwrite(mbr, sizeof(mbr), 1, image) != 1 ||
+	    fseek(image, 2048 * BLOCK_SECTOR_SIZE, SEEK_SET) != 0 ||
+	    fwrite(disk_image, sizeof(disk_image), 1, image) != 1) {
+		fclose(image);
+		return -1;
+	}
+	return fclose(image);
+}
+
+int main(void)
+{
+	u8 *super = disk_image + 2 * BLOCK_SECTOR_SIZE;
+	u8 *group = disk_image + 2 * 1024;
+	u8 *inode_table = disk_image + 5 * 1024;
+	u8 *root_dir = disk_image + 13 * 1024;
+	u8 *file_data = disk_image + 14 * 1024;
+	struct inode *file;
+	struct inode *shadow;
+	char content[8] = { 0 };
+	struct inode *home;
+	struct inode *policy_inode;
+	struct inode *sticky_dir;
+	struct inode *sticky_file;
+	struct inode *large_file;
+	struct inode *auth_file;
+	struct test_auth_database_v1 legacy_database;
+	struct test_auth_database_v2 current_database;
+	u8 large_data[13 * 1024 + 32];
+	u8 verify_data[32];
+	const char shadow_data[] = "root-hash-record";
+	const char policy_text[] =
+		"allow sysadm_t * rwx\n"
+		"allow user_t user_home_t rwx\n"
+		"allow user_t public_content_t rx\n"
+		"allow user_t unlabeled_t rx\n";
+	const char invalid_policy[] = "allow user_t secret_t q\n";
+	struct security_cred credentials;
+	u8 *xattr;
+	u32 allocated_block;
+
+	put32(super, 64);
+	put32(super + 4, 60);
+	put32(super + 12, 46);
+	put32(super + 16, 54);
+	put32(super + 20, 1);
+	put32(super + 24, 0);
+	put32(super + 32, 63);
+	put32(super + 40, 64);
+	put16(super + 56, 0xef53);
+	put32(super + 76, 1);
+	put16(super + 88, 128);
+	put32(super + 92, 0x0008);
+	put32(super + 96, 2);
+
+	put32(group, 3);
+	put32(group + 4, 4);
+	put32(group + 8, 5);
+	put16(group + 12, 46);
+	put16(group + 14, 54);
+	for (u32 block = 1; block <= 14; block++)
+		disk_image[3 * 1024 + ((block - 1) >> 3)] |=
+			(u8)(1U << ((block - 1) & 7));
+	disk_image[4 * 1024] = 0xff;
+	disk_image[4 * 1024 + 1] = 0x03;
+
+	put16(inode_table + 128, S_IFDIR | 0755);
+	put32(inode_table + 128 + 4, 1024);
+	put32(inode_table + 128 + 28, 2);
+	put32(inode_table + 128 + 40, 13);
+	put16(inode_table + 256, S_IFREG | 0644);
+	put16(inode_table + 256 + 2, 1000);
+	put32(inode_table + 256 + 4, 5);
+	put16(inode_table + 256 + 24, 100);
+	put32(inode_table + 256 + 28, 2);
+	put32(inode_table + 256 + 40, 14);
+
+	put32(root_dir, 2);
+	put16(root_dir + 4, 12);
+	root_dir[6] = 1;
+	root_dir[7] = 2;
+	root_dir[8] = '.';
+	put32(root_dir + 12, 2);
+	put16(root_dir + 16, 12);
+	root_dir[18] = 2;
+	root_dir[19] = 2;
+	root_dir[20] = '.';
+	root_dir[21] = '.';
+	put32(root_dir + 24, 3);
+	put16(root_dir + 28, 1000);
+	root_dir[30] = 5;
+	root_dir[31] = 1;
+	memcpy(root_dir + 32, "hello", 5);
+	memcpy(file_data, "test\n", 5);
+
+	security_init();
+	assert(ext2_mount_all() == 1);
+	file = vfs_lookup_path("/posix/hello", ramfs_root());
+	assert(file);
+	assert(file->uid == 1000 && file->gid == 100);
+	assert(vfs_read(file, content, sizeof(content), 0) == 5);
+	assert(!memcmp(content, "test\n", 5));
+
+	assert(vfs_chmod(file, 0600) == 0);
+	assert(vfs_chown(file, 123456, 56789) == 0);
+	assert(vfs_set_label(file, "user_home_t") == 0);
+
+	inode_table = disk_image + 5 * 1024 + 256;
+	assert((inode_table[0] | ((u16)inode_table[1] << 8)) ==
+	       (S_IFREG | 0600));
+	assert(((u32)inode_table[2] | ((u32)inode_table[3] << 8) |
+		((u32)inode_table[120] << 16) |
+		((u32)inode_table[121] << 24)) == 123456);
+	allocated_block = inode_table[104] | ((u32)inode_table[105] << 8) |
+			  ((u32)inode_table[106] << 16) |
+			  ((u32)inode_table[107] << 24);
+	assert(allocated_block == 15);
+	xattr = disk_image + allocated_block * 1024;
+	assert(xattr[0] == 0x00 && xattr[1] == 0x00 &&
+	       xattr[2] == 0x02 && xattr[3] == 0xea);
+
+	file = vfs_lookup_path("/posix/hello", ramfs_root());
+	assert(file);
+	assert(!strcmp(file->label, "user_home_t"));
+	assert(file->uid == 123456 && file->gid == 56789);
+
+	assert(vfs_mkdir(ramfs_root(), "/posix/etc") == 0);
+	shadow = vfs_create_file(ramfs_root(), "/posix/etc/shadow");
+	assert(shadow);
+	assert(vfs_chmod(shadow, 0600) == 0);
+	assert(vfs_write(shadow, shadow_data, sizeof(shadow_data) - 1, 0) ==
+	       sizeof(shadow_data) - 1);
+	memset(content, 0, sizeof(content));
+	assert(vfs_read(shadow, content, sizeof(content), 0) == sizeof(content));
+	assert(!memcmp(content, shadow_data, sizeof(content)));
+	assert(auth_root_setup("root-test-password") == 0);
+	assert(auth_database_load() == 0);
+	assert(auth_login("root", "wrong-password", &credentials) == -EACCES);
+	assert(auth_login("root", "root-test-password", &credentials) == 0);
+	assert(credentials.uid == 0 && (credentials.caps & CAP_SETUID));
+	assert(auth_add_user("alice", "alice-test-password") == 0);
+	assert(auth_add_user("bob", "bob-test-password") == 0);
+	assert(vfs_mkdir(ramfs_root(), "/posix/tmp") == 0);
+	sticky_dir = vfs_lookup_path("/posix/tmp", ramfs_root());
+	assert(sticky_dir);
+	assert(vfs_chmod(sticky_dir, 01777) == 0);
+	assert(vfs_set_label(sticky_dir, "user_home_t") == 0);
+	assert(auth_login("alice", "alice-test-password", &credentials) == 0);
+	assert(credentials.uid == 1000 && credentials.caps == 0);
+	*security_current_cred() = credentials;
+	home = vfs_lookup_path("/posix/home/alice", ramfs_root());
+	assert(home && home->uid == credentials.uid && home->mode == (S_IFDIR | 0700));
+	assert(!strcmp(home->label, "user_home_t"));
+	assert(vfs_mkdir(ramfs_root(), "/posix/home/alice/docs") == 0);
+	sticky_file = vfs_create_file(ramfs_root(), "/posix/tmp/alice-file");
+	assert(sticky_file);
+	assert(vfs_write(sticky_file, "x", 1, 0) == 1);
+	assert(auth_change_password("alice", "alice-test-password",
+				    "alice-new-password") == 0);
+	assert(auth_login("alice", "alice-test-password", &credentials) ==
+	       -EACCES);
+	assert(auth_login("alice", "alice-new-password", &credentials) == 0);
+	memset(&credentials, 0, sizeof(credentials));
+	credentials.uid = 1001;
+	credentials.gid = 1001;
+	strcpy(credentials.domain, "user_t");
+	*security_current_cred() = credentials;
+	assert(vfs_unlink(ramfs_root(), "/posix/tmp/alice-file") == -EPERM);
+	assert(vfs_lookup_path("/posix/home/alice/docs", ramfs_root()) == NULL);
+	assert(auth_login("root", "root-test-password", &credentials) == 0);
+	*security_current_cred() = credentials;
+	assert(auth_login("alice", "alice-new-password", &credentials) == 0);
+	*security_current_cred() = credentials;
+	for (u32 i = 0; i < sizeof(large_data); i++)
+		large_data[i] = (u8)(i * 17);
+	large_file = vfs_create_file(ramfs_root(), "/posix/home/alice/big");
+	assert(large_file);
+	assert(vfs_write(large_file, large_data, sizeof(large_data), 0) ==
+	       sizeof(large_data));
+	memset(verify_data, 0, sizeof(verify_data));
+	assert(vfs_read(large_file, verify_data, sizeof(verify_data),
+			12 * 1024 + 5) == sizeof(verify_data));
+	assert(!memcmp(verify_data, large_data + 12 * 1024 + 5,
+		       sizeof(verify_data)));
+	assert(vfs_unlink(ramfs_root(), "/posix/home/alice/big") == 0);
+	assert(vfs_unlink(ramfs_root(), "/posix/tmp/alice-file") == 0);
+	assert(vfs_lookup_path("/posix/tmp/alice-file", ramfs_root()) == NULL);
+	assert(vfs_unlink(ramfs_root(), "/posix/home/alice/docs") == 0);
+	assert(auth_login("root", "root-test-password", &credentials) == 0);
+	*security_current_cred() = credentials;
+	policy_inode = vfs_create_file(ramfs_root(), "/posix/etc/selinux.policy");
+	assert(policy_inode);
+	assert(vfs_write(policy_inode, policy_text, sizeof(policy_text) - 1, 0) ==
+	       sizeof(policy_text) - 1);
+	assert(vfs_truncate(policy_inode, sizeof(policy_text) - 1) == 0);
+	assert(vfs_chmod(policy_inode, 0600) == 0);
+	assert(security_load_policy(policy_text, sizeof(policy_text) - 1) == 0);
+	security_init();
+	assert(security_policy_ready());
+	assert(vfs_write(policy_inode, invalid_policy,
+			 sizeof(invalid_policy) - 1, 0) ==
+	       sizeof(invalid_policy) - 1);
+	assert(vfs_truncate(policy_inode, sizeof(invalid_policy) - 1) == 0);
+	security_init();
+	assert(!security_policy_ready());
+	assert(vfs_write(policy_inode, policy_text, sizeof(policy_text) - 1, 0) ==
+	       sizeof(policy_text) - 1);
+	assert(vfs_truncate(policy_inode, sizeof(policy_text) - 1) == 0);
+	security_init();
+	assert(security_policy_ready());
+	assert(auth_delete_user("root") == -EPERM);
+	assert(auth_delete_user("bob") == 0);
+	assert(auth_login("bob", "bob-test-password", &credentials) == -EACCES);
+	assert(auth_add_user("carol", "carol-test-password") == 0);
+	assert(auth_login("carol", "carol-test-password", &credentials) == 0);
+	assert(credentials.uid == 1002);
+	assert(auth_login("root", "root-test-password", &credentials) == 0);
+	*security_current_cred() = credentials;
+	auth_file = vfs_lookup_path("/posix/etc/ironauth.bin", ramfs_root());
+	assert(auth_file);
+	assert(vfs_read(auth_file, &current_database, sizeof(current_database),
+			0) == sizeof(current_database));
+	memcpy(legacy_database.magic, current_database.magic,
+	       sizeof(legacy_database.magic));
+	legacy_database.version = 1;
+	legacy_database.count = current_database.count;
+	memcpy(legacy_database.accounts, current_database.accounts,
+	       sizeof(legacy_database.accounts));
+	legacy_database.crc = crc32_buf(&legacy_database,
+					offsetof(struct test_auth_database_v1,
+						 crc));
+	assert(vfs_write(auth_file, &legacy_database, sizeof(legacy_database),
+			 0) == sizeof(legacy_database));
+	assert(vfs_truncate(auth_file, sizeof(legacy_database)) == 0);
+	assert(auth_database_load() == 0);
+	assert(auth_login("carol", "carol-test-password", &credentials) == 0);
+	assert(credentials.uid == 1002);
+	assert(auth_login("root", "root-test-password", &credentials) == 0);
+	*security_current_cred() = credentials;
+	assert(auth_add_user("dave", "dave-test-password") == 0);
+	assert(auth_login("dave", "dave-test-password", &credentials) == 0);
+	assert(credentials.uid == 1003);
+	{
+		const char *fixture_path = getenv("IRONOS_QEMU_EXT2_FIXTURE");
+
+		if (fixture_path)
+			assert(write_qemu_fixture(fixture_path) == 0);
+	}
+	puts("ext2 tests: ok");
+	return 0;
+}

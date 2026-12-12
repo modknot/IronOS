@@ -3,6 +3,7 @@
 #define _IRONOS_SCHED_H
 
 #include <kernel/types.h>
+#include <kernel/security.h>
 
 #define TASK_NAME_LEN 16
 #define TASK_SLICE_TICKS 10
@@ -21,6 +22,7 @@ struct task {
 	u32 state;
 	u32 flags;
 	u32 ticks;		/* remaining slice, in timer ticks */
+	u16 umask;
 	u64 sleep_until;	/* jiffies deadline when sleeping */
 	u64 kernel_rsp;		/* saved kernel stack pointer */
 	u64 stack_base;		/* allocated stack base, 0 for the boot task */
@@ -33,6 +35,7 @@ struct task {
 	void (*fn)(void);	/* kernel thread entry point */
 	void (*release)(struct task *);
 	char name[TASK_NAME_LEN];
+	struct security_cred cred;
 	struct task *next;	/* ready queue link */
 	struct task *all_next;	/* global task list link */
 	int stack_slot;		/* static kernel stack pool slot, -1 for the boot task */

@@ -4,6 +4,7 @@
 #include <kernel/mm.h>
 #include <kernel/printk.h>
 #include <kernel/sched.h>
+#include <kernel/security.h>
 #include <kernel/string.h>
 #include <kernel/timer.h>
 
@@ -138,8 +139,11 @@ static struct task *task_alloc(const char *name)
 	t->pid = next_pid++;
 	t->state = TASK_READY;
 	t->ticks = TASK_SLICE_TICKS;
+	t->umask = current ? current->umask : 0022;
 	t->stack_base = stack;
 	t->kstack_top = stack + STACK_SIZE;
+	if (current)
+		t->cred = current->cred;
 
 	if (name) {
 		strncpy(t->name, name, TASK_NAME_LEN - 1);
@@ -213,11 +217,18 @@ void sched_init(void)
 	main_task.pid = 0;
 	main_task.state = TASK_RUNNING;
 	main_task.ticks = TASK_SLICE_TICKS;
+	main_task.umask = 0022;
 	main_task.fn = 0;
 	main_task.stack_base = 0;
 	main_task.stack_slot = -1;
 	main_task.kernel_rsp = 0;
 	main_task.all_next = 0;
+	main_task.cred.uid = 0;
+	main_task.cred.gid = 0;
+	main_task.cred.caps = CAP_DAC_OVERRIDE | CAP_CHOWN | CAP_SETUID |
+			      CAP_MAC_ADMIN | CAP_FOWNER;
+	strncpy(main_task.cred.domain, "sysadm_t",
+		sizeof(main_task.cred.domain) - 1);
 	strncpy(main_task.name, "main", TASK_NAME_LEN - 1);
 	main_task.name[TASK_NAME_LEN - 1] = '\0';
 
@@ -253,6 +264,14 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack,
 		return 0;
 
 	t->flags = TASK_FLAG_USER;
+	t->cred.uid = 65534;
+	t->cred.gid = 65534;
+	t->cred.group_count = 0;
+	t->cred.caps = 0;
+	t->umask = 0077;
+	memset(t->cred.groups, 0, sizeof(t->cred.groups));
+	memset(t->cred.domain, 0, sizeof(t->cred.domain));
+	strncpy(t->cred.domain, "user_t", sizeof(t->cred.domain) - 1);
 	t->cr3 = cr3;
 	t->user_entry = entry;
 	t->user_stack = stack;

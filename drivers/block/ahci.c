@@ -11,6 +11,7 @@ static int ready;
 static u64 disk_sectors;
 
 static u8 probe_buf[512] __attribute__((aligned(16)));
+static u8 ext2_probe_buf[1024] __attribute__((aligned(16)));
 
 static int port_setup(u32 p)
 {
@@ -64,6 +65,32 @@ static int looks_like_fat32(const u8 *b)
 	return 1;
 }
 
+static int looks_like_ext2_disk(const u8 *b)
+{
+	int i;
+
+	if (b[510] != 0x55 || b[511] != 0xaa)
+		return 0;
+
+	for (i = 0; i < 4; i++) {
+		const u8 *entry = b + 0x1be + i * 16;
+		u32 start;
+		u32 sectors;
+
+		if (entry[4] != 0x83)
+			continue;
+		start = *(const u32 *)(entry + 8);
+		sectors = *(const u32 *)(entry + 12);
+		if (!start || sectors <= 3)
+			continue;
+		if (ahci_command((u64)start + 2, 2, ext2_probe_buf, 0) == 0 &&
+		    *(const u16 *)(ext2_probe_buf + 56) == 0xef53)
+			return 1;
+	}
+
+	return 0;
+}
+
 int block_init(void)
 {
 	u8 bus = 0, dev = 0, func = 0;
@@ -75,6 +102,7 @@ int block_init(void)
 	u32 det;
 	u16 *id = (u16 *)idbuf;
 	u32 first_ata = 0xffffffff;
+	u32 first_ext2 = 0xffffffff;
 	u32 chosen = 0xffffffff;
 
 	bar = find_ahci(&bus, &dev, &func);
@@ -160,7 +188,15 @@ int block_init(void)
 				chosen = p;
 				break;
 			}
+			if (rc == 0 && first_ext2 == 0xffffffff &&
+			    looks_like_ext2_disk(probe_buf))
+				first_ext2 = p;
 		}
+	}
+
+	if (chosen == 0xffffffff && first_ext2 != 0xffffffff) {
+		if (port_setup(first_ext2) == 0)
+			chosen = first_ext2;
 	}
 
 	if (chosen == 0xffffffff && first_ata != 0xffffffff) {

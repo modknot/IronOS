@@ -4,6 +4,7 @@
 #include <kernel/block.h>
 #include <kernel/console.h>
 #include <kernel/fat32.h>
+#include <kernel/ext2.h>
 #include <kernel/gfx.h>
 #include <kernel/gui.h>
 #include <kernel/hda.h>
@@ -14,6 +15,7 @@
 #include <kernel/persist.h>
 #include <kernel/printk.h>
 #include <kernel/sched.h>
+#include <kernel/security.h>
 #include <kernel/shell.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
@@ -63,6 +65,7 @@ void uefi_kernel_main(void)
 	part_print();
 	fat32_mount();
 	fat32_vfs_init();
+	ext2_mount_all();
 	persist_log_init();
 	printk("persist: boot log append=%d\n",
 	       persist_log_write("kernel boot, wal generation %u recovered %u",
@@ -86,9 +89,9 @@ void uefi_kernel_main(void)
 
 	printk("boot self-test: OK\n");
 
-	shell_init();
-
 	sched_init();
+	security_init();
+	shell_init();
 
 	if (gfx_init((u64)(uintptr_t)fb_ptr, fb_width, fb_height,
 		     fb_stride, fb_fmt) < 0)

@@ -8,6 +8,7 @@
 #define PART_FS_UNKNOWN 0
 #define PART_FS_FAT32 1
 #define PART_FS_NTFS 2
+#define PART_FS_EXT2 3
 
 struct partition_info {
 	int used;

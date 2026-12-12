@@ -133,6 +133,9 @@ static struct inode *ntfs_make_inode(struct ntfs_volume *vol, u64 record,
 
 	inode->ino = 0x20000 + record;
 	inode->mode = is_dir ? (S_IFDIR | 0555) : (S_IFREG | 0444);
+	inode->uid = 0;
+	inode->gid = 0;
+	strncpy(inode->label, "unlabeled_t", sizeof(inode->label) - 1);
 	inode->size = node->size;
 	inode->ops = &ntfs_ops;
 	inode->private = node;

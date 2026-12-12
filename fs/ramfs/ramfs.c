@@ -3,12 +3,16 @@
 #include <kernel/fs.h>
 #include <kernel/mm.h>
 #include <kernel/printk.h>
+#include <kernel/security.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
 
 static struct inode root_inode = {
 	.ino = 1,
 	.mode = S_IFDIR | 0755,
+	.uid = 0,
+	.gid = 0,
+	.label = "unlabeled_t",
 	.size = 0,
 	.data = NULL,
 	.capacity = 0,
@@ -48,6 +52,7 @@ struct inode *ramfs_create(struct inode *dir, const char *name, u16 mode)
 {
 	struct dentry *entry;
 	struct inode *inode;
+	struct security_cred *cred;
 
 	if (!dir || !S_ISDIR(dir->mode) || !name[0] || strlen(name) > NAME_MAX)
 		return NULL;
@@ -72,8 +77,17 @@ struct inode *ramfs_create(struct inode *dir, const char *name, u16 mode)
 	dir->children = entry;
 
 	inode->ino = next_ino++;
-	inode->mode = mode;
+	inode->mode = (mode & ~0777) |
+		      ((mode & 0777) & ~security_current_umask());
 	inode->parent = dir;
+	cred = security_current_cred();
+	inode->uid = cred ? cred->uid : 0;
+	inode->gid = (dir->mode & S_ISGID) ? dir->gid :
+		     (cred ? cred->gid : 0);
+	if (S_ISDIR(mode) && (dir->mode & S_ISGID))
+		inode->mode |= S_ISGID;
+	strncpy(inode->label, dir->label[0] ? dir->label : "unlabeled_t",
+		sizeof(inode->label) - 1);
 
 	return inode;
 }

@@ -2,6 +2,7 @@
 #include <kernel/errno.h>
 #include <kernel/fs.h>
 #include <kernel/mm.h>
+#include <kernel/security.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
 
@@ -24,6 +25,8 @@ static struct inode *dir_lookup(struct inode *dir, const char *name)
 
 struct inode *vfs_lookup_child(struct inode *dir, const char *name)
 {
+	if (security_inode_permission(dir, MAY_EXEC) < 0)
+		return NULL;
 	return dir_lookup(dir, name);
 }
 
@@ -85,6 +88,8 @@ struct inode *vfs_lookup_path(const char *path, struct inode *cwd)
 			return NULL;
 		if (ret == 0)
 			break;
+		if (security_inode_permission(current, MAY_EXEC) < 0)
+			return NULL;
 
 		current = dir_lookup(current, component);
 		if (!current)
@@ -143,6 +148,9 @@ int vfs_mkdir(struct inode *cwd, const char *path)
 		return -ENOENT;
 	if (!S_ISDIR(parent->mode))
 		return -ENOTDIR;
+	ret = security_inode_permission(parent, MAY_WRITE | MAY_EXEC);
+	if (ret < 0)
+		return ret;
 
 	/* Mounted filesystems implement mkdir themselves. */
 	if (parent->ops) {
@@ -172,6 +180,8 @@ struct inode *vfs_create_file(struct inode *cwd, const char *path)
 	parent = vfs_lookup_path(parent_path, cwd);
 	if (!parent || !S_ISDIR(parent->mode))
 		return NULL;
+	if (security_inode_permission(parent, MAY_WRITE | MAY_EXEC) < 0)
+		return NULL;
 
 	if (parent->ops) {
 		if (parent->ops->create)
@@ -199,6 +209,29 @@ int vfs_unlink(struct inode *cwd, const char *path)
 		return -ENOENT;
 	if (!S_ISDIR(parent->mode))
 		return -ENOTDIR;
+	ret = security_inode_permission(parent, MAY_WRITE | MAY_EXEC);
+	if (ret < 0)
+		return ret;
+
+	if (parent->ops) {
+		if (parent->ops->unlink)
+			target = dir_lookup(parent, name);
+		else
+			return -ENOSYS;
+	} else {
+		target = ramfs_lookup(parent, name);
+	}
+	if (!target)
+		return -ENOENT;
+	if (parent->mode & S_ISVTX) {
+		struct security_cred *cred = security_current_cred();
+
+		if (!cred)
+			return -EPERM;
+		if (!security_has_cap(CAP_FOWNER) &&
+		    cred->uid != parent->uid && cred->uid != target->uid)
+			return -EPERM;
+	}
 
 	if (parent->ops) {
 		if (parent->ops->unlink)
@@ -206,9 +239,6 @@ int vfs_unlink(struct inode *cwd, const char *path)
 		return -ENOSYS;
 	}
 
-	target = ramfs_lookup(parent, name);
-	if (!target)
-		return -ENOENT;
 	if (S_ISDIR(target->mode))
 		return -EISDIR;
 
@@ -222,6 +252,8 @@ int vfs_readdir(struct inode *dir, int (*cb)(const char *name, void *arg),
 		return -EINVAL;
 	if (!S_ISDIR(dir->mode))
 		return -ENOTDIR;
+	if (security_inode_permission(dir, MAY_READ | MAY_EXEC) < 0)
+		return -EACCES;
 
 	if (dir->ops && dir->ops->readdir)
 		return dir->ops->readdir(dir, cb, arg);
@@ -258,6 +290,8 @@ ssize_t vfs_read(struct inode *inode, void *buf, size_t count, u64 pos)
 {
 	if (!inode)
 		return -EINVAL;
+	if (security_inode_permission(inode, MAY_READ) < 0)
+		return -EACCES;
 
 	if (inode->ops && inode->ops->read)
 		return inode->ops->read(inode, buf, count, pos);
@@ -269,6 +303,8 @@ ssize_t vfs_write(struct inode *inode, const void *buf, size_t count, u64 pos)
 {
 	if (!inode)
 		return -EINVAL;
+	if (security_inode_permission(inode, MAY_WRITE) < 0)
+		return -EACCES;
 
 	if (inode->ops) {
 		if (inode->ops->write)
@@ -283,6 +319,8 @@ int vfs_truncate(struct inode *inode, u64 size)
 {
 	if (!inode)
 		return -EINVAL;
+	if (security_inode_permission(inode, MAY_WRITE) < 0)
+		return -EACCES;
 
 	if (inode->ops) {
 		if (inode->ops->truncate)
@@ -291,6 +329,78 @@ int vfs_truncate(struct inode *inode, u64 size)
 	}
 
 	return ramfs_truncate(inode, size);
+}
+
+int vfs_chmod(struct inode *inode, u16 mode)
+{
+	struct security_cred *cred = security_current_cred();
+	u16 new_mode;
+
+	if (!inode || !cred || (mode & ~07777))
+		return -EINVAL;
+	if (cred->uid != inode->uid && !security_has_cap(CAP_FOWNER))
+		return -EPERM;
+	if (security_mac_permission(inode, MAY_WRITE) < 0)
+		return -EACCES;
+	new_mode = (inode->mode & S_IFMT) | mode;
+	if (inode->ops) {
+		if (!inode->ops->setattr)
+			return -EROFS;
+		return inode->ops->setattr(inode, new_mode, inode->uid,
+					   inode->gid);
+	}
+	inode->mode = new_mode;
+	return 0;
+}
+
+int vfs_chown(struct inode *inode, u32 uid, u32 gid)
+{
+	if (!inode)
+		return -EINVAL;
+	if (!security_has_cap(CAP_CHOWN))
+		return -EPERM;
+	if (security_mac_permission(inode, MAY_WRITE) < 0)
+		return -EACCES;
+	if (inode->ops) {
+		if (!inode->ops->setattr)
+			return -EROFS;
+		return inode->ops->setattr(inode, inode->mode, uid, gid);
+	}
+	inode->uid = uid;
+	inode->gid = gid;
+	inode->mode &= ~(S_ISUID | S_ISGID);
+	return 0;
+}
+
+int vfs_set_label(struct inode *inode, const char *label)
+{
+	size_t i;
+	size_t len;
+
+	if (!inode || !label)
+		return -EINVAL;
+	if (!security_has_cap(CAP_MAC_ADMIN))
+		return -EPERM;
+	len = strlen(label);
+	if (!len || len >= INODE_LABEL_MAX)
+		return -EINVAL;
+	for (i = 0; i < len; i++) {
+		char c = label[i];
+
+		if (!((c >= 'a' && c <= 'z') ||
+		      (c >= 'A' && c <= 'Z') ||
+		      (c >= '0' && c <= '9') ||
+		      c == '_' || c == '-' || c == '.'))
+			return -EINVAL;
+	}
+	if (inode->ops) {
+		if (!inode->ops->set_label)
+			return -EROFS;
+		return inode->ops->set_label(inode, label);
+	}
+	strncpy(inode->label, label, sizeof(inode->label) - 1);
+	inode->label[sizeof(inode->label) - 1] = '\0';
+	return 0;
 }
 
 const char *strerror(int err)
@@ -331,6 +441,8 @@ const char *strerror(int err)
 	case ENAMETOOLONG:
 		return "name too long";
 	case ENOSYS:
+		return "not supported";
+	case ENOTSUP:
 		return "not supported";
 	case ENOTEMPTY:
 		return "directory not empty";

@@ -253,6 +253,9 @@ static struct inode *fat32_make_inode(u32 cluster, u32 size, u8 attr,
 
 	inode->ino = 0x10000 + cluster;
 	inode->mode = (attr & FAT_ATTR_DIR) ? (S_IFDIR | 0555) : (S_IFREG | 0644);
+	inode->uid = 0;
+	inode->gid = 0;
+	strncpy(inode->label, "unlabeled_t", sizeof(inode->label) - 1);
 	inode->size = size;
 	inode->ops = &fat32_ops;
 	inode->private = node;

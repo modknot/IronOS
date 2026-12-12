@@ -103,6 +103,60 @@ same fixup pass.
 `ntfs-vfs.c` mounts the active partition at `/c` and the rest at `/d`,
 `/e`, ..., falling back to `/ntfsN` on a duplicate name.
 
+## Permission-management foundation
+
+`struct inode` carries mode, uid, gid and a security label. The VFS checks
+directory search, file reads/writes, directory enumeration, creation and
+unlink; sticky directories restrict unlink to the directory owner, file
+owner or `CAP_FOWNER`. `chmod`, `chown`, `umask`, `id` and `label` are shell
+commands. The boot task runs as uid 0 in `sysadm_t`; ring-3 demo tasks start
+as uid/gid 65534 in `user_t`.
+
+`security/security.c` applies owner/group/other DAC checks before a small
+SELinux-style type-enforcement policy. Policy files contain rules of the
+form `allow <domain> <type> <rwx>`. The built-in policy lets `sysadm_t`
+manage all labels and gives `user_t` access to `user_home_t`, read/execute
+access to `public_content_t`, and read/execute traversal of `unlabeled_t`.
+Malformed or unreadable persisted policies clear the active rules and deny
+non-admin MAC access; `CAP_MAC_ADMIN` remains available for recovery.
+
+The shell requires a mounted ext2 volume at `/posix`; BIOS and UEFI boot paths
+scan the disk for one and do not format disks automatically. First boot
+prompts for a root password and persists a fixed-size account database at
+`/posix/etc/ironauth.bin` (root-owned, mode 0600, `system_conf_t`). Passwords use PBKDF2-HMAC-SHA-256 with 100,000 rounds
+and a 128-bit RDRAND salt. If the CPU cannot provide RDRAND, account setup
+fails rather than using a weak fallback. The shell provides `login`, `logout`,
+`su [name]`, `sudo <command>`, `useradd <name>` and `passwd`; it hides password
+input and applies a short lockout after repeated failed logins. Local accounts
+are limited to four and receive a primary group matching their uid. UID
+allocation is monotonic across account removal. `userdel` removes a local
+account but deliberately retains its home directory and data. Account database
+version 1 is upgraded on first read to version 2 without dropping accounts.
+User home directories are mode 0700 and labeled `user_home_t`.
+
+For QEMU, `run.bat full` attaches `build/disk.img` only when it already exists;
+that disk needs a partition table and a writable ext2 partition with extended
+attributes enabled. The FAT EFI system partition alone is not a permission
+database, and the shell stays locked if `/posix` is unavailable.
+
+`policy load <file>` validates a policy and saves it as
+`/posix/etc/selinux.policy`; boot loads that file before starting the shell.
+An invalid policy is fail-closed. This is a deliberately small type-enforcement
+subset, not full SELinux: it currently supports `allow` rules only.
+
+The ext2 implementation is divided into `ext2.c` (block/inode primitives and
+metadata reads), `ext2-file.c` (file I/O), `ext2-alloc.c` (bitmap allocation),
+`ext2-dir.c` (directory mutation, unlink and xattrs), and `ext2-mount.c`
+(mounting and inode construction). It persists inode uid/gid/mode and SELinux
+xattrs, and supports creating directories/files, direct and single-indirect
+file growth, truncation, and unlinking files or empty directories with
+block/inode reclamation. FAT32 and NTFS still synthesize ownership and mode and do not
+persist permission metadata. Supplementary-group administration, account
+removal, and executable loading are not implemented. SUID/SGID bits can be
+stored but cannot change execution credentials until an executable loader
+exists; therefore these bits must not be treated as an enforced privilege
+transition.
+
 ## Network
 
 `net/net.c` defines `struct netdev_ops` (send, receive, get MAC), registers

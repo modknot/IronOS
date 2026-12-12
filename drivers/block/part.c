@@ -34,6 +34,7 @@ static int looks_like_fat32(const u8 *b)
 static int probe_fs(u64 start, u64 sectors)
 {
 	u8 vbr[512];
+	u8 super[1024];
 
 	if (!sectors || read_sector(start, vbr) < 0)
 		return PART_FS_UNKNOWN;
@@ -42,6 +43,9 @@ static int probe_fs(u64 start, u64 sectors)
 		return PART_FS_NTFS;
 	if (looks_like_fat32(vbr))
 		return PART_FS_FAT32;
+	if (sectors > 3 && block_read(start + 2, 2, super) == 0 &&
+	    *(const u16 *)(super + 56) == 0xef53)
+		return PART_FS_EXT2;
 
 	return PART_FS_UNKNOWN;
 }
@@ -51,7 +55,9 @@ static void add_part(int scheme, int index, int bootable, u8 type,
 {
 	struct partition_info *p;
 
-	if (part_total >= PART_MAX || !sectors)
+	if (part_total >= PART_MAX || !sectors ||
+	    start >= block_sectors() ||
+	    sectors > block_sectors() - start)
 		return;
 
 	p = &parts[part_total++];
@@ -193,8 +199,11 @@ int part_scan(void)
 		return -1;
 
 	if (mbr[510] != 0x55 || mbr[511] != 0xaa) {
-		/* A bare FAT32 volume has no partition table. */
-		return 0;
+		int fs = probe_fs(0, block_sectors());
+
+		if (fs != PART_FS_UNKNOWN)
+			add_part(0, 1, 0, 0, 0, block_sectors());
+		return part_total;
 	}
 
 	if (mbr[0x1be + 4] == 0xee)
@@ -224,6 +233,8 @@ const char *part_fs_name(int fs)
 		return "FAT32";
 	case PART_FS_NTFS:
 		return "NTFS";
+	case PART_FS_EXT2:
+		return "ext2";
 	default:
 		return "unknown";
 	}
@@ -242,7 +253,8 @@ void part_print(void)
 		const struct partition_info *p = &parts[i];
 
 		printk("part: %s p%d %s %llu..%llu (%llu MiB)%s\n",
-		       p->scheme == 2 ? "GPT" : "MBR", p->index,
+		       p->scheme == 2 ? "GPT" :
+		       p->scheme == 1 ? "MBR" : "RAW", p->index,
 		       part_fs_name(p->fs),
 		       (unsigned long long)p->start_lba,
 		       (unsigned long long)(p->start_lba + p->sectors - 1),
