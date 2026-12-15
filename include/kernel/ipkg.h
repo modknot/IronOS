@@ -4,7 +4,8 @@
 
 #include <kernel/types.h>
 
-#define IPKG_VERSION 2
+#define IPKG_VERSION 3
+#define IPKG_VERSION_V2 2
 #define IPKG_VERSION_LEGACY 1
 
 #define IPKG_FILE_BIN 1
@@ -15,6 +16,7 @@ struct ipkg_header {
 	u32 version;
 	u32 header_size;
 	u64 file_count;
+	u64 dependency_count;
 	char package_name[64];
 	char package_version[32];
 	u64 payload_size;
@@ -26,6 +28,29 @@ struct ipkg_record {
 	u64 size;
 	u32 crc32;
 	char name[64];
+} __attribute__((packed));
+
+struct ipkg_record_v2 {
+	u32 kind;
+	u32 reserved;
+	u64 size;
+	u32 crc32;
+	char name[64];
+} __attribute__((packed));
+
+struct ipkg_dependency {
+	char name[64];
+	char version[32];
+} __attribute__((packed));
+
+struct ipkg_header_v2 {
+	u8 magic[8];
+	u32 version;
+	u32 header_size;
+	u64 file_count;
+	char package_name[64];
+	char package_version[32];
+	u64 payload_size;
 } __attribute__((packed));
 
 struct ipkg_header_v1 {

@@ -54,7 +54,9 @@ obj-y := \
 	kernel/shell/shell-pkg.o \
 	kernel/shell/shell-ipkg.o \
 	kernel/shell/shell-ipkg-create.o \
+	kernel/pkgdb.o \
 	kernel/shell/shell-fetch.o \
+	kernel/shell/shell-repo.o \
 	kernel/shell/shell-net.o \
 	kernel/shell/shell-util.o \
 	kernel/sched/sched.o \
@@ -133,6 +135,7 @@ obj-y := \
 	fs/ramfs/ramfs.o \
 	security/security.o \
 	security/auth.o \
+	security/ed25519.o \
 	fs/persist/wal.o \
 	fs/fat/fat32.o \
 	fs/fat/fat32-io.o \
@@ -204,7 +207,9 @@ UEFI_C_SRCS := \
 	kernel/shell/shell-pkg.c \
 	kernel/shell/shell-ipkg.c \
 	kernel/shell/shell-ipkg-create.c \
+	kernel/pkgdb.c \
 	kernel/shell/shell-fetch.c \
+	kernel/shell/shell-repo.c \
 	kernel/shell/shell-net.c \
 	kernel/shell/shell-util.c \
 	kernel/sched/sched.c \
@@ -365,6 +370,16 @@ build/uefi/assets/fonts/fonts.o: assets/fonts/fonts.S
 clean:
 	rm -rf build ironos
 
+HOSTCC ?= cc
+HOST_CFLAGS ?= -std=gnu11 -O2 -Wall -Wextra -Iinclude
+
+build/tests/ed25519_test: tests/ed25519_test.c security/ed25519.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOST_CFLAGS) -o $@ tests/ed25519_test.c security/ed25519.c
+
+test-ed25519: build/tests/ed25519_test
+	$<
+
 -include $(OBJS:.o=.d)
 
-.PHONY: all iso run uefi clean
+.PHONY: all iso run uefi clean test-ed25519

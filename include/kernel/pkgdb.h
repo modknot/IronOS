@@ -1,0 +1,45 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef _IRONOS_PKGDB_H
+#define _IRONOS_PKGDB_H
+
+#include <kernel/types.h>
+
+#define PKGDB_PATH "/posix/etc/ironos-packages.bin"
+#define PKGDB_NAME_MAX 64
+#define PKGDB_VERSION_MAX 32
+
+struct pkgdb_file {
+	u32 kind;
+	char name[64];
+};
+
+struct pkgdb_dependency {
+	char name[PKGDB_NAME_MAX];
+	char version[PKGDB_VERSION_MAX];
+};
+
+struct pkgdb_package {
+	char name[PKGDB_NAME_MAX];
+	char version[PKGDB_VERSION_MAX];
+	struct pkgdb_file *files;
+	u64 file_count;
+	struct pkgdb_dependency *dependencies;
+	u64 dependency_count;
+};
+
+struct pkgdb {
+	struct pkgdb_package *packages;
+	u64 count;
+};
+
+void pkgdb_free(struct pkgdb *db);
+int pkgdb_load(struct pkgdb *db);
+int pkgdb_save(const struct pkgdb *db);
+struct pkgdb_package *pkgdb_find(struct pkgdb *db, const char *name);
+int pkgdb_remove(struct pkgdb *db, const char *name);
+int pkgdb_add(struct pkgdb *db, const struct pkgdb_package *package);
+int pkgdb_dependencies_satisfied(const struct pkgdb *db,
+				 const struct pkgdb_package *package);
+int pkgdb_package_used(const struct pkgdb *db, const char *name);
+
+#endif /* _IRONOS_PKGDB_H */

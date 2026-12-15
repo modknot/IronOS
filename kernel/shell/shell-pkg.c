@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <kernel/errno.h>
 #include <kernel/fs.h>
+#include <kernel/pkgdb.h>
 #include <kernel/printk.h>
 #include <kernel/proc.h>
 #include <kernel/sched.h>
@@ -160,6 +161,68 @@ static void package_list_dir(const char *path, const char *kind)
 		printk("  %s: cannot read directory\n", kind);
 }
 
+static void package_list_database(void)
+{
+	struct pkgdb db;
+	u64 i;
+
+	if (pkgdb_load(&db) < 0) {
+		printk("pkg: cannot load package database\n");
+		return;
+	}
+	if (!db.count)
+		printk("  no packages\n");
+	for (i = 0; i < db.count; i++) {
+		printk("  %s %s (%llu files, %llu dependencies)\n",
+		       db.packages[i].name, db.packages[i].version,
+		       (unsigned long long)db.packages[i].file_count,
+		       (unsigned long long)db.packages[i].dependency_count);
+	}
+	pkgdb_free(&db);
+}
+
+static int package_remove(const char *name)
+{
+	struct pkgdb db;
+	struct pkgdb_package *package;
+	u64 i;
+	int ret;
+
+	ret = pkgdb_load(&db);
+	if (ret < 0)
+		return ret;
+	package = pkgdb_find(&db, name);
+	if (!package) {
+		pkgdb_free(&db);
+		return -ENOENT;
+	}
+	if (pkgdb_package_used(&db, name)) {
+		pkgdb_free(&db);
+		return -EBUSY;
+	}
+	for (i = 0; i < package->file_count; i++) {
+		char path[PATH_MAX];
+
+		snprintf(path, sizeof(path), "%s%s",
+			 package->files[i].kind == 1 ?
+			 "/posix/bin/" : "/posix/lib/",
+			 package->files[i].name);
+		ret = vfs_unlink(ramfs_root(), path);
+		if (ret < 0) {
+			pkgdb_free(&db);
+			return ret;
+		}
+	}
+	ret = pkgdb_remove(&db, name);
+	if (ret < 0) {
+		pkgdb_free(&db);
+		return ret;
+	}
+	ret = pkgdb_save(&db);
+	pkgdb_free(&db);
+	return ret;
+}
+
 void cmd_pkg(struct inode *cwd, int argc, char **argv)
 {
 	char path[PATH_MAX];
@@ -178,10 +241,26 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 		cmd_pkg_fetch(argv[2], argv[3]);
 		return;
 	}
+	if ((argc == 4 || argc == 3) && !strcmp(argv[1], "repo")) {
+		cmd_pkg_repo(cwd, argc, argv);
+		return;
+	}
 	if (argc == 2 && !strcmp(argv[1], "list")) {
-		printk("installed software:\n");
-		package_list_dir("/posix/bin", "bin");
-		package_list_dir("/posix/lib", "lib");
+		printk("installed packages:\n");
+		package_list_database();
+		return;
+	}
+	if (argc == 3 && !strcmp(argv[1], "remove") &&
+	    package_name_valid(argv[2])) {
+		if (security_current_cred()->uid != 0) {
+			printk("pkg: remove requires root\n");
+			return;
+		}
+		ret = package_remove(argv[2]);
+		if (ret < 0)
+			printk("pkg: cannot remove %s (%d)\n", argv[2], ret);
+		else
+			printk("removed package %s\n", argv[2]);
 		return;
 	}
 	if (argc != 4 || strcmp(argv[1], "remove") ||
@@ -190,6 +269,9 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 		printk("usage: pkg create <name> <version> <manifest> <output> | "
 		       "pkg list | pkg install <archive> | "
 		       "pkg fetch <http-url> <sha256> | "
+		       "pkg repo add <http-url> <ed25519-public-key> | "
+		       "pkg repo update | "
+		       "pkg remove <name> | "
 		       "pkg remove <bin|lib> <name>\n");
 		return;
 	}

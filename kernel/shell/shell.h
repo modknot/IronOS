@@ -31,6 +31,8 @@ void cmd_ipkg_create(struct inode *cwd, const char *name,
 		     const char *version, const char *manifest,
 		     const char *output);
 void cmd_pkg_fetch(const char *url, const char *sha256);
+int pkg_fetch_to(const char *url, const char *sha256, const char *target);
+void cmd_pkg_repo(struct inode *cwd, int argc, char **argv);
 void cmd_run(int argc, char **argv);
 void cmd_stat(struct inode *cwd, int argc, char **argv);
 void cmd_chmod(struct inode *cwd, int argc, char **argv);

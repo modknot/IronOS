@@ -206,6 +206,8 @@ void cmd_help(void)
 	printk("  pkg create <name> <version> <manifest> <output>  build an IPKG (root)\n");
 	printk("  pkg install <archive>  install an IPKG package archive (root)\n");
 	printk("  pkg fetch <http-url> <sha256>  fetch a pinned IPKG archive (root)\n");
+	printk("  pkg repo add <url> <public-key>  configure a signed repository (root)\n");
+	printk("  pkg repo update  update packages from the signed repository (root)\n");
 	printk("  pkg list        list installed programs and libraries\n");
 	printk("  pkg remove <bin|lib> <name>  remove an installed file (root)\n");
 	printk("  run <program>   launch an IronOS dynamic ELF\n");

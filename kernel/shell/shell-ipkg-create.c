@@ -22,10 +22,18 @@ struct package_source {
 	struct inode *inode;
 };
 
+struct package_dependency {
+	char name[64];
+	char version[32];
+};
+
 struct package_manifest {
 	struct package_source *files;
 	u64 count;
 	size_t capacity;
+	struct package_dependency *dependencies;
+	u64 dependency_count;
+	size_t dependency_capacity;
 };
 
 static int package_component_valid(const char *name, size_t max_length)
@@ -113,11 +121,47 @@ static int package_manifest_add(struct package_manifest *manifest,
 	return 0;
 }
 
+static int package_dependency_add(struct package_manifest *manifest,
+				  const char *name, const char *version)
+{
+	struct package_dependency *grown;
+	u64 i;
+	size_t capacity;
+
+	if (!package_component_valid(name, 64) ||
+	    !package_component_valid(version, 32))
+		return -EINVAL;
+	for (i = 0; i < manifest->dependency_count; i++) {
+		if (!strcmp(manifest->dependencies[i].name, name))
+			return -EEXIST;
+	}
+	if (manifest->dependency_count == manifest->dependency_capacity) {
+		capacity = manifest->dependency_capacity ?
+			   manifest->dependency_capacity * 2 : 4;
+		if (capacity < manifest->dependency_capacity ||
+		    capacity > (size_t)(~(size_t)0) /
+			       sizeof(*manifest->dependencies))
+			return -EFBIG;
+		grown = krealloc(manifest->dependencies,
+				 capacity * sizeof(*manifest->dependencies));
+		if (!grown)
+			return -ENOMEM;
+		manifest->dependencies = grown;
+		manifest->dependency_capacity = capacity;
+	}
+	grown = &manifest->dependencies[manifest->dependency_count++];
+	memset(grown, 0, sizeof(*grown));
+	strcpy(grown->name, name);
+	strcpy(grown->version, version);
+	return 0;
+}
+
 static int package_manifest_line(struct package_manifest *manifest,
 				 struct inode *cwd, char *line)
 {
 	char *kind;
 	char *path;
+	char *version;
 	u32 file_kind;
 
 	while (*line == ' ' || *line == '\t')
@@ -148,6 +192,21 @@ static int package_manifest_line(struct package_manifest *manifest,
 		file_kind = IPKG_FILE_BIN;
 	else if (!strcmp(kind, "lib"))
 		file_kind = IPKG_FILE_LIB;
+	else if (!strcmp(kind, "dep")) {
+		version = path;
+		while (*version && *version != ' ' && *version != '\t')
+			version++;
+		if (!*version)
+			return -EINVAL;
+		*version++ = '\0';
+		while (*version == ' ' || *version == '\t')
+			version++;
+		if (!*version)
+			return -EINVAL;
+		if (strchr(version, ' ') || strchr(version, '\t'))
+			return -EINVAL;
+		return package_dependency_add(manifest, path, version);
+	}
 	else
 		return -EINVAL;
 	return package_manifest_add(manifest, cwd, file_kind, path);
@@ -261,6 +320,7 @@ void cmd_ipkg_create(struct inode *cwd, const char *name,
 	header.version = IPKG_VERSION;
 	header.header_size = sizeof(header);
 	header.file_count = manifest.count;
+	header.dependency_count = manifest.dependency_count;
 	strcpy(header.package_name, name);
 	strcpy(header.package_version, version);
 	header.payload_size = payload_size;
@@ -285,6 +345,17 @@ void cmd_ipkg_create(struct inode *cwd, const char *name,
 		record.crc32 = manifest.files[i].crc32;
 		strcpy(record.name, manifest.files[i].name);
 		ret = package_write(output, &record, sizeof(record), &offset);
+		if (ret < 0)
+			goto failed;
+	}
+	for (i = 0; i < manifest.dependency_count; i++) {
+		struct ipkg_dependency dependency;
+
+		memset(&dependency, 0, sizeof(dependency));
+		strcpy(dependency.name, manifest.dependencies[i].name);
+		strcpy(dependency.version, manifest.dependencies[i].version);
+		ret = package_write(output, &dependency, sizeof(dependency),
+				    &offset);
 		if (ret < 0)
 			goto failed;
 	}
@@ -329,4 +400,5 @@ failed:
 	printk("pkg: create failed (%d)\n", ret);
 done:
 	kfree(manifest.files);
+	kfree(manifest.dependencies);
 }

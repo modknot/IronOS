@@ -1,0 +1,41 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef _IRONOS_PKGRREPO_H
+#define _IRONOS_PKGRREPO_H
+
+#include <kernel/types.h>
+
+#define PKGREPO_CONFIG_PATH "/posix/etc/ironos-repo.bin"
+#define PKGREPO_METADATA_PATH "/posix/tmp/ironos-repo.meta"
+#define PKGREPO_URL_MAX 512
+#define PKGREPO_ENTRY_PATH_MAX 384
+
+struct pkgrepo_config {
+	u8 magic[8];
+	u32 version;
+	char base_url[PKGREPO_URL_MAX];
+	u8 public_key[32];
+} __attribute__((packed));
+
+struct pkgrepo_entry {
+	char name[64];
+	char version[32];
+	u8 sha256[32];
+	char path[PKGREPO_ENTRY_PATH_MAX];
+} __attribute__((packed));
+
+struct pkgrepo_metadata {
+	u8 magic[8];
+	u32 version;
+	u64 count;
+	u64 timestamp;
+	struct pkgrepo_entry entries[];
+} __attribute__((packed));
+
+struct pkgrepo_metadata_header {
+	u8 magic[8];
+	u32 version;
+	u64 count;
+	u64 timestamp;
+} __attribute__((packed));
+
+#endif /* _IRONOS_PKGRREPO_H */

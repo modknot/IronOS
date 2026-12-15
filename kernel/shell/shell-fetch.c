@@ -317,13 +317,14 @@ static int http_receive(const u8 *data, u32 len, void *arg)
 	return 0;
 }
 
-void cmd_pkg_fetch(const char *url, const char *sha256_text)
+int pkg_fetch_to(const char *url, const char *sha256_text,
+		 const char *target)
 {
 	struct fetch_url parsed;
 	struct http_download download;
 	struct inode *file;
 	char request[1024];
-	char target[NAME_MAX + sizeof("/posix/tmp/")];
+	char generated_target[NAME_MAX + sizeof("/posix/tmp/")];
 	u8 digest[32];
 	u8 difference = 0;
 	u32 i;
@@ -332,45 +333,52 @@ void cmd_pkg_fetch(const char *url, const char *sha256_text)
 
 	if (security_current_cred()->uid != 0) {
 		printk("pkg: fetch requires root\n");
-		return;
+		return -EPERM;
 	}
 	memset(&parsed, 0, sizeof(parsed));
-	ret = parse_sha256(sha256_text, digest);
-	if (ret < 0) {
-		printk("pkg: SHA-256 must be 64 hexadecimal characters\n");
-		return;
+	if (sha256_text) {
+		ret = parse_sha256(sha256_text, digest);
+		if (ret < 0) {
+			printk("pkg: SHA-256 must be 64 hexadecimal characters\n");
+			return ret;
+		}
 	}
 	ret = parse_url(url, &parsed);
 	if (ret < 0) {
 		printk("pkg: invalid HTTP package URL (%d)\n", ret);
-		return;
+		return ret;
 	}
-	snprintf(target, sizeof(target), "/posix/tmp/%s", parsed.filename);
+	if (!target) {
+		snprintf(generated_target, sizeof(generated_target),
+			 "/posix/tmp/%s", parsed.filename);
+		target = generated_target;
+	}
 	if (vfs_lookup_path(target, ramfs_root())) {
 		printk("pkg: %s already exists\n", target);
-		return;
+		return -EEXIST;
 	}
 	if (!vfs_lookup_path("/posix/tmp", ramfs_root())) {
 		ret = vfs_mkdir(ramfs_root(), "/posix/tmp");
 		if (ret < 0 && ret != -EEXIST) {
 			printk("pkg: temporary storage unavailable (%d)\n", ret);
-			return;
+			return ret;
 		}
 	}
 	file = vfs_create_file(ramfs_root(), target);
 	if (!file) {
 		printk("pkg: cannot create %s\n", target);
-		return;
+		return -EIO;
 	}
 	if (vfs_chmod(file, 0600) < 0 ||
 	    vfs_set_label(file, "system_conf_t") < 0) {
 		(void)vfs_unlink(ramfs_root(), target);
 		printk("pkg: cannot protect temporary download\n");
-		return;
+		return -EIO;
 	}
 	memset(&download, 0, sizeof(download));
 	download.file = file;
-	memcpy(download.expected_sha, digest, sizeof(digest));
+	if (sha256_text)
+		memcpy(download.expected_sha, digest, sizeof(digest));
 	iron_sha256_init(&download.sha);
 
 	request_len = snprintf(request, sizeof(request),
@@ -391,12 +399,14 @@ void cmd_pkg_fetch(const char *url, const char *sha256_text)
 		ret = -EIO;
 		goto failed;
 	}
-	iron_sha256_final(&download.sha, digest);
-	for (i = 0; i < sizeof(digest); i++)
-		difference |= digest[i] ^ download.expected_sha[i];
-	if (difference) {
-		ret = -EACCES;
-		goto failed;
+	if (sha256_text) {
+		iron_sha256_final(&download.sha, digest);
+		for (i = 0; i < sizeof(digest); i++)
+			difference |= digest[i] ^ download.expected_sha[i];
+		if (difference) {
+			ret = -EACCES;
+			goto failed;
+		}
 	}
 	if (vfs_chmod(file, 0600) < 0 ||
 	    vfs_set_label(file, "public_content_t") < 0) {
@@ -404,9 +414,15 @@ void cmd_pkg_fetch(const char *url, const char *sha256_text)
 		goto failed;
 	}
 	printk("pkg: downloaded and SHA-256 verified %s\n", target);
-	return;
+	return 0;
 
 failed:
 	(void)vfs_unlink(ramfs_root(), target);
 	printk("pkg: download rejected or failed (%d)\n", ret);
+	return ret;
+}
+
+void cmd_pkg_fetch(const char *url, const char *sha256_text)
+{
+	(void)pkg_fetch_to(url, sha256_text, NULL);
 }

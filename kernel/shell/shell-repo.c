@@ -1,0 +1,391 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#include <kernel/ed25519.h>
+#include <kernel/errno.h>
+#include <kernel/fs.h>
+#include <kernel/mm.h>
+#include <kernel/pkgdb.h>
+#include <kernel/pkgrepo.h>
+#include <kernel/printk.h>
+#include <kernel/security.h>
+#include <kernel/string.h>
+
+#include "shell.h"
+
+#define PKGREPO_IO_SIZE 2048
+#define PKGREPO_SIGNATURE_SIZE 64
+#define PKGREPO_METADATA_HEADER_SIZE sizeof(struct pkgrepo_metadata_header)
+
+static int hex_value(char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	return -1;
+}
+
+static int parse_hex(const char *text, u8 *data, size_t size)
+{
+	size_t i;
+
+	if (strlen(text) != size * 2)
+		return -EINVAL;
+	for (i = 0; i < size; i++) {
+		int high = hex_value(text[i * 2]);
+		int low = hex_value(text[i * 2 + 1]);
+
+		if (high < 0 || low < 0)
+			return -EINVAL;
+		data[i] = (u8)((high << 4) | low);
+	}
+	return 0;
+}
+
+static void format_hex(const u8 *data, size_t size, char *text)
+{
+	static const char digits[] = "0123456789abcdef";
+	size_t i;
+
+	for (i = 0; i < size; i++) {
+		text[i * 2] = digits[data[i] >> 4];
+		text[i * 2 + 1] = digits[data[i] & 15];
+	}
+	text[size * 2] = '\0';
+}
+
+static int valid_field(const char *value, size_t size)
+{
+	size_t i;
+	size_t length = 0;
+
+	while (length < size && value[length])
+		length++;
+	if (!length || length == size)
+		return 0;
+	for (i = 0; i < length; i++) {
+		char c = value[i];
+
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		      (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+		      c == '-' || c == '+'))
+			return 0;
+	}
+	return strcmp(value, ".") && strcmp(value, "..");
+}
+
+static int valid_url(const char *url)
+{
+	size_t length = strlen(url);
+	size_t i;
+
+	if (length < 8 || length >= PKGREPO_URL_MAX ||
+	    strncmp(url, "http://", 7))
+		return 0;
+	for (i = 7; i < length; i++) {
+		if (url[i] <= 0x20 || url[i] >= 0x7f ||
+		    url[i] == '#' || url[i] == '?')
+			return 0;
+	}
+	return 1;
+}
+
+static int valid_package_path(const char *path)
+{
+	size_t i;
+	size_t length = strlen(path);
+
+	if (!length || length >= PKGREPO_ENTRY_PATH_MAX ||
+	    path[0] == '/' || path[0] == '.' || strchr(path, '?') ||
+	    strchr(path, '#'))
+		return 0;
+	for (i = 0; i < length; i++) {
+		char c = path[i];
+
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		      (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+		      c == '-' || c == '+' || c == '/'))
+			return 0;
+	}
+	return 1;
+}
+
+static int read_exact(struct inode *inode, void *buffer, size_t size,
+		      u64 offset)
+{
+	u8 *out = buffer;
+	size_t done = 0;
+
+	while (done < size) {
+		ssize_t n = vfs_read(inode, out + done, size - done,
+				     offset + done);
+
+		if (n <= 0)
+			return n < 0 ? (int)n : -EIO;
+		done += (size_t)n;
+	}
+	return 0;
+}
+
+static int load_config(struct pkgrepo_config *config)
+{
+	struct inode *inode = vfs_lookup_path(PKGREPO_CONFIG_PATH,
+					      ramfs_root());
+	int ret;
+
+	if (!inode || !S_ISREG(inode->mode) ||
+	    inode->size != sizeof(*config))
+		return -ENOENT;
+	ret = read_exact(inode, config, sizeof(*config), 0);
+	if (ret < 0 || memcmp(config->magic, "IPREPO01", 8) ||
+	    config->version != 1 || !valid_url(config->base_url))
+		return -EINVAL;
+	return 0;
+}
+
+static int save_config(const struct pkgrepo_config *config)
+{
+	struct inode *inode;
+	ssize_t n;
+	int ret;
+
+	if (!vfs_lookup_path("/posix/etc", ramfs_root())) {
+		ret = vfs_mkdir(ramfs_root(), "/posix/etc");
+		if (ret < 0 && ret != -EEXIST)
+			return ret;
+	}
+	inode = vfs_lookup_path(PKGREPO_CONFIG_PATH, ramfs_root());
+	if (!inode)
+		inode = vfs_create_file(ramfs_root(), PKGREPO_CONFIG_PATH);
+	if (!inode)
+		return -EIO;
+	n = vfs_truncate(inode, 0);
+	if (n < 0)
+		return (int)n;
+	n = vfs_write(inode, config, sizeof(*config), 0);
+	if (n != (ssize_t)sizeof(*config))
+		return n < 0 ? (int)n : -EIO;
+	return vfs_chmod(inode, 0600);
+}
+
+static int metadata_entry(struct inode *inode, u64 index,
+			  struct pkgrepo_entry *entry)
+{
+	u64 offset = PKGREPO_METADATA_HEADER_SIZE +
+		     index * sizeof(*entry);
+
+	return read_exact(inode, entry, sizeof(*entry), offset);
+}
+
+static int verify_metadata(struct inode *inode,
+			   const struct pkgrepo_config *config)
+{
+	struct pkgrepo_metadata_header header;
+	u8 signature[PKGREPO_SIGNATURE_SIZE];
+	u64 count;
+	u64 metadata_size;
+	u64 i;
+	int ret;
+
+	if (inode->size < PKGREPO_METADATA_HEADER_SIZE +
+	    PKGREPO_SIGNATURE_SIZE)
+		return -EINVAL;
+	ret = read_exact(inode, header, sizeof(header), 0);
+	if (ret < 0 || memcmp(header.magic, "IPREPO01", 8) ||
+	    header.version != 1)
+		return -EINVAL;
+	count = header.count;
+	if (count > (inode->size - PKGREPO_METADATA_HEADER_SIZE -
+		     PKGREPO_SIGNATURE_SIZE) / sizeof(struct pkgrepo_entry))
+		return -EINVAL;
+	metadata_size = PKGREPO_METADATA_HEADER_SIZE +
+			count * sizeof(struct pkgrepo_entry);
+	if (metadata_size > inode->size - PKGREPO_SIGNATURE_SIZE)
+		return -EINVAL;
+	ret = read_exact(inode, signature, sizeof(signature), metadata_size);
+	if (ret < 0)
+		return ret;
+	for (i = 0; i < count; i++) {
+		struct pkgrepo_entry entry;
+
+		ret = metadata_entry(inode, i, &entry);
+		if (ret < 0 ||
+		    !valid_field(entry.name, sizeof(entry.name)) ||
+		    !valid_field(entry.version, sizeof(entry.version)) ||
+		    !valid_package_path(entry.path))
+			return -EINVAL;
+	}
+	return ed25519_verify(config->public_key, inode, 0, metadata_size,
+			      signature);
+}
+
+static int version_compare(const char *a, const char *b)
+{
+	const char *pa = a;
+	const char *pb = b;
+
+	while (*pa || *pb) {
+		u64 va = 0;
+		u64 vb = 0;
+
+		while (*pa >= '0' && *pa <= '9')
+			va = va * 10 + (u64)(*pa++ - '0');
+		while (*pb >= '0' && *pb <= '9')
+			vb = vb * 10 + (u64)(*pb++ - '0');
+		if (va < vb)
+			return -1;
+		if (va > vb)
+			return 1;
+		if (*pa == '.')
+			pa++;
+		if (*pb == '.')
+			pb++;
+		if (*pa && *pa != '.' && (*pa < '0' || *pa > '9'))
+			return strcmp(pa, pb);
+		if (*pb && *pb != '.' && (*pb < '0' || *pb > '9'))
+			return strcmp(pa, pb);
+	}
+	return 0;
+}
+
+static int build_url(const struct pkgrepo_config *config,
+		     const char *path, char *url, size_t size)
+{
+	size_t base_length = strlen(config->base_url);
+	size_t path_length = strlen(path);
+	int slash = base_length && config->base_url[base_length - 1] == '/';
+
+	if (base_length + path_length + (slash ? 0 : 1) >= size)
+		return -ENAMETOOLONG;
+	strcpy(url, config->base_url);
+	if (!slash)
+		url[base_length++] = '/';
+	memcpy(url + base_length, path, path_length + 1);
+	return 0;
+}
+
+static int update_one(struct pkgrepo_config *config,
+		      const struct pkgrepo_entry *entry)
+{
+	struct pkgdb db;
+	struct pkgdb_package *installed;
+	char url[PKGREPO_URL_MAX + PKGREPO_ENTRY_PATH_MAX];
+	char sha256[65];
+	char target[NAME_MAX + sizeof("/posix/tmp/")];
+	char path[NAME_MAX + 1];
+	const char *slash;
+	int ret;
+
+	ret = pkgdb_load(&db);
+	if (ret < 0)
+		return ret;
+	installed = pkgdb_find(&db, entry->name);
+	if (installed && version_compare(installed->version,
+					 entry->version) >= 0) {
+		pkgdb_free(&db);
+		return 0;
+	}
+	pkgdb_free(&db);
+	slash = strrchr(entry->path, '/');
+	strcpy(path, slash ? slash + 1 : entry->path);
+	if (strlen(path) < 6 || strcmp(path + strlen(path) - 5, ".ipkg"))
+		return -EINVAL;
+	snprintf(target, sizeof(target), "/posix/tmp/repo-%s", path);
+	if (vfs_lookup_path(target, ramfs_root()))
+		(void)vfs_unlink(ramfs_root(), target);
+	ret = build_url(config, entry->path, url, sizeof(url));
+	if (ret < 0)
+		return ret;
+	format_hex(entry->sha256, sizeof(entry->sha256), sha256);
+	ret = pkg_fetch_to(url, sha256, target);
+	if (ret < 0)
+		return ret;
+	cmd_ipkg_install(ramfs_root(), target);
+	(void)vfs_unlink(ramfs_root(), target);
+	return 0;
+}
+
+void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
+{
+	struct pkgrepo_config config;
+	struct inode *metadata;
+	struct pkgrepo_metadata_header header;
+	u64 count;
+	u64 i;
+	int ret;
+
+	(void)cwd;
+	if (security_current_cred()->uid != 0) {
+		printk("pkg: repository management requires root\n");
+		return;
+	}
+	if (argc == 4 && !strcmp(argv[1], "add")) {
+		memset(&config, 0, sizeof(config));
+		if (!valid_url(argv[2]) ||
+		    parse_hex(argv[3], config.public_key,
+			      sizeof(config.public_key)) < 0) {
+			printk("pkg: repository URL or public key is invalid\n");
+			return;
+		}
+		memcpy(config.magic, "IPREPO01", 8);
+		config.version = 1;
+		strcpy(config.base_url, argv[2]);
+		ret = save_config(&config);
+		printk("pkg: repository %s\n",
+		       ret < 0 ? "configuration failed" : "configured");
+		return;
+	}
+	if (argc != 2 || strcmp(argv[1], "update")) {
+		printk("usage: pkg repo add <http-url> <ed25519-public-key> | "
+		       "pkg repo update\n");
+		return;
+	}
+	ret = load_config(&config);
+	if (ret < 0) {
+		printk("pkg: repository is not configured (%d)\n", ret);
+		return;
+	}
+	if (vfs_lookup_path(PKGREPO_METADATA_PATH, ramfs_root()))
+		(void)vfs_unlink(ramfs_root(), PKGREPO_METADATA_PATH);
+	{
+		char url[PKGREPO_URL_MAX];
+
+		ret = build_url(&config, "repo.meta", url, sizeof(url));
+		if (ret < 0) {
+			printk("pkg: repository URL is too long\n");
+			return;
+		}
+		ret = pkg_fetch_to(url, NULL, PKGREPO_METADATA_PATH);
+	}
+	if (ret < 0)
+		return;
+	metadata = vfs_lookup_path(PKGREPO_METADATA_PATH, ramfs_root());
+	ret = verify_metadata(metadata, &config);
+	if (ret < 0) {
+		(void)vfs_unlink(ramfs_root(), PKGREPO_METADATA_PATH);
+		printk("pkg: repository metadata signature rejected (%d)\n", ret);
+		return;
+	}
+	ret = read_exact(metadata, header, sizeof(header), 0);
+	if (ret < 0)
+		return;
+	count = header.count;
+	for (i = 0; i < count; i++) {
+		struct pkgrepo_entry entry;
+
+		ret = metadata_entry(metadata, i, &entry);
+		if (ret < 0)
+			break;
+		ret = update_one(&config, &entry);
+		if (ret < 0)
+			printk("pkg: update %s %s failed (%d)\n",
+			       entry.name, entry.version, ret);
+	}
+	(void)vfs_unlink(ramfs_root(), PKGREPO_METADATA_PATH);
+	if (ret < 0)
+		printk("pkg: repository update incomplete (%d)\n", ret);
+	else
+		printk("pkg: repository update complete (%llu entries)\n",
+		       (unsigned long long)count);
+}
