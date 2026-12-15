@@ -53,6 +53,7 @@ obj-y := \
 	kernel/shell/shell-fs.o \
 	kernel/shell/shell-pkg.o \
 	kernel/shell/shell-ipkg.o \
+	kernel/shell/shell-ipkg-create.o \
 	kernel/shell/shell-fetch.o \
 	kernel/shell/shell-net.o \
 	kernel/shell/shell-util.o \
@@ -202,6 +203,7 @@ UEFI_C_SRCS := \
 	kernel/shell/shell-fs.c \
 	kernel/shell/shell-pkg.c \
 	kernel/shell/shell-ipkg.c \
+	kernel/shell/shell-ipkg-create.c \
 	kernel/shell/shell-fetch.c \
 	kernel/shell/shell-net.c \
 	kernel/shell/shell-util.c \

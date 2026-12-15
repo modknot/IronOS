@@ -198,11 +198,12 @@ void cmd_help(void)
 	printk("  cd <dir>        change directory\n");
 	printk("  ls [path]       list directory contents\n");
 	printk("  cat <file>      print file contents\n");
-	printk("  echo <text> [> file]  print text or write to file\n");
+	printk("  echo <text> [>|>> file]  print, overwrite, or append\n");
 	printk("  mkdir <dir>     create directory\n");
 	printk("  touch <file>    create empty file\n");
 	printk("  rm <file>       remove file\n");
 	printk("  install <file> [bin|lib]  install a program or shared library (root)\n");
+	printk("  pkg create <name> <version> <manifest> <output>  build an IPKG (root)\n");
 	printk("  pkg install <archive>  install an IPKG package archive (root)\n");
 	printk("  pkg fetch <http-url> <sha256>  fetch a pinned IPKG archive (root)\n");
 	printk("  pkg list        list installed programs and libraries\n");

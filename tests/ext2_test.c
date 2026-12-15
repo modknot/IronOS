@@ -87,6 +87,16 @@ static void test_sha256_streaming(void)
 	assert(memcmp(digest, expected, sizeof(expected)) == 0);
 }
 
+static void test_crc32_streaming(void)
+{
+	static const char data[] = "123456789";
+	u32 crc = CRC32_INITIAL;
+
+	crc = crc32_update(crc, data, 4);
+	crc = crc32_update(crc, data + 4, sizeof(data) - 1 - 4);
+	assert(crc32_finish(crc) == 0xcbf43926);
+}
+
 struct task *task_current(void)
 {
 	return &test_task;
@@ -211,7 +221,7 @@ static void add_qemu_file_fixture(const char *source_path,
 	assert(file);
 	assert(fseek(file, 0, SEEK_END) == 0);
 	size = ftell(file);
-	assert(size > 0 && size <= 4 * 1024 * 1024);
+	assert(size > 0);
 	assert(fseek(file, 0, SEEK_SET) == 0);
 	data = malloc((size_t)size);
 	assert(data);
@@ -275,6 +285,7 @@ int main(void)
 	u32 allocated_block;
 
 	test_sha256_streaming();
+	test_crc32_streaming();
 	put32(super, 64);
 	put32(super + 4, 124);
 	put32(super + 12, 110);

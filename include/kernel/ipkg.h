@@ -4,14 +4,31 @@
 
 #include <kernel/types.h>
 
-#define IPKG_VERSION 1
-#define IPKG_FILE_MAX 8
-#define IPKG_PACKAGE_MAX (4U * 1024U * 1024U)
+#define IPKG_VERSION 2
+#define IPKG_VERSION_LEGACY 1
 
 #define IPKG_FILE_BIN 1
 #define IPKG_FILE_LIB 2
 
 struct ipkg_header {
+	u8 magic[8];
+	u32 version;
+	u32 header_size;
+	u64 file_count;
+	char package_name[64];
+	char package_version[32];
+	u64 payload_size;
+} __attribute__((packed));
+
+struct ipkg_record {
+	u32 kind;
+	u32 reserved;
+	u64 size;
+	u32 crc32;
+	char name[64];
+} __attribute__((packed));
+
+struct ipkg_header_v1 {
 	u8 magic[8];
 	u32 version;
 	u32 file_count;
@@ -20,7 +37,7 @@ struct ipkg_header {
 	u32 payload_size;
 } __attribute__((packed));
 
-struct ipkg_record {
+struct ipkg_record_v1 {
 	u32 kind;
 	u32 size;
 	u32 crc32;

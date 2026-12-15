@@ -9,8 +9,6 @@
 
 #include "shell.h"
 
-#define PACKAGE_FILE_MAX (4U * 1024U * 1024U)
-
 static int package_name_valid(const char *name)
 {
 	size_t i;
@@ -77,8 +75,8 @@ void cmd_install(struct inode *cwd, int argc, char **argv)
 		printk("install: source is not a regular file\n");
 		return;
 	}
-	if (!source->size || source->size > PACKAGE_FILE_MAX) {
-		printk("install: file size is outside the supported range\n");
+	if (!source->size) {
+		printk("install: source file is empty\n");
 		return;
 	}
 	name = vfs_basename(argv[1]);
@@ -172,6 +170,10 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 		cmd_ipkg_install(cwd, argv[2]);
 		return;
 	}
+	if (argc == 6 && !strcmp(argv[1], "create")) {
+		cmd_ipkg_create(cwd, argv[2], argv[3], argv[4], argv[5]);
+		return;
+	}
 	if (argc == 4 && !strcmp(argv[1], "fetch")) {
 		cmd_pkg_fetch(argv[2], argv[3]);
 		return;
@@ -185,7 +187,8 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 	if (argc != 4 || strcmp(argv[1], "remove") ||
 	    (strcmp(argv[2], "bin") && strcmp(argv[2], "lib")) ||
 	    !package_name_valid(argv[3])) {
-		printk("usage: pkg list | pkg install <archive> | "
+		printk("usage: pkg create <name> <version> <manifest> <output> | "
+		       "pkg list | pkg install <archive> | "
 		       "pkg fetch <http-url> <sha256> | "
 		       "pkg remove <bin|lib> <name>\n");
 		return;

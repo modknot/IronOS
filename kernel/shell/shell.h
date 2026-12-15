@@ -27,6 +27,9 @@ void cmd_rm(struct inode *cwd, int argc, char **argv);
 void cmd_install(struct inode *cwd, int argc, char **argv);
 void cmd_pkg(struct inode *cwd, int argc, char **argv);
 void cmd_ipkg_install(struct inode *cwd, const char *path);
+void cmd_ipkg_create(struct inode *cwd, const char *name,
+		     const char *version, const char *manifest,
+		     const char *output);
 void cmd_pkg_fetch(const char *url, const char *sha256);
 void cmd_run(int argc, char **argv);
 void cmd_stat(struct inode *cwd, int argc, char **argv);

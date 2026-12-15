@@ -2,11 +2,10 @@
 #include <kernel/crc32.h>
 #include <kernel/types.h>
 
-u32 crc32_buf(const void *buf, u32 len)
+u32 crc32_update(u32 crc, const void *buf, size_t len)
 {
 	const u8 *p = buf;
-	u32 crc = 0xffffffffu;
-	u32 i;
+	size_t i;
 	int bit;
 
 	for (i = 0; i < len; i++) {
@@ -15,5 +14,15 @@ u32 crc32_buf(const void *buf, u32 len)
 			crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
 	}
 
+	return crc;
+}
+
+u32 crc32_finish(u32 crc)
+{
 	return ~crc;
+}
+
+u32 crc32_buf(const void *buf, u32 len)
+{
+	return crc32_finish(crc32_update(CRC32_INITIAL, buf, len));
 }

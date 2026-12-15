@@ -214,7 +214,7 @@ static int parse_content_length(char *value, u64 *length)
 		if (*value < '0' || *value > '9')
 			return -EINVAL;
 		digit = (u32)(*value++ - '0');
-		if (result > (IPKG_PACKAGE_MAX - digit) / 10)
+		if (result > (~(u64)0 - digit) / 10)
 			return -EFBIG;
 		result = result * 10 + digit;
 	}
@@ -280,6 +280,7 @@ static int consume_body(struct http_download *download,
 			const u8 *data, u32 len)
 {
 	if (!download->headers_done ||
+	    download->body_received > download->content_length ||
 	    len > download->content_length - download->body_received)
 		return -EFBIG;
 	if (vfs_write(download->file, data, len,

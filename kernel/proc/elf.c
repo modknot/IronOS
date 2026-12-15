@@ -46,7 +46,6 @@
 #define ELF_DT_VERDEF 0x6ffffffc
 #define ELF_DT_VERNEED 0x6ffffffe
 
-#define ELF_FILE_MAX (4U * 1024U * 1024U)
 #define ELF_PHDR_MAX 16
 #define ELF_NEEDED_MAX 16
 #define ELF_NAME_MAX 127
@@ -307,7 +306,7 @@ static int read_file(const char *path, int require_exec,
 	if (security_inode_permission(inode, MAY_READ |
 				      (require_exec ? MAY_EXEC : 0)) < 0)
 		return -EACCES;
-	if (!inode->size || inode->size > ELF_FILE_MAX)
+	if (!inode->size || inode->size > (u64)(~(size_t)0))
 		return -EFBIG;
 	data = kmalloc((size_t)inode->size);
 	if (!data)

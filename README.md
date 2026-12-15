@@ -118,15 +118,24 @@ pkg remove bin demo.elf
 `install` copies a regular file into persistent `/posix/lib` or `/posix/bin`;
 executable files receive mode `0755`, libraries `0644`. Each shared library
 must be installed separately. `pkg list` lists files in those directories,
-and installation/removal are root-only. Version-1 `.ipkg` archives can hold
-up to eight named executables/libraries. They include package name/version
-metadata and per-file CRC32 checks for corruption, but no dependency solver,
-signature, or independent package database. Create one on a host with:
+and installation/removal are root-only. Version-2 `.ipkg` archives use
+64-bit file counts and sizes, and the installer validates and copies package
+contents incrementally instead of buffering the entire archive. There is no
+fixed file-count or 4 MiB package ceiling; available filesystem space and
+memory remain the practical limits. Version-1 archives are still accepted.
+Archives include package name/version metadata and per-file CRC32 checks for
+accidental corruption. Create an archive directly in IronOS by writing a
+manifest (`bin <path>` or `lib <path>` on each line) and running `pkg create`:
 
 ```
-python scripts/mkipkg.py --name demo --version 1.0 --output demo.ipkg \
-  --bin demo.elf --lib libdemo.so
+echo bin /posix/tmp/demo.elf > /posix/tmp/demo.manifest
+echo lib /posix/lib/libdemo.so >> /posix/tmp/demo.manifest
+pkg create demo 1.0 /posix/tmp/demo.manifest /posix/tmp/demo.ipkg
+pkg install /posix/tmp/demo.ipkg
 ```
+
+Dependencies, repository signatures, automatic repository updates, and a
+package ownership database are not implemented yet.
 
 Packages can be fetched over HTTP by providing the SHA-256 digest through an
 independent trusted channel:
@@ -137,7 +146,7 @@ pkg install /posix/tmp/demo.ipkg
 ```
 
 The fetcher accepts only HTTP 200 responses with `Content-Length` (no
-redirects, compression, or chunked transfer), writes to `/posix/tmp`, and
+redirects, compression, or chunked transfer), streams to `/posix/tmp`, and
 removes partial files or hash mismatches. It does not implement TLS; the
 provided digest must not come from the same untrusted HTTP response. Download
 and installation are separate commands, and fetching never executes a package.
@@ -171,8 +180,9 @@ zig cc -target x86_64-linux-musl -O2 -fPIC -nostdlib -shared \
   libraries. The loader supports SysV ELF hashes and a limited set of x86-64
   RELA relocations, resolves IronOS `DT_NEEDED` names from `/posix/lib`, and
   rejects `PT_INTERP`. Programs start with an empty `argv`/`envp` and a minimal
-  auxiliary vector. Files larger than 4 MiB and unsupported ELF features are
-  rejected.
+  auxiliary vector. ELF files are no longer rejected based on a fixed byte
+  size; available memory, mapped-page capacity, and supported ELF features
+  still constrain executable loading.
 
 ## CI
 

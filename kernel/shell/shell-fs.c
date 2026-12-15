@@ -81,14 +81,16 @@ void cmd_echo(struct inode *cwd, int argc, char **argv)
 	char line[SHELL_LINE_MAX];
 	char *outfile = NULL;
 	size_t len = 0;
+	int append = 0;
 	int i;
 
 	for (i = 1; i < argc; i++) {
-		if (!strcmp(argv[i], ">")) {
+		if (!strcmp(argv[i], ">") || !strcmp(argv[i], ">>")) {
 			if (i + 1 >= argc) {
 				printk("echo: missing redirection target\n");
 				return;
 			}
+			append = !strcmp(argv[i], ">>");
 			outfile = argv[i + 1];
 			argc = i;
 			break;
@@ -113,6 +115,7 @@ void cmd_echo(struct inode *cwd, int argc, char **argv)
 	if (outfile) {
 		struct inode *inode = vfs_lookup_path(outfile, cwd);
 		ssize_t ret;
+		u64 write_pos = 0;
 
 		if (!inode)
 			inode = vfs_create_file(cwd, outfile);
@@ -120,14 +123,21 @@ void cmd_echo(struct inode *cwd, int argc, char **argv)
 			printk("echo: cannot create %s\n", outfile);
 			return;
 		}
-		ret = vfs_truncate(inode, 0);
-		if (ret < 0) {
-			printk("echo: %s: %s\n", outfile, strerror((int)ret));
-			return;
+		if (!append) {
+			ret = vfs_truncate(inode, 0);
+			if (ret < 0) {
+				printk("echo: %s: %s\n", outfile,
+				       strerror((int)ret));
+				return;
+			}
+		} else {
+			write_pos = inode->size;
 		}
-		ret = vfs_write(inode, line, len, 0);
-		if (ret < 0) {
-			printk("echo: %s: %s\n", outfile, strerror((int)ret));
+		line[len++] = '\n';
+		ret = vfs_write(inode, line, len, write_pos);
+		if (ret != (ssize_t)len) {
+			printk("echo: %s: %s\n", outfile,
+			       strerror(ret < 0 ? (int)ret : -EIO));
 			return;
 		}
 	} else {
