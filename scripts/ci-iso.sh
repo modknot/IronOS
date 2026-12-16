@@ -9,17 +9,30 @@ boot="$root/build/uefi/esp/EFI/BOOT/BOOTX64.EFI"
 
 [ -f "$boot" ] || { echo "iso: missing $boot"; exit 1; }
 rm -rf "$out"
-mkdir -p "$out/root/EFI/BOOT"
+mkdir -p "$out/root/EFI/BOOT" "$out/esp/EFI/BOOT"
 
 cp "$boot" "$out/root/EFI/BOOT/BOOTX64.EFI"
+cp "$boot" "$out/esp/EFI/BOOT/BOOTX64.EFI"
 if [ -f "$root/build/uefi/SETUP.EFI" ]; then
 	cp "$root/build/uefi/SETUP.EFI" "$out/root/SETUP.EFI"
+	cp "$root/build/uefi/SETUP.EFI" "$out/esp/SETUP.EFI"
 fi
 cp "$root/LICENSE" "$out/root/LICENSE" 2>/dev/null || true
 
+truncate -s 16M "$out/esp.img"
+mkfs.vfat -F 16 -n IRONOS_ESP "$out/esp.img" >/dev/null
+mmd -i "$out/esp.img" ::/EFI ::/EFI/BOOT
+mcopy -i "$out/esp.img" "$out/esp/EFI/BOOT/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
+if [ -f "$out/esp/SETUP.EFI" ]; then
+	mcopy -i "$out/esp.img" "$out/esp/SETUP.EFI" ::/SETUP.EFI
+fi
+cp "$out/esp.img" "$out/root/EFI/BOOT/EFI.IMG"
+
 xorriso -as mkisofs -R -J -V "IRONOS" \
-	-e EFI/BOOT/BOOTX64.EFI -no-emul-boot \
+	-e EFI/BOOT/EFI.IMG -no-emul-boot \
+	-isohybrid-gpt-basdat \
 	-o "$iso" "$out/root"
+xorriso -indev "$iso" -report_el_torito plain 2>&1 | tail -12 || true
 
 fw=""
 for f in /usr/share/qemu/edk2-x86_64-code.fd \
