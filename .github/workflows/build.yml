@@ -31,7 +31,15 @@ jobs:
           echo "/tmp/zig-linux-x86_64-0.13.0" >> "$GITHUB_PATH"
 
       - name: Host tests
-        run: make test
+        run: |
+          make build/tests/ed25519_test build/tests/ext2_test HOST_CFLAGS="-std=gnu11 -O1 -g -Wall -Wextra -Iinclude -UNDEBUG"
+          ./build/tests/ed25519_test
+          if ! ./build/tests/ext2_test; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq gdb
+            gdb -batch -ex run -ex bt --args ./build/tests/ext2_test || true
+            exit 1
+          fi
 
       - name: Build
         run: make uefi
