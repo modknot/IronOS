@@ -210,7 +210,7 @@ void cmd_help(void)
 	printk("  pkg repo update  update packages from the signed repository (root)\n");
 	printk("  pkg list        list installed packages\n");
 	printk("  pkg remove <bin|lib> <name>  remove an installed file (root)\n");
-	printk("  run <program>   launch an IronOS program (.apc ELF)\n");
+	printk("  run <program> [args...] launch an IronOS program (.apc ELF)\n");
 	printk("  stat <path>     show inode information\n");
 	printk("  chmod <mode> <path>  change permission bits\n");
 	printk("  chown <uid[:gid]> <path>  change owner/group\n");

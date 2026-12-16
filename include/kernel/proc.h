@@ -14,6 +14,6 @@
 #define USER_REGION_END (USER_STACK_TOP)
 
 int user_spawn(void);
-int user_exec(const char *path);
+int user_exec(const char *path, int argc, char **argv);
 
 #endif /* _IRONOS_PROC_H */
