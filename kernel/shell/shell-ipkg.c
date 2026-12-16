@@ -767,7 +767,7 @@ void cmd_ipkg_install(struct inode *cwd, const char *archive_path)
 	ret = pkgdb_save(&db);
 	if (ret < 0)
 		goto rollback;
-	remove_backups(package->files, package->file_count);
+	remove_backups(package.files, package.file_count);
 	remove_backups(old_files, old_file_count);
 	kfree(db_record.files);
 	kfree(db_record.dependencies);

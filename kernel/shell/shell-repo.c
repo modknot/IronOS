@@ -14,6 +14,7 @@
 #define PKGREPO_IO_SIZE 2048
 #define PKGREPO_SIGNATURE_SIZE 64
 #define PKGREPO_METADATA_HEADER_SIZE sizeof(struct pkgrepo_metadata_header)
+#define PKGREPO_METADATA_MAX (1024 * 1024)
 
 static int hex_value(char c)
 {
@@ -191,7 +192,7 @@ static int verify_metadata(struct inode *inode,
 	if (inode->size < PKGREPO_METADATA_HEADER_SIZE +
 	    PKGREPO_SIGNATURE_SIZE)
 		return -EINVAL;
-	ret = read_exact(inode, header, sizeof(header), 0);
+	ret = read_exact(inode, &header, sizeof(header), 0);
 	if (ret < 0 || memcmp(header.magic, "IPREPO01", 8) ||
 	    header.version != 1)
 		return -EINVAL;
@@ -216,8 +217,25 @@ static int verify_metadata(struct inode *inode,
 		    !valid_package_path(entry.path))
 			return -EINVAL;
 	}
-	return ed25519_verify(config->public_key, inode, 0, metadata_size,
-			      signature);
+	{
+		u8 *message;
+		int ok;
+
+		if (metadata_size > PKGREPO_METADATA_MAX)
+			return -EINVAL;
+		message = kmalloc((size_t)metadata_size);
+		if (!message)
+			return -ENOMEM;
+		ret = read_exact(inode, message, (size_t)metadata_size, 0);
+		if (ret < 0) {
+			kfree(message);
+			return ret;
+		}
+		ok = iron_ed25519_verify(config->public_key, signature, message,
+					 (size_t)metadata_size);
+		kfree(message);
+		return ok ? 0 : -EACCES;
+	}
 }
 
 static int version_compare(const char *a, const char *b)
@@ -367,7 +385,7 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 		printk("pkg: repository metadata signature rejected (%d)\n", ret);
 		return;
 	}
-	ret = read_exact(metadata, header, sizeof(header), 0);
+	ret = read_exact(metadata, &header, sizeof(header), 0);
 	if (ret < 0)
 		return;
 	count = header.count;

@@ -286,6 +286,7 @@ UEFI_C_SRCS := \
 	fs/ramfs/ramfs.c \
 	security/security.c \
 	security/auth.c \
+	security/ed25519.c \
 	fs/persist/wal.c \
 	fs/fat/fat32.c \
 	fs/fat/fat32-io.c \
