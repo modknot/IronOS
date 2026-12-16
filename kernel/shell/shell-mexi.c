@@ -2,7 +2,7 @@
 #include <kernel/crc32.h>
 #include <kernel/errno.h>
 #include <kernel/fs.h>
-#include <kernel/ipkg.h>
+#include <kernel/mexi.h>
 #include <kernel/mm.h>
 #include <kernel/pkgdb.h>
 #include <kernel/printk.h>
@@ -11,11 +11,11 @@
 
 #include "shell.h"
 
-#define IPKG_IO_SIZE 2048
-#define IPKG_BACKUP_PREFIX "/posix/tmp/.ipkg-backup-"
+#define MEXI_IO_SIZE 2048
+#define MEXI_BACKUP_PREFIX "/posix/tmp/.mexi-backup-"
 
-struct ipkg_file {
-	struct ipkg_record record;
+struct mexi_file {
+	struct mexi_record record;
 	u64 offset;
 	char path[PATH_MAX];
 	char backup[PATH_MAX];
@@ -23,18 +23,18 @@ struct ipkg_file {
 	int written;
 };
 
-struct ipkg_package {
+struct mexi_package {
 	char name[64];
 	char version[32];
-	struct ipkg_dependency *dependencies;
+	struct mexi_dependency *dependencies;
 	u64 dependency_count;
-	struct ipkg_file *files;
+	struct mexi_file *files;
 	u64 file_count;
 	u64 payload_start;
 	u64 payload_size;
 };
 
-struct ipkg_prefix {
+struct mexi_prefix {
 	u8 magic[8];
 	u32 version;
 } __attribute__((packed));
@@ -107,7 +107,7 @@ static int read_exact(struct inode *source, void *buffer, size_t size,
 
 static int crc32_range(struct inode *source, u64 offset, u64 size, u32 *out)
 {
-	u8 buffer[IPKG_IO_SIZE];
+	u8 buffer[MEXI_IO_SIZE];
 	u32 crc = CRC32_INITIAL;
 
 	while (size) {
@@ -126,10 +126,10 @@ static int crc32_range(struct inode *source, u64 offset, u64 size, u32 *out)
 }
 
 static int read_package_record(struct inode *source, u32 version,
-			       u64 record_offset, struct ipkg_record *out)
+			       u64 record_offset, struct mexi_record *out)
 {
-	if (version == IPKG_VERSION_LEGACY) {
-		struct ipkg_record_v1 legacy;
+	if (version == MEXI_VERSION_LEGACY) {
+		struct mexi_record_v1 legacy;
 		int ret = read_exact(source, &legacy, sizeof(legacy),
 				     record_offset);
 
@@ -142,8 +142,8 @@ static int read_package_record(struct inode *source, u32 version,
 		memcpy(out->name, legacy.name, sizeof(out->name));
 		return 0;
 	}
-	if (version == IPKG_VERSION_V2) {
-		struct ipkg_record_v2 legacy;
+	if (version == MEXI_VERSION_V2) {
+		struct mexi_record_v2 legacy;
 		int ret = read_exact(source, &legacy, sizeof(legacy),
 				     record_offset);
 
@@ -173,7 +173,7 @@ static int package_owned_by(const struct pkgdb *db, const char *path,
 		for (j = 0; j < package->file_count; j++) {
 			const char *name = package->files[j].name;
 			const char *directory =
-				package->files[j].kind == IPKG_FILE_BIN ?
+				package->files[j].kind == MEXI_FILE_BIN ?
 				"/posix/bin/" : "/posix/lib/";
 			char owned[PATH_MAX];
 
@@ -186,7 +186,7 @@ static int package_owned_by(const struct pkgdb *db, const char *path,
 }
 
 static int dependencies_satisfied(const struct pkgdb *db,
-				  const struct ipkg_package *package)
+				  const struct mexi_package *package)
 {
 	u64 i;
 
@@ -206,7 +206,7 @@ static int dependencies_satisfied(const struct pkgdb *db,
 static int copy_file(struct inode *source, u64 source_pos,
 		     struct inode *dest, u64 dest_pos, u64 size)
 {
-	u8 buffer[IPKG_IO_SIZE];
+	u8 buffer[MEXI_IO_SIZE];
 
 	while (size) {
 		size_t count = size > sizeof(buffer) ?
@@ -225,14 +225,14 @@ static int copy_file(struct inode *source, u64 source_pos,
 	return 0;
 }
 
-static int backup_file(struct ipkg_file *file, u64 index)
+static int backup_file(struct mexi_file *file, u64 index)
 {
 	struct inode *source = vfs_lookup_path(file->path, ramfs_root());
 	struct inode *dest;
 	int ret;
 
 	snprintf(file->backup, sizeof(file->backup), "%s%llu",
-		 IPKG_BACKUP_PREFIX, (unsigned long long)index);
+		 MEXI_BACKUP_PREFIX, (unsigned long long)index);
 	dest = vfs_lookup_path(file->backup, ramfs_root());
 	if (dest)
 		return -EEXIST;
@@ -247,7 +247,7 @@ static int backup_file(struct ipkg_file *file, u64 index)
 	return vfs_chmod(dest, source->mode & 07777);
 }
 
-static int restore_file(struct ipkg_file *file)
+static int restore_file(struct mexi_file *file)
 {
 	struct inode *backup = vfs_lookup_path(file->backup, ramfs_root());
 	struct inode *target;
@@ -271,7 +271,7 @@ static int restore_file(struct ipkg_file *file)
 	return vfs_chmod(target, backup->mode & 07777);
 }
 
-static void remove_backups(struct ipkg_file *files, u64 count)
+static void remove_backups(struct mexi_file *files, u64 count)
 {
 	u64 i;
 
@@ -281,15 +281,15 @@ static void remove_backups(struct ipkg_file *files, u64 count)
 	}
 }
 
-static int parse_archive(struct inode *source, struct ipkg_package *package)
+static int parse_archive(struct inode *source, struct mexi_package *package)
 {
 	static const u8 magic[8] = {
-		'I', 'P', 'K', 'G', '\r', '\n', 0x1a, '\n'
+		'M', 'E', 'X', 'I', '\r', '\n', 0x1a, '\n'
 	};
-	struct ipkg_prefix prefix;
-	struct ipkg_header header;
-	struct ipkg_header_v2 header_v2;
-	struct ipkg_header_v1 header_v1;
+	struct mexi_prefix prefix;
+	struct mexi_header header;
+	struct mexi_header_v2 header_v2;
+	struct mexi_header_v1 header_v1;
 	u64 header_size;
 	u64 record_size;
 	u64 dependency_size;
@@ -303,13 +303,13 @@ static int parse_archive(struct inode *source, struct ipkg_package *package)
 	if (ret < 0 || memcmp(prefix.magic, magic, sizeof(magic)))
 		return -EINVAL;
 
-	if (prefix.version == IPKG_VERSION) {
+	if (prefix.version == MEXI_VERSION) {
 		ret = read_exact(source, &header, sizeof(header), 0);
 		if (ret < 0 || header.header_size != sizeof(header))
 			return -EINVAL;
 		header_size = sizeof(header);
-		record_size = sizeof(struct ipkg_record);
-		dependency_size = sizeof(struct ipkg_dependency);
+		record_size = sizeof(struct mexi_record);
+		dependency_size = sizeof(struct mexi_dependency);
 		package->dependency_count = header.dependency_count;
 		package->file_count = header.file_count;
 		package->payload_size = header.payload_size;
@@ -323,12 +323,12 @@ static int parse_archive(struct inode *source, struct ipkg_package *package)
 				 sizeof(header.package_version));
 		if (ret < 0)
 			return ret;
-	} else if (prefix.version == IPKG_VERSION_V2) {
+	} else if (prefix.version == MEXI_VERSION_V2) {
 		ret = read_exact(source, &header_v2, sizeof(header_v2), 0);
 		if (ret < 0 || header_v2.header_size != sizeof(header_v2))
 			return -EINVAL;
 		header_size = sizeof(header_v2);
-		record_size = sizeof(struct ipkg_record_v2);
+		record_size = sizeof(struct mexi_record_v2);
 		dependency_size = 0;
 		package->dependency_count = 0;
 		package->file_count = header_v2.file_count;
@@ -343,12 +343,12 @@ static int parse_archive(struct inode *source, struct ipkg_package *package)
 				 sizeof(header_v2.package_version));
 		if (ret < 0)
 			return ret;
-	} else if (prefix.version == IPKG_VERSION_LEGACY) {
+	} else if (prefix.version == MEXI_VERSION_LEGACY) {
 		ret = read_exact(source, &header_v1, sizeof(header_v1), 0);
 		if (ret < 0)
 			return -EINVAL;
 		header_size = sizeof(header_v1);
-		record_size = sizeof(struct ipkg_record_v1);
+		record_size = sizeof(struct mexi_record_v1);
 		dependency_size = 0;
 		package->dependency_count = 0;
 		package->file_count = header_v1.file_count;
@@ -402,7 +402,7 @@ static int parse_archive(struct inode *source, struct ipkg_package *package)
 
 	pos = 0;
 	for (i = 0; i < package->file_count; i++) {
-		struct ipkg_file *file = &package->files[i];
+		struct mexi_file *file = &package->files[i];
 		char name[sizeof(file->record.name)];
 		const char *directory;
 		u64 next;
@@ -413,13 +413,13 @@ static int parse_archive(struct inode *source, struct ipkg_package *package)
 					  &file->record);
 		if (ret < 0)
 			goto fail;
-		if ((prefix.version == IPKG_VERSION &&
+		if ((prefix.version == MEXI_VERSION &&
 		     file->record.reserved) ||
 		    field_copy(name, sizeof(name), file->record.name,
 			       sizeof(file->record.name)) < 0 ||
 		    !package_component_valid(name) || !file->record.size ||
-		    (file->record.kind != IPKG_FILE_BIN &&
-		     file->record.kind != IPKG_FILE_LIB))
+		    (file->record.kind != MEXI_FILE_BIN &&
+		     file->record.kind != MEXI_FILE_LIB))
 			goto invalid;
 		if (file->record.size > (~(u64)0 - pos))
 			goto invalid;
@@ -433,7 +433,7 @@ static int parse_archive(struct inode *source, struct ipkg_package *package)
 			ret = -EIO;
 			goto fail;
 		}
-		directory = file->record.kind == IPKG_FILE_BIN ?
+		directory = file->record.kind == MEXI_FILE_BIN ?
 			    "/posix/bin/" : "/posix/lib/";
 		snprintf(file->path, sizeof(file->path), "%s%s",
 			 directory, name);
@@ -442,7 +442,7 @@ static int parse_archive(struct inode *source, struct ipkg_package *package)
 	if (pos != package->payload_size)
 		goto invalid;
 	for (i = 0; i < package->dependency_count; i++) {
-		struct ipkg_dependency *dependency =
+		struct mexi_dependency *dependency =
 			&package->dependencies[i];
 		u64 dependency_offset =
 			header_size + package->file_count * record_size +
@@ -502,7 +502,7 @@ static int version_compare(const char *a, const char *b)
 	return 0;
 }
 
-static int package_db_from_archive(const struct ipkg_package *package,
+static int package_db_from_archive(const struct mexi_package *package,
 				   struct pkgdb_package *record)
 {
 	u64 i;
@@ -539,16 +539,16 @@ static int package_db_from_archive(const struct ipkg_package *package,
 	return 0;
 }
 
-static int rollback_install(struct ipkg_package *package,
+static int rollback_install(struct mexi_package *package,
 			    struct pkgdb *db, struct pkgdb *old_db,
-			    struct ipkg_file *old_files,
+			    struct mexi_file *old_files,
 			    u64 old_file_count, u64 created)
 {
 	u64 i;
 	int ret = 0;
 
 	for (i = 0; i < package->file_count; i++) {
-		struct ipkg_file *file = &package->files[i];
+		struct mexi_file *file = &package->files[i];
 
 		if (!file->written)
 			continue;
@@ -571,15 +571,15 @@ static int rollback_install(struct ipkg_package *package,
 	return ret;
 }
 
-void cmd_ipkg_install(struct inode *cwd, const char *archive_path)
+void cmd_mexi_install(struct inode *cwd, const char *archive_path)
 {
 	struct inode *source;
-	struct ipkg_package package;
+	struct mexi_package package;
 	struct pkgdb db;
 	struct pkgdb old_db;
 	struct pkgdb_package db_record;
 	struct pkgdb_package *existing;
-	struct ipkg_file *old_files = NULL;
+	struct mexi_file *old_files = NULL;
 	u64 i;
 	u64 created = 0;
 	u64 old_file_count = 0;
@@ -626,7 +626,7 @@ void cmd_ipkg_install(struct inode *cwd, const char *archive_path)
 		goto fail_db;
 	}
 	for (i = 0; i < package.file_count; i++) {
-		struct ipkg_file *file = &package.files[i];
+		struct mexi_file *file = &package.files[i];
 		struct inode *target = vfs_lookup_path(file->path, ramfs_root());
 
 		if (package_owned_by(&db, file->path, package.name)) {
@@ -634,7 +634,7 @@ void cmd_ipkg_install(struct inode *cwd, const char *archive_path)
 			goto fail_db;
 		}
 		file->existed = !!target;
-		if (file->record.kind == IPKG_FILE_BIN)
+		if (file->record.kind == MEXI_FILE_BIN)
 			need_bin = 1;
 		else
 			need_lib = 1;
@@ -652,7 +652,7 @@ void cmd_ipkg_install(struct inode *cwd, const char *archive_path)
 			u64 j;
 
 			snprintf(path, sizeof(path), "%s%s",
-				 existing->files[i].kind == IPKG_FILE_BIN ?
+				 existing->files[i].kind == MEXI_FILE_BIN ?
 				 "/posix/bin/" : "/posix/lib/",
 				 existing->files[i].name);
 			for (j = 0; j < package.file_count; j++) {
@@ -676,7 +676,7 @@ void cmd_ipkg_install(struct inode *cwd, const char *archive_path)
 			u64 j;
 
 			snprintf(path, sizeof(path), "%s%s",
-				 existing->files[i].kind == IPKG_FILE_BIN ?
+				 existing->files[i].kind == MEXI_FILE_BIN ?
 				 "/posix/bin/" : "/posix/lib/",
 				 existing->files[i].name);
 			for (j = 0; j < package.file_count; j++) {
@@ -694,7 +694,7 @@ void cmd_ipkg_install(struct inode *cwd, const char *archive_path)
 	}
 
 	for (i = 0; i < package.file_count; i++) {
-		struct ipkg_file *file = &package.files[i];
+		struct mexi_file *file = &package.files[i];
 
 		if (file->existed && (ret = backup_file(file, i)) < 0)
 			goto rollback;
@@ -705,12 +705,12 @@ void cmd_ipkg_install(struct inode *cwd, const char *archive_path)
 			goto rollback;
 	}
 	for (i = 0; i < package.file_count; i++) {
-		struct ipkg_file *file = &package.files[i];
+		struct mexi_file *file = &package.files[i];
 		struct inode *dest = vfs_lookup_path(file->path, ramfs_root());
-		u8 buffer[IPKG_IO_SIZE];
+		u8 buffer[MEXI_IO_SIZE];
 		u64 copied = 0;
 		u32 crc = CRC32_INITIAL;
-		u32 mode = file->record.kind == IPKG_FILE_BIN ? 0755 : 0644;
+		u32 mode = file->record.kind == MEXI_FILE_BIN ? 0755 : 0644;
 
 		if (!dest)
 			dest = vfs_create_file(ramfs_root(), file->path);

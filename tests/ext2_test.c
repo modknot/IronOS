@@ -241,16 +241,16 @@ static void add_qemu_elf_fixture(void)
 	const char *elf_path = getenv("IRONOS_QEMU_ELF");
 	const char *library_path = getenv("IRONOS_QEMU_SO");
 	const char *linux_path = getenv("IRONOS_QEMU_LINUX_ELF");
-	const char *package_path = getenv("IRONOS_QEMU_IPKG");
+	const char *package_path = getenv("IRONOS_QEMU_MEXI");
 
 	if (elf_path)
-		add_qemu_file_fixture(elf_path, "/posix/tmp/hello.elf");
+		add_qemu_file_fixture(elf_path, "/posix/tmp/hello.apc");
 	if (library_path)
 		add_qemu_file_fixture(library_path, "/posix/tmp/libhello.so");
 	if (linux_path)
-		add_qemu_file_fixture(linux_path, "/posix/tmp/linux.elf");
+		add_qemu_file_fixture(linux_path, "/posix/tmp/linux.apc");
 	if (package_path)
-		add_qemu_file_fixture(package_path, "/posix/tmp/linux-demo.ipkg");
+		add_qemu_file_fixture(package_path, "/posix/tmp/linux-demo.mexi");
 }
 
 int main(void)

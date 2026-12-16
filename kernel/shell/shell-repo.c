@@ -307,7 +307,7 @@ static int update_one(struct pkgrepo_config *config,
 	pkgdb_free(&db);
 	slash = strrchr(entry->path, '/');
 	strcpy(path, slash ? slash + 1 : entry->path);
-	if (strlen(path) < 6 || strcmp(path + strlen(path) - 5, ".ipkg"))
+	if (strlen(path) < 6 || strcmp(path + strlen(path) - 5, ".mexi"))
 		return -EINVAL;
 	snprintf(target, sizeof(target), "/posix/tmp/repo-%s", path);
 	if (vfs_lookup_path(target, ramfs_root()))
@@ -319,7 +319,7 @@ static int update_one(struct pkgrepo_config *config,
 	ret = pkg_fetch_to(url, sha256, target);
 	if (ret < 0)
 		return ret;
-	cmd_ipkg_install(ramfs_root(), target);
+	cmd_mexi_install(ramfs_root(), target);
 	(void)vfs_unlink(ramfs_root(), target);
 	return 0;
 }

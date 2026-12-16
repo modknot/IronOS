@@ -52,8 +52,8 @@ obj-y := \
 	kernel/shell/shell-cmds.o \
 	kernel/shell/shell-fs.o \
 	kernel/shell/shell-pkg.o \
-	kernel/shell/shell-ipkg.o \
-	kernel/shell/shell-ipkg-create.o \
+	kernel/shell/shell-mexi.o \
+	kernel/shell/shell-mexi-create.o \
 	kernel/pkgdb.o \
 	kernel/shell/shell-fetch.o \
 	kernel/shell/shell-repo.o \
@@ -135,6 +135,7 @@ obj-y := \
 	fs/ramfs/ramfs.o \
 	security/security.o \
 	security/auth.o \
+	security/sha512.o \
 	security/ed25519.o \
 	fs/persist/wal.o \
 	fs/fat/fat32.o \
@@ -205,8 +206,8 @@ UEFI_C_SRCS := \
 	kernel/shell/shell-cmds.c \
 	kernel/shell/shell-fs.c \
 	kernel/shell/shell-pkg.c \
-	kernel/shell/shell-ipkg.c \
-	kernel/shell/shell-ipkg-create.c \
+	kernel/shell/shell-mexi.c \
+	kernel/shell/shell-mexi-create.c \
 	kernel/pkgdb.c \
 	kernel/shell/shell-fetch.c \
 	kernel/shell/shell-repo.c \
@@ -286,6 +287,7 @@ UEFI_C_SRCS := \
 	fs/ramfs/ramfs.c \
 	security/security.c \
 	security/auth.c \
+	security/sha512.c \
 	security/ed25519.c \
 	fs/persist/wal.c \
 	fs/fat/fat32.c \
@@ -374,9 +376,9 @@ clean:
 HOSTCC ?= cc
 HOST_CFLAGS ?= -std=gnu11 -O2 -Wall -Wextra -Iinclude
 
-build/tests/ed25519_test: tests/ed25519_test.c security/ed25519.c
+build/tests/ed25519_test: tests/ed25519_test.c security/ed25519.c security/sha512.c
 	@mkdir -p $(dir $@)
-	$(HOSTCC) $(HOST_CFLAGS) -o $@ tests/ed25519_test.c security/ed25519.c
+	$(HOSTCC) $(HOST_CFLAGS) -o $@ tests/ed25519_test.c security/ed25519.c security/sha512.c
 
 test-ed25519: build/tests/ed25519_test
 	$<

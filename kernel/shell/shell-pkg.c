@@ -230,11 +230,11 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 
 	(void)cwd;
 	if (argc == 3 && !strcmp(argv[1], "install")) {
-		cmd_ipkg_install(cwd, argv[2]);
+		cmd_mexi_install(cwd, argv[2]);
 		return;
 	}
 	if (argc == 6 && !strcmp(argv[1], "create")) {
-		cmd_ipkg_create(cwd, argv[2], argv[3], argv[4], argv[5]);
+		cmd_mexi_create(cwd, argv[2], argv[3], argv[4], argv[5]);
 		return;
 	}
 	if (argc == 4 && !strcmp(argv[1], "fetch")) {

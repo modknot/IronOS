@@ -104,45 +104,59 @@ sized from the usable memory map, which is why a 6 GiB guest reports
 
 ## Installing and running software
 
-The shell can install local ELF files from the mounted filesystem. As root:
+Programs are x86-64 ELF64 `ET_DYN` images named `.apc`; shared libraries keep
+`.so`. Package archives are named `.mexi` and begin with the 8-byte magic
+`MEXI\r\n\x1a\n`. As root:
 
 ```
 install /posix/tmp/libdemo.so lib
-install /posix/tmp/demo.elf bin
-pkg install /posix/tmp/demo.ipkg
+install /posix/tmp/demo.apc bin
+pkg install /posix/tmp/demo.mexi
 pkg list
-run /posix/bin/demo.elf
-pkg remove bin demo.elf
+run /posix/bin/demo.apc
+pkg remove bin demo.apc
 ```
 
 `install` copies a regular file into persistent `/posix/lib` or `/posix/bin`;
-executable files receive mode `0755`, libraries `0644`. Each shared library
-must be installed separately. `pkg list` lists files in those directories,
-and installation/removal are root-only. Version-2 `.ipkg` archives use
-64-bit file counts and sizes, and the installer validates and copies package
-contents incrementally instead of buffering the entire archive. There is no
-fixed file-count or 4 MiB package ceiling; available filesystem space and
-memory remain the practical limits. Version-1 archives are still accepted.
-Archives include package name/version metadata and per-file CRC32 checks for
-accidental corruption. Create an archive directly in IronOS by writing a
-manifest (`bin <path>` or `lib <path>` on each line) and running `pkg create`:
+executable files receive mode `0755`, libraries `0644`. `pkg install` unpacks a
+MEXI archive, backs up replaced files under `/posix/tmp` and rolls back on
+failure, then records package ownership in `/posix/etc/ironos-packages.bin`.
+`pkg list` reads that database; `pkg remove <name>` removes a package and its
+files, `pkg remove <bin|lib> <name>` removes a single file. Installation and
+removal are root-only.
+
+MEXI version 3 is current; version 1 and version 2 archives are still accepted.
+Archives carry package name/version metadata, dependency entries and per-file
+CRC32 checks for accidental corruption. There is no fixed file-count or 4 MiB
+package ceiling; available filesystem space and memory remain the practical
+limits. Create an archive directly in IronOS by writing a manifest
+(`bin <path>` or `lib <path>` on each line) and running `pkg create`:
 
 ```
-echo bin /posix/tmp/demo.elf > /posix/tmp/demo.manifest
+echo bin /posix/tmp/demo.apc > /posix/tmp/demo.manifest
 echo lib /posix/lib/libdemo.so >> /posix/tmp/demo.manifest
-pkg create demo 1.0 /posix/tmp/demo.manifest /posix/tmp/demo.ipkg
-pkg install /posix/tmp/demo.ipkg
+pkg create demo 1.0 /posix/tmp/demo.manifest /posix/tmp/demo.mexi
+pkg install /posix/tmp/demo.mexi
 ```
 
-Dependencies, repository signatures, automatic repository updates, and a
-package ownership database are not implemented yet.
+Repositories use Ed25519-signed metadata. `pkg repo add` stores one base URL
+and public key in `/posix/etc/ironos-repo.bin`; `pkg repo update` downloads
+`repo.meta`, verifies the signature over the metadata with
+`iron_ed25519_verify`, then fetches and installs every listed `.mexi` whose
+version is newer than the installed one (each download is checked against the
+SHA-256 in the signed metadata):
 
-Packages can be fetched over HTTP by providing the SHA-256 digest through an
+```
+pkg repo add http://mirror.example/ironos <ed25519-public-key-hex>
+pkg repo update
+```
+
+Packages can also be fetched over HTTP by providing the SHA-256 digest through an
 independent trusted channel:
 
 ```
-pkg fetch http://mirror.example/demo.ipkg <trusted-sha256>
-pkg install /posix/tmp/demo.ipkg
+pkg fetch http://mirror.example/demo.mexi <trusted-sha256>
+pkg install /posix/tmp/demo.mexi
 ```
 
 The fetcher accepts only HTTP 200 responses with `Content-Length` (no
@@ -151,7 +165,7 @@ removes partial files or hash mismatches. It does not implement TLS; the
 provided digest must not come from the same untrusted HTTP response. Download
 and installation are separate commands, and fetching never executes a package.
 
-Applications must be x86-64 ELF64 `ET_DYN` images built for the IronOS syscall
+Applications (`.apc`) must be x86-64 ELF64 `ET_DYN` images built for the IronOS syscall
 ABI in [`include/ironos/syscall.h`](include/ironos/syscall.h). A small no-libc
 application can be built with a Zig toolchain as follows:
 
@@ -161,7 +175,7 @@ zig cc -target x86_64-linux-musl -O2 -fPIC -nostdlib -shared \
   -o libdemo.so demo-lib.c
 zig cc -target x86_64-linux-musl -O2 -fPIC -nostdlib -shared \
   -Wl,--hash-style=sysv -Wl,-e,_start -Iinclude -L. \
-  -o demo.elf demo.c -ldemo
+  -o demo.apc demo.c -ldemo
 ```
 
   For a static, no-libc Linux x86-64 program, IronOS also supports the Linux
@@ -173,7 +187,7 @@ zig cc -target x86_64-linux-musl -O2 -fPIC -nostdlib -shared \
   ```
   zig cc -target x86_64-linux-musl -nostdlib -fPIC -shared \
     -Wl,--hash-style=sysv -Wl,-e,_start \
-    -o linux-demo.elf tests/linux_syscall_hello.S
+    -o linux-demo.apc tests/linux_syscall_hello.S
   ```
 
   The Linux target emits the ELF container; programs must not depend on Linux

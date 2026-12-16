@@ -1,17 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#ifndef _IRONOS_IPKG_H
-#define _IRONOS_IPKG_H
+#ifndef _IRONOS_MEXI_H
+#define _IRONOS_MEXI_H
 
 #include <kernel/types.h>
 
-#define IPKG_VERSION 3
-#define IPKG_VERSION_V2 2
-#define IPKG_VERSION_LEGACY 1
+#define MEXI_VERSION 3
+#define MEXI_VERSION_V2 2
+#define MEXI_VERSION_LEGACY 1
 
-#define IPKG_FILE_BIN 1
-#define IPKG_FILE_LIB 2
+#define MEXI_FILE_BIN 1
+#define MEXI_FILE_LIB 2
 
-struct ipkg_header {
+struct mexi_header {
 	u8 magic[8];
 	u32 version;
 	u32 header_size;
@@ -22,7 +22,7 @@ struct ipkg_header {
 	u64 payload_size;
 } __attribute__((packed));
 
-struct ipkg_record {
+struct mexi_record {
 	u32 kind;
 	u32 reserved;
 	u64 size;
@@ -30,7 +30,7 @@ struct ipkg_record {
 	char name[64];
 } __attribute__((packed));
 
-struct ipkg_record_v2 {
+struct mexi_record_v2 {
 	u32 kind;
 	u32 reserved;
 	u64 size;
@@ -38,12 +38,12 @@ struct ipkg_record_v2 {
 	char name[64];
 } __attribute__((packed));
 
-struct ipkg_dependency {
+struct mexi_dependency {
 	char name[64];
 	char version[32];
 } __attribute__((packed));
 
-struct ipkg_header_v2 {
+struct mexi_header_v2 {
 	u8 magic[8];
 	u32 version;
 	u32 header_size;
@@ -53,7 +53,7 @@ struct ipkg_header_v2 {
 	u64 payload_size;
 } __attribute__((packed));
 
-struct ipkg_header_v1 {
+struct mexi_header_v1 {
 	u8 magic[8];
 	u32 version;
 	u32 file_count;
@@ -62,11 +62,11 @@ struct ipkg_header_v1 {
 	u32 payload_size;
 } __attribute__((packed));
 
-struct ipkg_record_v1 {
+struct mexi_record_v1 {
 	u32 kind;
 	u32 size;
 	u32 crc32;
 	char name[64];
 } __attribute__((packed));
 
-#endif /* _IRONOS_IPKG_H */
+#endif /* _IRONOS_MEXI_H */

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <kernel/errno.h>
 #include <kernel/fs.h>
-#include <kernel/ipkg.h>
+#include <kernel/mexi.h>
 #include <kernel/mm.h>
 #include <kernel/net.h>
 #include <kernel/printk.h>
@@ -63,7 +63,7 @@ static int safe_filename(const char *name)
 	size_t i;
 
 	if (!length || length > NAME_MAX || length < 6 ||
-	    strcmp(name + length - 5, ".ipkg"))
+	    strcmp(name + length - 5, ".mexi"))
 		return 0;
 	for (i = 0; i < length; i++) {
 		char c = name[i];
@@ -73,7 +73,7 @@ static int safe_filename(const char *name)
 		      c == '-' || c == '+'))
 			return 0;
 	}
-	return strcmp(name, ".ipkg") != 0;
+	return strcmp(name, ".mexi") != 0;
 }
 
 static int parse_url(const char *url, struct fetch_url *parsed)

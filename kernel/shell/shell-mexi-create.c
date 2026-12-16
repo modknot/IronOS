@@ -2,7 +2,7 @@
 #include <kernel/crc32.h>
 #include <kernel/errno.h>
 #include <kernel/fs.h>
-#include <kernel/ipkg.h>
+#include <kernel/mexi.h>
 #include <kernel/mm.h>
 #include <kernel/printk.h>
 #include <kernel/security.h>
@@ -10,8 +10,8 @@
 
 #include "shell.h"
 
-#define IPKG_CREATE_IO_SIZE 2048
-#define IPKG_MANIFEST_LINE_SIZE (PATH_MAX + 16)
+#define MEXI_CREATE_IO_SIZE 2048
+#define MEXI_MANIFEST_LINE_SIZE (PATH_MAX + 16)
 
 struct package_source {
 	u32 kind;
@@ -56,7 +56,7 @@ static int package_component_valid(const char *name, size_t max_length)
 
 static int package_source_crc(struct package_source *file, u32 *out)
 {
-	u8 buffer[IPKG_CREATE_IO_SIZE];
+	u8 buffer[MEXI_CREATE_IO_SIZE];
 	u64 pos = 0;
 	u32 crc = CRC32_INITIAL;
 
@@ -189,9 +189,9 @@ static int package_manifest_line(struct package_manifest *manifest,
 			return -EINVAL;
 	}
 	if (!strcmp(kind, "bin"))
-		file_kind = IPKG_FILE_BIN;
+		file_kind = MEXI_FILE_BIN;
 	else if (!strcmp(kind, "lib"))
-		file_kind = IPKG_FILE_LIB;
+		file_kind = MEXI_FILE_LIB;
 	else if (!strcmp(kind, "dep")) {
 		version = path;
 		while (*version && *version != ' ' && *version != '\t')
@@ -216,14 +216,14 @@ static int package_manifest_read(struct package_manifest *manifest,
 				 struct inode *cwd, const char *path)
 {
 	struct inode *inode = vfs_lookup_path(path, cwd);
-	char line[IPKG_MANIFEST_LINE_SIZE];
+	char line[MEXI_MANIFEST_LINE_SIZE];
 	u64 pos = 0;
 	size_t line_len = 0;
 
 	if (!inode || !S_ISREG(inode->mode))
 		return -ENOENT;
 	while (pos < inode->size) {
-		u8 buffer[IPKG_CREATE_IO_SIZE];
+		u8 buffer[MEXI_CREATE_IO_SIZE];
 		size_t count = inode->size - pos > sizeof(buffer) ?
 			       sizeof(buffer) : (size_t)(inode->size - pos);
 		ssize_t n = vfs_read(inode, buffer, count, pos);
@@ -272,17 +272,17 @@ static int package_write(struct inode *output, const void *data, size_t size,
 	return 0;
 }
 
-void cmd_ipkg_create(struct inode *cwd, const char *name,
+void cmd_mexi_create(struct inode *cwd, const char *name,
 		     const char *version, const char *manifest_path,
 		     const char *output_path)
 {
 	static const u8 magic[8] = {
-		'I', 'P', 'K', 'G', '\r', '\n', 0x1a, '\n'
+		'M', 'E', 'X', 'I', '\r', '\n', 0x1a, '\n'
 	};
 	struct package_manifest manifest = { 0 };
-	struct ipkg_header header;
+	struct mexi_header header;
 	struct inode *output = NULL;
-	u8 buffer[IPKG_CREATE_IO_SIZE];
+	u8 buffer[MEXI_CREATE_IO_SIZE];
 	u64 payload_size = 0;
 	u64 offset = 0;
 	u64 i;
@@ -317,7 +317,7 @@ void cmd_ipkg_create(struct inode *cwd, const char *name,
 
 	memset(&header, 0, sizeof(header));
 	memcpy(header.magic, magic, sizeof(magic));
-	header.version = IPKG_VERSION;
+	header.version = MEXI_VERSION;
 	header.header_size = sizeof(header);
 	header.file_count = manifest.count;
 	header.dependency_count = manifest.dependency_count;
@@ -337,7 +337,7 @@ void cmd_ipkg_create(struct inode *cwd, const char *name,
 	if (ret < 0)
 		goto failed;
 	for (i = 0; i < manifest.count; i++) {
-		struct ipkg_record record;
+		struct mexi_record record;
 
 		memset(&record, 0, sizeof(record));
 		record.kind = manifest.files[i].kind;
@@ -349,7 +349,7 @@ void cmd_ipkg_create(struct inode *cwd, const char *name,
 			goto failed;
 	}
 	for (i = 0; i < manifest.dependency_count; i++) {
-		struct ipkg_dependency dependency;
+		struct mexi_dependency dependency;
 
 		memset(&dependency, 0, sizeof(dependency));
 		strcpy(dependency.name, manifest.dependencies[i].name);

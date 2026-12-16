@@ -6,7 +6,7 @@
 #include <kernel/pkgdb.h>
 #include <kernel/string.h>
 
-#define PKGDB_MAGIC "IPKGDB01"
+#define PKGDB_MAGIC "MEXIDB01"
 #define PKGDB_VERSION 1
 #define PKGDB_IO_SIZE 2048
 

@@ -26,8 +26,8 @@ void cmd_touch(struct inode *cwd, int argc, char **argv);
 void cmd_rm(struct inode *cwd, int argc, char **argv);
 void cmd_install(struct inode *cwd, int argc, char **argv);
 void cmd_pkg(struct inode *cwd, int argc, char **argv);
-void cmd_ipkg_install(struct inode *cwd, const char *path);
-void cmd_ipkg_create(struct inode *cwd, const char *name,
+void cmd_mexi_install(struct inode *cwd, const char *path);
+void cmd_mexi_create(struct inode *cwd, const char *name,
 		     const char *version, const char *manifest,
 		     const char *output);
 void cmd_pkg_fetch(const char *url, const char *sha256);
