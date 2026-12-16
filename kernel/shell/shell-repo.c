@@ -151,8 +151,8 @@ static int save_config(const struct pkgrepo_config *config)
 	ssize_t n;
 	int ret;
 
-	if (!vfs_lookup_path("/posix/etc", ramfs_root())) {
-		ret = vfs_mkdir(ramfs_root(), "/posix/etc");
+	if (!vfs_lookup_path("/iron/cfg", ramfs_root())) {
+		ret = vfs_mkdir(ramfs_root(), "/iron/cfg");
 		if (ret < 0 && ret != -EEXIST)
 			return ret;
 	}
@@ -290,7 +290,7 @@ static int update_one(struct pkgrepo_config *config,
 	struct pkgdb_package *installed;
 	char url[PKGREPO_URL_MAX + PKGREPO_ENTRY_PATH_MAX];
 	char sha256[65];
-	char target[NAME_MAX + sizeof("/posix/tmp/")];
+	char target[NAME_MAX + sizeof("/iron/work/")];
 	char path[NAME_MAX + 1];
 	const char *slash;
 	int ret;
@@ -309,7 +309,7 @@ static int update_one(struct pkgrepo_config *config,
 	strcpy(path, slash ? slash + 1 : entry->path);
 	if (strlen(path) < 6 || strcmp(path + strlen(path) - 5, ".mexi"))
 		return -EINVAL;
-	snprintf(target, sizeof(target), "/posix/tmp/repo-%s", path);
+	snprintf(target, sizeof(target), "/iron/work/repo-%s", path);
 	if (vfs_lookup_path(target, ramfs_root()))
 		(void)vfs_unlink(ramfs_root(), target);
 	ret = build_url(config, entry->path, url, sizeof(url));

@@ -291,7 +291,7 @@ void ext2_load_label(struct ext2_volume *vol, u32 file_acl,
 	label[label_size - 1] = '\0';
 	if (!file_acl)
 		return;
-	ret = ext2_xattr_find(vol, file_acl, "selinux", &block, &entry);
+	ret = ext2_xattr_find(vol, file_acl, "ironos", &block, &entry);
 	if (ret < 0 || !entry) {
 		if (ret == 0)
 			kfree(block);

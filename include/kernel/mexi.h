@@ -8,7 +8,7 @@
 #define MEXI_VERSION_V2 2
 #define MEXI_VERSION_LEGACY 1
 
-#define MEXI_FILE_BIN 1
+#define MEXI_FILE_APP 1
 #define MEXI_FILE_LIB 2
 
 struct mexi_header {

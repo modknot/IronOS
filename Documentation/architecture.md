@@ -113,17 +113,17 @@ commands. The boot task runs as uid 0 in `sysadm_t`; ring-3 demo tasks start
 as uid/gid 65534 in `user_t`.
 
 `security/security.c` applies owner/group/other DAC checks before a small
-SELinux-style type-enforcement policy. Policy files contain rules of the
+IronOS type-enforcement policy. Policy files contain rules of the
 form `allow <domain> <type> <rwx>`. The built-in policy lets `sysadm_t`
 manage all labels and gives `user_t` access to `user_home_t`, read/execute
 access to `public_content_t`, and read/execute traversal of `unlabeled_t`.
 Malformed or unreadable persisted policies clear the active rules and deny
 non-admin MAC access; `CAP_MAC_ADMIN` remains available for recovery.
 
-The shell requires a mounted ext2 volume at `/posix`; BIOS and UEFI boot paths
+The shell requires a mounted ext2 volume at `/iron`; BIOS and UEFI boot paths
 scan the disk for one and do not format disks automatically. First boot
 prompts for a root password and persists a fixed-size account database at
-`/posix/etc/ironauth.bin` (root-owned, mode 0600, `system_conf_t`). Passwords use PBKDF2-HMAC-SHA-256 with 100,000 rounds
+`/iron/cfg/ironauth.bin` (root-owned, mode 0600, `system_conf_t`). Passwords use PBKDF2-HMAC-SHA-256 with 100,000 rounds
 and a 128-bit RDRAND salt. If the CPU cannot provide RDRAND, account setup
 fails rather than using a weak fallback. The shell provides `login`, `logout`,
 `su [name]`, `sudo <command>`, `useradd <name>` and `passwd`; it hides password
@@ -137,18 +137,18 @@ User home directories are mode 0700 and labeled `user_home_t`.
 For QEMU, `run.bat full` attaches `build/disk.img` only when it already exists;
 that disk needs a partition table and a writable ext2 partition with extended
 attributes enabled. The FAT EFI system partition alone is not a permission
-database, and the shell stays locked if `/posix` is unavailable.
+database, and the shell stays locked if `/iron` is unavailable.
 
 `policy load <file>` validates a policy and saves it as
-`/posix/etc/selinux.policy`; boot loads that file before starting the shell.
-An invalid policy is fail-closed. This is a deliberately small type-enforcement
-subset, not full SELinux: it currently supports `allow` rules only.
+`/iron/cfg/ironos.policy`; boot loads that file before starting the shell.
+An invalid policy is fail-closed. The policy engine supports `allow` rules
+only.
 
 The ext2 implementation is divided into `ext2.c` (block/inode primitives and
 metadata reads), `ext2-file.c` (file I/O), `ext2-alloc.c` (bitmap allocation),
 `ext2-dir.c` (directory mutation, unlink and xattrs), and `ext2-mount.c`
-(mounting and inode construction). It persists inode uid/gid/mode and SELinux
-xattrs, and supports creating directories/files, direct and single-indirect
+(mounting and inode construction). It persists inode uid/gid/mode and IronOS
+label xattrs, and supports creating directories/files, direct and single-indirect
 file growth, truncation, and unlinking files or empty directories with
 block/inode reclamation. FAT32 and NTFS still synthesize ownership and mode and do not
 persist permission metadata. Supplementary-group administration is not
@@ -222,17 +222,13 @@ limit says it does; QEMU checks this and faults on `ltr` if the TSS
 descriptor is last. The selector values are in the README.
 
 Vector 0x80 is a DPL 3 interrupt gate to `isr80` for the IronOS syscall ABI.
-Linux x86-64 programs enter through the `SYSCALL` MSRs and a dedicated
-non-preemptible kernel stack. The initial Linux syscall subset is write to
-stdout/stderr, getpid, exit and exit_group; unsupported calls return `-ENOSYS`.
-`PT_INTERP` is rejected, so this does not load glibc or a Linux dynamic linker.
+`scheduler.md` has the frame layout and the traps.
 
 Ring 3 is an ordinary task now: `TASK_FLAG_USER`, its own CR3, a kernel
 stack from the BSS pool. `switch_to` writes CR3 on every user switch, and
 `task_start` sets `TSS.rsp0` before entering. `SYS_EXIT` marks the task
-dead; Linux syscalls return with `iretq`. The next `schedule()` reaps the
+dead; syscalls return with `iretq`. The next `schedule()` reaps the
 task and releases the address space.
-`scheduler.md` has the frame layout and the traps.
 
 ## Desktop
 
@@ -303,7 +299,7 @@ Tokens, `echo` with redirection, and a built-in table for the rest.
 
 ## Source layout
 
-One responsibility per translation unit, Linux style. The splits worth
+One responsibility per translation unit. The splits worth
 naming: USB (HCD, ring engine, HID, IRQ — four files, `xhci.h` local to
 them), the shell (editor, commands, fs, net, util), FAT32 and NTFS (mount,
 IO, dir or attr, file, VFS glue), the GUI (core, wm, anim, material, input,

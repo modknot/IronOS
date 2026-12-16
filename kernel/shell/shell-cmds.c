@@ -202,14 +202,14 @@ void cmd_help(void)
 	printk("  mkdir <dir>     create directory\n");
 	printk("  touch <file>    create empty file\n");
 	printk("  rm <file>       remove file\n");
-	printk("  install <file> [bin|lib]  install a program (.apc) or library (root)\n");
+	printk("  install <file> [app|lib]  install a program (.apc) or library (root)\n");
 	printk("  pkg create <name> <version> <manifest> <output>  build a MEXI package archive (root)\n");
 	printk("  pkg install <archive>  install an MEXI package archive (root)\n");
 	printk("  pkg fetch <http-url> <sha256>  fetch a pinned MEXI package archive (root)\n");
 	printk("  pkg repo add <url> <public-key>  configure a signed repository (root)\n");
 	printk("  pkg repo update  update packages from the signed repository (root)\n");
 	printk("  pkg list        list installed packages\n");
-	printk("  pkg remove <bin|lib> <name>  remove an installed file (root)\n");
+	printk("  pkg remove <app|lib> <name>  remove an installed file (root)\n");
 	printk("  run <program>   launch an IronOS program (.apc ELF)\n");
 	printk("  stat <path>     show inode information\n");
 	printk("  chmod <mode> <path>  change permission bits\n");

@@ -4,7 +4,7 @@
 
 #include <kernel/types.h>
 
-#define PKGDB_PATH "/posix/etc/ironos-packages.bin"
+#define PKGDB_PATH "/iron/cfg/ironos-packages.bin"
 #define PKGDB_NAME_MAX 64
 #define PKGDB_VERSION_MAX 32
 

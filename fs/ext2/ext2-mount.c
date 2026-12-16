@@ -162,7 +162,7 @@ int ext2_mount_all(void)
 			continue;
 		}
 		if (!mounted)
-			strcpy(mount_name, "posix");
+			strcpy(mount_name, "iron");
 		else
 			snprintf(mount_name, sizeof(mount_name), "ext2%u",
 				 (unsigned int)partition->index);

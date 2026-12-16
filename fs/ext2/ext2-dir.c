@@ -454,30 +454,22 @@ release_target:
 
 int ext2_set_label(struct inode *inode, const char *label)
 {
-	static const char prefix[] = "system_u:object_r:";
-	static const char suffix[] = ":s0";
 	struct ext2_node *node = inode->private;
 	u8 raw[EXT2_INODE_BYTES_MAX];
 	u8 *xattr = NULL;
 	u8 *entry = NULL;
-	char context[SECURITY_LABEL_MAX + sizeof(prefix) + sizeof(suffix)];
-	size_t type_len = strlen(label);
-	size_t context_len = sizeof(prefix) - 1 + type_len +
-			     sizeof(suffix) - 1;
+	char context[SECURITY_LABEL_MAX + 1];
+	size_t context_len = strlen(label);
 	u32 xattr_block;
 	u32 value_offset;
 	int transaction;
 	int ret;
 
-	if (!node || context_len > sizeof(context))
+	if (!node || context_len > SECURITY_LABEL_MAX)
 		return -EINVAL;
 	if (!(node->volume->feature_compat & EXT2_FEATURE_COMPAT_EXT_ATTR))
 		return -ENOTSUP;
-	memcpy(context, prefix, sizeof(prefix) - 1);
-	memcpy(context + sizeof(prefix) - 1, label, type_len);
-	memcpy(context + sizeof(prefix) - 1 + type_len, suffix,
-	       sizeof(suffix));
-	context_len = strlen(context);
+	memcpy(context, label, context_len + 1);
 	if (ext2_read_inode(node->volume, node->ino, raw) < 0)
 		return -EIO;
 
@@ -486,7 +478,7 @@ int ext2_set_label(struct inode *inode, const char *label)
 		return transaction;
 	if (node->file_acl) {
 		ret = ext2_xattr_find(node->volume, node->file_acl,
-				      "selinux", &xattr, &entry);
+				      "ironos", &xattr, &entry);
 		if (ret < 0)
 			goto finish;
 		if (!entry || ext2_get32(xattr + 4) != 1 || ext2_get32(entry + 4)) {
@@ -543,13 +535,13 @@ int ext2_set_label(struct inode *inode, const char *label)
 	ext2_put32(xattr, EXT2_XATTR_MAGIC);
 	ext2_put32(xattr + 4, 1);
 	ext2_put32(xattr + 8, 1);
-	xattr[EXT2_XATTR_HEADER_SIZE] = 7;
+	xattr[EXT2_XATTR_HEADER_SIZE] = 6;
 	xattr[EXT2_XATTR_HEADER_SIZE + 1] = EXT2_XATTR_INDEX_SECURITY;
 	ext2_put16(xattr + EXT2_XATTR_HEADER_SIZE + 2, (u16)value_offset);
 	ext2_put32(xattr + EXT2_XATTR_HEADER_SIZE + 4, 0);
 	ext2_put32(xattr + EXT2_XATTR_HEADER_SIZE + 8, (u32)context_len);
 	ext2_put32(xattr + EXT2_XATTR_HEADER_SIZE + 12, 0);
-	memcpy(xattr + EXT2_XATTR_HEADER_SIZE + 16, "selinux", 7);
+	memcpy(xattr + EXT2_XATTR_HEADER_SIZE + 16, "ironos", 6);
 	memcpy(xattr + value_offset, context, context_len);
 	ret = ext2_write_bytes(node->volume,
 			       (u64)xattr_block * node->volume->block_size,

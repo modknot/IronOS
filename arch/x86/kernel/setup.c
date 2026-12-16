@@ -20,35 +20,6 @@ static struct desc_ptr gdt_ptr;
 static struct desc_ptr idt_ptr;
 static struct tss_entry tss;
 
-static u64 read_msr(u32 index)
-{
-	u32 low;
-	u32 high;
-
-	asm volatile("rdmsr" : "=a"(low), "=d"(high) : "c"(index));
-	return ((u64)high << 32) | low;
-}
-
-static void write_msr(u32 index, u64 value)
-{
-	asm volatile("wrmsr" :
-		     : "c"(index), "a"((u32)value), "d"((u32)(value >> 32)));
-}
-
-static void syscall_init(void)
-{
-	extern u8 linux_syscall_entry[];
-	u64 efer = read_msr(0xc0000080);
-	u64 star = (u64)__KERNEL_CS << 32;
-	u64 fmask = (1ULL << 8) | (1ULL << 9) | (1ULL << 10) |
-		    (1ULL << 14) | (1ULL << 18);
-
-	write_msr(0xc0000080, efer | 1);
-	write_msr(0xc0000081, star);
-	write_msr(0xc0000082, (u64)(uintptr_t)linux_syscall_entry);
-	write_msr(0xc0000084, fmask);
-}
-
 void tss_set_rsp0(u64 rsp0)
 {
 	if (rsp0 < 0x100000)
@@ -181,8 +152,6 @@ void setup_arch(void)
 	gdt_init();
 	printk("arch: idt\n");
 	idt_init();
-	syscall_init();
-	printk("arch: syscall\n");
 	printk("arch: ltr\n");
 	asm volatile("ltr %w0" : : "r"(tss_sel));
 	printk("ltr: task register loaded (tss at 0x%llx)\n",

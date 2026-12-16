@@ -10,7 +10,7 @@
 #define POLICY_RULE_MAX 64
 #define POLICY_TEXT_MAX 16384
 #define POLICY_TOKEN_MAX 31
-#define POLICY_PATH "/posix/etc/selinux.policy"
+#define POLICY_PATH "/iron/cfg/ironos.policy"
 
 struct policy_rule {
 	char source[SECURITY_DOMAIN_MAX];

@@ -608,7 +608,7 @@ static int load_dependencies(struct exec_image *image,
 				    name[j] != '-' )
 					return -ENOEXEC;
 			}
-			snprintf(path, sizeof(path), "/posix/lib/%s", name);
+			snprintf(path, sizeof(path), "/iron/libs/%s", name);
 			ret = load_object(image, objects, object_count,
 					  path, 0, &index);
 			if (ret < 0) {

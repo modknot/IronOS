@@ -9,7 +9,7 @@
 #include <kernel/security.h>
 #include <kernel/string.h>
 
-#define AUTH_PATH "/posix/etc/ironauth.bin"
+#define AUTH_PATH "/iron/cfg/ironauth.bin"
 #define AUTH_MAGIC "IRAUTH01"
 #define AUTH_VERSION 2
 #define AUTH_VERSION_LEGACY 1
@@ -350,7 +350,7 @@ static int locate_database(void)
 	cred->uid = 0;
 	cred->gid = 0;
 	cred->caps |= CAP_DAC_OVERRIDE | CAP_MAC_ADMIN;
-	mount = vfs_lookup_path("/posix", ramfs_root());
+	mount = vfs_lookup_path("/iron", ramfs_root());
 	if (!mount) {
 		status = -ENODEV;
 		goto out;
@@ -463,8 +463,8 @@ static int write_database(void)
 	cred->caps |= CAP_DAC_OVERRIDE | CAP_CHOWN | CAP_MAC_ADMIN;
 	inode = vfs_lookup_path(AUTH_PATH, ramfs_root());
 	if (!inode) {
-		if (!vfs_lookup_path("/posix/etc", ramfs_root()) &&
-		    vfs_mkdir(ramfs_root(), "/posix/etc") < 0) {
+		if (!vfs_lookup_path("/iron/cfg", ramfs_root()) &&
+		    vfs_mkdir(ramfs_root(), "/iron/cfg") < 0) {
 			ret = -ENOENT;
 			goto out;
 		}
@@ -507,7 +507,7 @@ static int create_password_hash(const char *password,
 
 static int prepare_user_home(const struct auth_account *account)
 {
-	static const char home_root_path[] = "/posix/home";
+	static const char home_root_path[] = "/iron/users";
 	char home_path[sizeof(home_root_path) + AUTH_NAME_MAX + 1];
 	struct inode *home_root;
 	struct inode *home;

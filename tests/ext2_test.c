@@ -240,17 +240,14 @@ static void add_qemu_elf_fixture(void)
 {
 	const char *elf_path = getenv("IRONOS_QEMU_ELF");
 	const char *library_path = getenv("IRONOS_QEMU_SO");
-	const char *linux_path = getenv("IRONOS_QEMU_LINUX_ELF");
 	const char *package_path = getenv("IRONOS_QEMU_MEXI");
 
 	if (elf_path)
-		add_qemu_file_fixture(elf_path, "/posix/tmp/hello.apc");
+		add_qemu_file_fixture(elf_path, "/iron/work/hello.apc");
 	if (library_path)
-		add_qemu_file_fixture(library_path, "/posix/tmp/libhello.so");
-	if (linux_path)
-		add_qemu_file_fixture(linux_path, "/posix/tmp/linux.apc");
+		add_qemu_file_fixture(library_path, "/iron/work/libhello.so");
 	if (package_path)
-		add_qemu_file_fixture(package_path, "/posix/tmp/linux-demo.mexi");
+		add_qemu_file_fixture(package_path, "/iron/work/demo.mexi");
 }
 
 int main(void)
@@ -342,7 +339,7 @@ int main(void)
 
 	security_init();
 	assert(ext2_mount_all() == 1);
-	file = vfs_lookup_path("/posix/hello", ramfs_root());
+	file = vfs_lookup_path("/iron/hello", ramfs_root());
 	assert(file);
 	assert(file->uid == 1000 && file->gid == 100);
 	assert(vfs_read(file, content, sizeof(content), 0) == 5);
@@ -366,13 +363,13 @@ int main(void)
 	assert(xattr[0] == 0x00 && xattr[1] == 0x00 &&
 	       xattr[2] == 0x02 && xattr[3] == 0xea);
 
-	file = vfs_lookup_path("/posix/hello", ramfs_root());
+	file = vfs_lookup_path("/iron/hello", ramfs_root());
 	assert(file);
 	assert(!strcmp(file->label, "user_home_t"));
 	assert(file->uid == 123456 && file->gid == 56789);
 
-	assert(vfs_mkdir(ramfs_root(), "/posix/etc") == 0);
-	shadow = vfs_create_file(ramfs_root(), "/posix/etc/shadow");
+	assert(vfs_mkdir(ramfs_root(), "/iron/cfg") == 0);
+	shadow = vfs_create_file(ramfs_root(), "/iron/cfg/shadow");
 	assert(shadow);
 	assert(vfs_chmod(shadow, 0600) == 0);
 	assert(vfs_write(shadow, shadow_data, sizeof(shadow_data) - 1, 0) ==
@@ -387,19 +384,19 @@ int main(void)
 	assert(credentials.uid == 0 && (credentials.caps & CAP_SETUID));
 	assert(auth_add_user("alice", "alice-test-password") == 0);
 	assert(auth_add_user("bob", "bob-test-password") == 0);
-	assert(vfs_mkdir(ramfs_root(), "/posix/tmp") == 0);
-	sticky_dir = vfs_lookup_path("/posix/tmp", ramfs_root());
+	assert(vfs_mkdir(ramfs_root(), "/iron/work") == 0);
+	sticky_dir = vfs_lookup_path("/iron/work", ramfs_root());
 	assert(sticky_dir);
 	assert(vfs_chmod(sticky_dir, 01777) == 0);
 	assert(vfs_set_label(sticky_dir, "user_home_t") == 0);
 	assert(auth_login("alice", "alice-test-password", &credentials) == 0);
 	assert(credentials.uid == 1000 && credentials.caps == 0);
 	*security_current_cred() = credentials;
-	home = vfs_lookup_path("/posix/home/alice", ramfs_root());
+	home = vfs_lookup_path("/iron/users/alice", ramfs_root());
 	assert(home && home->uid == credentials.uid && home->mode == (S_IFDIR | 0700));
 	assert(!strcmp(home->label, "user_home_t"));
-	assert(vfs_mkdir(ramfs_root(), "/posix/home/alice/docs") == 0);
-	sticky_file = vfs_create_file(ramfs_root(), "/posix/tmp/alice-file");
+	assert(vfs_mkdir(ramfs_root(), "/iron/users/alice/docs") == 0);
+	sticky_file = vfs_create_file(ramfs_root(), "/iron/work/alice-file");
 	assert(sticky_file);
 	assert(vfs_write(sticky_file, "x", 1, 0) == 1);
 	assert(auth_change_password("alice", "alice-test-password",
@@ -412,15 +409,15 @@ int main(void)
 	credentials.gid = 1001;
 	strcpy(credentials.domain, "user_t");
 	*security_current_cred() = credentials;
-	assert(vfs_unlink(ramfs_root(), "/posix/tmp/alice-file") == -EPERM);
-	assert(vfs_lookup_path("/posix/home/alice/docs", ramfs_root()) == NULL);
+	assert(vfs_unlink(ramfs_root(), "/iron/work/alice-file") == -EPERM);
+	assert(vfs_lookup_path("/iron/users/alice/docs", ramfs_root()) == NULL);
 	assert(auth_login("root", "root-test-password", &credentials) == 0);
 	*security_current_cred() = credentials;
 	assert(auth_login("alice", "alice-new-password", &credentials) == 0);
 	*security_current_cred() = credentials;
 	for (u32 i = 0; i < sizeof(large_data); i++)
 		large_data[i] = (u8)(i * 17);
-	large_file = vfs_create_file(ramfs_root(), "/posix/home/alice/big");
+	large_file = vfs_create_file(ramfs_root(), "/iron/users/alice/big");
 	assert(large_file);
 	assert(vfs_write(large_file, large_data, sizeof(large_data), 0) ==
 	       sizeof(large_data));
@@ -429,13 +426,13 @@ int main(void)
 			12 * 1024 + 5) == sizeof(verify_data));
 	assert(!memcmp(verify_data, large_data + 12 * 1024 + 5,
 		       sizeof(verify_data)));
-	assert(vfs_unlink(ramfs_root(), "/posix/home/alice/big") == 0);
-	assert(vfs_unlink(ramfs_root(), "/posix/tmp/alice-file") == 0);
-	assert(vfs_lookup_path("/posix/tmp/alice-file", ramfs_root()) == NULL);
-	assert(vfs_unlink(ramfs_root(), "/posix/home/alice/docs") == 0);
+	assert(vfs_unlink(ramfs_root(), "/iron/users/alice/big") == 0);
+	assert(vfs_unlink(ramfs_root(), "/iron/work/alice-file") == 0);
+	assert(vfs_lookup_path("/iron/work/alice-file", ramfs_root()) == NULL);
+	assert(vfs_unlink(ramfs_root(), "/iron/users/alice/docs") == 0);
 	assert(auth_login("root", "root-test-password", &credentials) == 0);
 	*security_current_cred() = credentials;
-	policy_inode = vfs_create_file(ramfs_root(), "/posix/etc/selinux.policy");
+	policy_inode = vfs_create_file(ramfs_root(), "/iron/cfg/ironos.policy");
 	assert(policy_inode);
 	assert(vfs_write(policy_inode, policy_text, sizeof(policy_text) - 1, 0) ==
 	       sizeof(policy_text) - 1);
@@ -463,7 +460,7 @@ int main(void)
 	assert(credentials.uid == 1002);
 	assert(auth_login("root", "root-test-password", &credentials) == 0);
 	*security_current_cred() = credentials;
-	auth_file = vfs_lookup_path("/posix/etc/ironauth.bin", ramfs_root());
+	auth_file = vfs_lookup_path("/iron/cfg/ironauth.bin", ramfs_root());
 	assert(auth_file);
 	assert(vfs_read(auth_file, &current_database, sizeof(current_database),
 			0) == sizeof(current_database));

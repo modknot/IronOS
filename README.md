@@ -14,7 +14,7 @@ this tree.
 ## Requirements
 
 - x86-64 machine, or QEMU (`qemu-system-x86_64`)
-- `gcc` on a Linux build host, `zig cc` on Windows
+- `gcc` on a Unix-like build host, `zig cc` on Windows
 - Rust with the `x86_64-unknown-none` target
 
 ```
@@ -104,25 +104,30 @@ sized from the usable memory map, which is why a 6 GiB guest reports
 
 ## Installing and running software
 
+Persistent storage lives on the ext2 volume mounted at `/iron`. IronOS uses its
+own layout under it: `/iron/apps` holds programs, `/iron/libs` shared libraries,
+`/iron/cfg` configuration and databases, `/iron/work` temporary downloads and
+backups, and `/iron/users` user home directories.
+
 Programs are x86-64 ELF64 `ET_DYN` images named `.apc`; shared libraries keep
 `.so`. Package archives are named `.mexi` and begin with the 8-byte magic
 `MEXI\r\n\x1a\n`. As root:
 
 ```
-install /posix/tmp/libdemo.so lib
-install /posix/tmp/demo.apc bin
-pkg install /posix/tmp/demo.mexi
+install /iron/work/libdemo.so lib
+install /iron/work/demo.apc app
+pkg install /iron/work/demo.mexi
 pkg list
-run /posix/bin/demo.apc
-pkg remove bin demo.apc
+run /iron/apps/demo.apc
+pkg remove app demo.apc
 ```
 
-`install` copies a regular file into persistent `/posix/lib` or `/posix/bin`;
-executable files receive mode `0755`, libraries `0644`. `pkg install` unpacks a
-MEXI archive, backs up replaced files under `/posix/tmp` and rolls back on
-failure, then records package ownership in `/posix/etc/ironos-packages.bin`.
+`install` copies a regular file into persistent `/iron/libs` or `/iron/apps`;
+programs receive mode `0755`, libraries `0644`. `pkg install` unpacks a
+MEXI archive, backs up replaced files under `/iron/work` and rolls back on
+failure, then records package ownership in `/iron/cfg/ironos-packages.bin`.
 `pkg list` reads that database; `pkg remove <name>` removes a package and its
-files, `pkg remove <bin|lib> <name>` removes a single file. Installation and
+files, `pkg remove <app|lib> <name>` removes a single file. Installation and
 removal are root-only.
 
 MEXI version 3 is current; version 1 and version 2 archives are still accepted.
@@ -130,17 +135,17 @@ Archives carry package name/version metadata, dependency entries and per-file
 CRC32 checks for accidental corruption. There is no fixed file-count or 4 MiB
 package ceiling; available filesystem space and memory remain the practical
 limits. Create an archive directly in IronOS by writing a manifest
-(`bin <path>` or `lib <path>` on each line) and running `pkg create`:
+(`app <path>` or `lib <path>` on each line) and running `pkg create`:
 
 ```
-echo bin /posix/tmp/demo.apc > /posix/tmp/demo.manifest
-echo lib /posix/lib/libdemo.so >> /posix/tmp/demo.manifest
-pkg create demo 1.0 /posix/tmp/demo.manifest /posix/tmp/demo.mexi
-pkg install /posix/tmp/demo.mexi
+echo app /iron/work/demo.apc > /iron/work/demo.manifest
+echo lib /iron/libs/libdemo.so >> /iron/work/demo.manifest
+pkg create demo 1.0 /iron/work/demo.manifest /iron/work/demo.mexi
+pkg install /iron/work/demo.mexi
 ```
 
 Repositories use Ed25519-signed metadata. `pkg repo add` stores one base URL
-and public key in `/posix/etc/ironos-repo.bin`; `pkg repo update` downloads
+and public key in `/iron/cfg/ironos-repo.bin`; `pkg repo update` downloads
 `repo.meta`, verifies the signature over the metadata with
 `iron_ed25519_verify`, then fetches and installs every listed `.mexi` whose
 version is newer than the installed one (each download is checked against the
@@ -156,47 +161,40 @@ independent trusted channel:
 
 ```
 pkg fetch http://mirror.example/demo.mexi <trusted-sha256>
-pkg install /posix/tmp/demo.mexi
+pkg install /iron/work/demo.mexi
 ```
 
 The fetcher accepts only HTTP 200 responses with `Content-Length` (no
-redirects, compression, or chunked transfer), streams to `/posix/tmp`, and
+redirects, compression, or chunked transfer), streams to `/iron/work`, and
 removes partial files or hash mismatches. It does not implement TLS; the
 provided digest must not come from the same untrusted HTTP response. Download
 and installation are separate commands, and fetching never executes a package.
 
-Applications (`.apc`) must be x86-64 ELF64 `ET_DYN` images built for the IronOS syscall
-ABI in [`include/ironos/syscall.h`](include/ironos/syscall.h). A small no-libc
-application can be built with a Zig toolchain as follows:
+Applications (`.apc`) must be x86-64 ELF64 `ET_DYN` images built for the IronOS
+syscall ABI in [`include/ironos/syscall.h`](include/ironos/syscall.h). Syscalls
+enter through `int $0x80` with the call number in `rax` and arguments in `rdi`,
+`rsi`, `rdx`; the only calls are `IRONOS_SYS_EXIT`, `IRONOS_SYS_WRITE`,
+`IRONOS_SYS_GETPID` and `IRONOS_SYS_SLEEP`. A small no-libc application can be
+built with a Zig toolchain emitting freestanding x86-64 ELF objects:
 
 ```
-zig cc -target x86_64-linux-musl -O2 -fPIC -nostdlib -shared \
-  -Wl,--hash-style=sysv -Wl,-soname,libdemo.so \
-  -o libdemo.so demo-lib.c
-zig cc -target x86_64-linux-musl -O2 -fPIC -nostdlib -shared \
-  -Wl,--hash-style=sysv -Wl,-e,_start -Iinclude -L. \
-  -o demo.apc demo.c -ldemo
+zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib \
+  -c -o libdemo.o demo-lib.c
+zig ld.lld -shared --hash-style=sysv -soname libdemo.so \
+  -o libdemo.so libdemo.o
+zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -Iinclude \
+  -c -o demo.o demo.c
+zig ld.lld -shared --hash-style=sysv -e _start \
+  -o demo.apc demo.o libdemo.so
 ```
 
-  For a static, no-libc Linux x86-64 program, IronOS also supports the Linux
-  `syscall` instruction with `write` to stdout/stderr, `getpid`, `exit`, and
-  `exit_group`. This is a small syscall ABI subset, not glibc compatibility:
-  `PT_INTERP`, dynamic glibc, Linux C runtime startup, and other syscalls are not
-  supported. A minimal assembly test ELF can be built with:
-
-  ```
-  zig cc -target x86_64-linux-musl -nostdlib -fPIC -shared \
-    -Wl,--hash-style=sysv -Wl,-e,_start \
-    -o linux-demo.apc tests/linux_syscall_hello.S
-  ```
-
-  The Linux target emits the ELF container; programs must not depend on Linux
-  libraries. The loader supports SysV ELF hashes and a limited set of x86-64
-  RELA relocations, resolves IronOS `DT_NEEDED` names from `/posix/lib`, and
-  rejects `PT_INTERP`. Programs start with an empty `argv`/`envp` and a minimal
-  auxiliary vector. ELF files are no longer rejected based on a fixed byte
-  size; available memory, mapped-page capacity, and supported ELF features
-  still constrain executable loading.
+The loader maps `PT_LOAD` segments, supports SysV ELF hashes and a limited set
+of x86-64 RELA relocations, resolves `DT_NEEDED` libraries from `/iron/libs`,
+and executes `ET_DYN` images only; `PT_INTERP` is rejected. Programs start with
+an empty initial stack and a minimal auxiliary vector (`AT_PAGESZ`, `AT_NULL`).
+ELF files are no longer rejected based on a fixed byte size; available memory,
+mapped-page capacity, and supported ELF features still constrain executable
+loading.
 
 ## CI
 

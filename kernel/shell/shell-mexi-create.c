@@ -188,8 +188,8 @@ static int package_manifest_line(struct package_manifest *manifest,
 		if (*line && *line != '#')
 			return -EINVAL;
 	}
-	if (!strcmp(kind, "bin"))
-		file_kind = MEXI_FILE_BIN;
+	if (!strcmp(kind, "app"))
+		file_kind = MEXI_FILE_APP;
 	else if (!strcmp(kind, "lib"))
 		file_kind = MEXI_FILE_LIB;
 	else if (!strcmp(kind, "dep")) {

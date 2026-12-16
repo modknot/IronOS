@@ -53,7 +53,7 @@ void cmd_install(struct inode *cwd, int argc, char **argv)
 	struct inode *dest;
 	char dest_path[PATH_MAX];
 	char parent_path[PATH_MAX];
-	const char *kind = "bin";
+	const char *kind = "app";
 	const char *name;
 	u64 pos = 0;
 	char buffer[1024];
@@ -64,9 +64,9 @@ void cmd_install(struct inode *cwd, int argc, char **argv)
 		return;
 	}
 	if (argc < 2 || argc > 3 ||
-	    (argc == 3 && strcmp(argv[2], "bin") &&
+	    (argc == 3 && strcmp(argv[2], "app") &&
 	     strcmp(argv[2], "lib"))) {
-		printk("usage: install <source-file> [bin|lib]\n");
+		printk("usage: install <source-file> [app|lib]\n");
 		return;
 	}
 	if (argc == 3)
@@ -85,10 +85,10 @@ void cmd_install(struct inode *cwd, int argc, char **argv)
 		printk("install: invalid file name\n");
 		return;
 	}
-	if (!strcmp(kind, "bin"))
-		strcpy(parent_path, "/posix/bin");
+	if (!strcmp(kind, "app"))
+		strcpy(parent_path, "/iron/apps");
 	else
-		strcpy(parent_path, "/posix/lib");
+		strcpy(parent_path, "/iron/libs");
 	ret = ensure_package_dir(parent_path);
 	if (ret < 0) {
 		printk("install: package storage unavailable (%d)\n", ret);
@@ -121,7 +121,7 @@ void cmd_install(struct inode *cwd, int argc, char **argv)
 		}
 		pos += (u64)n;
 	}
-	ret = vfs_chmod(dest, !strcmp(kind, "bin") ? 0755 : 0644);
+	ret = vfs_chmod(dest, !strcmp(kind, "app") ? 0755 : 0644);
 	if (ret < 0)
 		goto rollback;
 	ret = vfs_set_label(dest, "public_content_t");
@@ -139,7 +139,7 @@ static int list_package(const char *name, void *arg)
 {
 	const char *kind = arg;
 	struct inode *dir = vfs_lookup_path(
-		!strcmp(kind, "bin") ? "/posix/bin" : "/posix/lib",
+		!strcmp(kind, "app") ? "/iron/apps" : "/iron/libs",
 		ramfs_root());
 	struct inode *inode = dir ? vfs_lookup_child(dir, name) : NULL;
 
@@ -205,7 +205,7 @@ static int package_remove(const char *name)
 
 		snprintf(path, sizeof(path), "%s%s",
 			 package->files[i].kind == 1 ?
-			 "/posix/bin/" : "/posix/lib/",
+			 "/iron/apps/" : "/iron/libs/",
 			 package->files[i].name);
 		ret = vfs_unlink(ramfs_root(), path);
 		if (ret < 0) {
@@ -264,7 +264,7 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 		return;
 	}
 	if (argc != 4 || strcmp(argv[1], "remove") ||
-	    (strcmp(argv[2], "bin") && strcmp(argv[2], "lib")) ||
+	    (strcmp(argv[2], "app") && strcmp(argv[2], "lib")) ||
 	    !package_name_valid(argv[3])) {
 		printk("usage: pkg create <name> <version> <manifest> <output> | "
 		       "pkg list | pkg install <archive> | "
@@ -272,14 +272,15 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 		       "pkg repo add <http-url> <ed25519-public-key> | "
 		       "pkg repo update | "
 		       "pkg remove <name> | "
-		       "pkg remove <bin|lib> <name>\n");
+		       "pkg remove <app|lib> <name>\n");
 		return;
 	}
 	if (security_current_cred()->uid != 0) {
 		printk("pkg: remove requires root\n");
 		return;
 	}
-	snprintf(path, sizeof(path), "/posix/%s/%s", argv[2], argv[3]);
+	snprintf(path, sizeof(path), "/iron/%s/%s",
+		 !strcmp(argv[2], "app") ? "apps" : "libs", argv[3]);
 	ret = vfs_unlink(ramfs_root(), path);
 	if (ret < 0)
 		printk("pkg: cannot remove %s (%d)\n", path, ret);

@@ -324,7 +324,7 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 	struct http_download download;
 	struct inode *file;
 	char request[1024];
-	char generated_target[NAME_MAX + sizeof("/posix/tmp/")];
+	char generated_target[NAME_MAX + sizeof("/iron/work/")];
 	u8 digest[32];
 	u8 difference = 0;
 	u32 i;
@@ -350,15 +350,15 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 	}
 	if (!target) {
 		snprintf(generated_target, sizeof(generated_target),
-			 "/posix/tmp/%s", parsed.filename);
+			 "/iron/work/%s", parsed.filename);
 		target = generated_target;
 	}
 	if (vfs_lookup_path(target, ramfs_root())) {
 		printk("pkg: %s already exists\n", target);
 		return -EEXIST;
 	}
-	if (!vfs_lookup_path("/posix/tmp", ramfs_root())) {
-		ret = vfs_mkdir(ramfs_root(), "/posix/tmp");
+	if (!vfs_lookup_path("/iron/work", ramfs_root())) {
+		ret = vfs_mkdir(ramfs_root(), "/iron/work");
 		if (ret < 0 && ret != -EEXIST) {
 			printk("pkg: temporary storage unavailable (%d)\n", ret);
 			return ret;

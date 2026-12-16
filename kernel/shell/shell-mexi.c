@@ -12,7 +12,7 @@
 #include "shell.h"
 
 #define MEXI_IO_SIZE 2048
-#define MEXI_BACKUP_PREFIX "/posix/tmp/.mexi-backup-"
+#define MEXI_BACKUP_PREFIX "/iron/work/.mexi-backup-"
 
 struct mexi_file {
 	struct mexi_record record;
@@ -173,8 +173,8 @@ static int package_owned_by(const struct pkgdb *db, const char *path,
 		for (j = 0; j < package->file_count; j++) {
 			const char *name = package->files[j].name;
 			const char *directory =
-				package->files[j].kind == MEXI_FILE_BIN ?
-				"/posix/bin/" : "/posix/lib/";
+				package->files[j].kind == MEXI_FILE_APP ?
+				"/iron/apps/" : "/iron/libs/";
 			char owned[PATH_MAX];
 
 			snprintf(owned, sizeof(owned), "%s%s", directory, name);
@@ -418,7 +418,7 @@ static int parse_archive(struct inode *source, struct mexi_package *package)
 		    field_copy(name, sizeof(name), file->record.name,
 			       sizeof(file->record.name)) < 0 ||
 		    !package_component_valid(name) || !file->record.size ||
-		    (file->record.kind != MEXI_FILE_BIN &&
+		    (file->record.kind != MEXI_FILE_APP &&
 		     file->record.kind != MEXI_FILE_LIB))
 			goto invalid;
 		if (file->record.size > (~(u64)0 - pos))
@@ -433,8 +433,8 @@ static int parse_archive(struct inode *source, struct mexi_package *package)
 			ret = -EIO;
 			goto fail;
 		}
-		directory = file->record.kind == MEXI_FILE_BIN ?
-			    "/posix/bin/" : "/posix/lib/";
+		directory = file->record.kind == MEXI_FILE_APP ?
+			    "/iron/apps/" : "/iron/libs/";
 		snprintf(file->path, sizeof(file->path), "%s%s",
 			 directory, name);
 		pos = next;
@@ -583,7 +583,7 @@ void cmd_mexi_install(struct inode *cwd, const char *archive_path)
 	u64 i;
 	u64 created = 0;
 	u64 old_file_count = 0;
-	int need_bin = 0;
+	int need_app = 0;
 	int need_lib = 0;
 	int ret;
 
@@ -634,14 +634,14 @@ void cmd_mexi_install(struct inode *cwd, const char *archive_path)
 			goto fail_db;
 		}
 		file->existed = !!target;
-		if (file->record.kind == MEXI_FILE_BIN)
-			need_bin = 1;
+		if (file->record.kind == MEXI_FILE_APP)
+			need_app = 1;
 		else
 			need_lib = 1;
 	}
-	if (need_bin && (ret = package_dir("/posix/bin")) < 0)
+	if (need_app && (ret = package_dir("/iron/apps")) < 0)
 		goto fail_db;
-	if (need_lib && (ret = package_dir("/posix/lib")) < 0)
+	if (need_lib && (ret = package_dir("/iron/libs")) < 0)
 		goto fail_db;
 
 	if (existing) {
@@ -652,8 +652,8 @@ void cmd_mexi_install(struct inode *cwd, const char *archive_path)
 			u64 j;
 
 			snprintf(path, sizeof(path), "%s%s",
-				 existing->files[i].kind == MEXI_FILE_BIN ?
-				 "/posix/bin/" : "/posix/lib/",
+				 existing->files[i].kind == MEXI_FILE_APP ?
+				 "/iron/apps/" : "/iron/libs/",
 				 existing->files[i].name);
 			for (j = 0; j < package.file_count; j++) {
 				if (!strcmp(package.files[j].path, path))
@@ -676,8 +676,8 @@ void cmd_mexi_install(struct inode *cwd, const char *archive_path)
 			u64 j;
 
 			snprintf(path, sizeof(path), "%s%s",
-				 existing->files[i].kind == MEXI_FILE_BIN ?
-				 "/posix/bin/" : "/posix/lib/",
+				 existing->files[i].kind == MEXI_FILE_APP ?
+				 "/iron/apps/" : "/iron/libs/",
 				 existing->files[i].name);
 			for (j = 0; j < package.file_count; j++) {
 				if (!strcmp(package.files[j].path, path))
@@ -710,7 +710,7 @@ void cmd_mexi_install(struct inode *cwd, const char *archive_path)
 		u8 buffer[MEXI_IO_SIZE];
 		u64 copied = 0;
 		u32 crc = CRC32_INITIAL;
-		u32 mode = file->record.kind == MEXI_FILE_BIN ? 0755 : 0644;
+		u32 mode = file->record.kind == MEXI_FILE_APP ? 0755 : 0644;
 
 		if (!dest)
 			dest = vfs_create_file(ramfs_root(), file->path);

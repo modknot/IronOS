@@ -255,8 +255,8 @@ int pkgdb_save(const struct pkgdb *db)
 	u32 crc = CRC32_INITIAL;
 	int ret;
 
-	if (!vfs_lookup_path("/posix/etc", ramfs_root())) {
-		ret = vfs_mkdir(ramfs_root(), "/posix/etc");
+	if (!vfs_lookup_path("/iron/cfg", ramfs_root())) {
+		ret = vfs_mkdir(ramfs_root(), "/iron/cfg");
 		if (ret < 0 && ret != -EEXIST)
 			return ret;
 	}

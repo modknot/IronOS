@@ -358,7 +358,7 @@ void cmd_label(struct inode *cwd, int argc, char **argv)
 void cmd_policy(struct inode *cwd, int argc, char **argv)
 {
 	static char policy_text[16384];
-	static const char persistent_path[] = "/posix/etc/selinux.policy";
+	static const char persistent_path[] = "/iron/cfg/ironos.policy";
 	struct inode *inode;
 	ssize_t n;
 	size_t length = 0;
@@ -400,9 +400,9 @@ void cmd_policy(struct inode *cwd, int argc, char **argv)
 		struct inode *saved = vfs_lookup_path(persistent_path, cwd);
 
 		if (!saved) {
-			if (!vfs_lookup_path("/posix/etc", cwd) &&
-			    vfs_mkdir(cwd, "/posix/etc") < 0) {
-				printk("policy: loaded, but cannot create /posix/etc\n");
+			if (!vfs_lookup_path("/iron/cfg", cwd) &&
+			    vfs_mkdir(cwd, "/iron/cfg") < 0) {
+				printk("policy: loaded, but cannot create /iron/cfg\n");
 				return;
 			}
 			saved = vfs_create_file(cwd, persistent_path);

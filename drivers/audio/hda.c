@@ -116,7 +116,7 @@ int hda_init(void)
 	       hda_read32(HDA_GCTL), hda_read16(HDA_STATESTS));
 	printk("hda: output stream descriptor at %x\n", hda_sd_base);
 
-	/* Follow the Linux link-reset sequence: bit 0 is reset#. */
+	/* HDA link-reset sequence: bit 0 is reset#. */
 	hda_write32(HDA_GCTL, hda_read32(HDA_GCTL) & ~HDA_GCTL_RESET);
 	for (i = 0; i < 200; i++) {
 		if (!(hda_read32(HDA_GCTL) & HDA_GCTL_RESET))
