@@ -374,7 +374,7 @@ clean:
 	rm -rf build ironos
 
 HOSTCC ?= cc
-HOST_CFLAGS ?= -std=gnu11 -O2 -Wall -Wextra -Iinclude -UNDEBUG
+HOST_CFLAGS ?= -std=gnu11 -O2 -Wall -Wextra -Iinclude -UNDEBUG -fno-builtin -fno-tree-loop-distribute-patterns
 
 build/tests/ed25519_test: tests/ed25519_test.c security/ed25519.c security/sha512.c
 	@mkdir -p $(dir $@)
