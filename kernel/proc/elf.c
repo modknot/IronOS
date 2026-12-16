@@ -45,21 +45,6 @@
 #define ELF_DT_VERSYM 0x6ffffff0
 #define ELF_DT_VERDEF 0x6ffffffc
 #define ELF_DT_VERNEED 0x6ffffffe
-#define ELF_AT_NULL 0
-#define ELF_AT_PHDR 3
-#define ELF_AT_PHENT 4
-#define ELF_AT_PHNUM 5
-#define ELF_AT_PAGESZ 6
-#define ELF_AT_BASE 7
-#define ELF_AT_FLAGS 8
-#define ELF_AT_ENTRY 9
-#define ELF_AT_UID 11
-#define ELF_AT_EUID 12
-#define ELF_AT_GID 13
-#define ELF_AT_EGID 14
-#define ELF_AT_SECURE 23
-#define ELF_AT_RANDOM 25
-#define ELF_AT_EXECFN 31
 
 #define ELF_PHDR_MAX 16
 #define ELF_NEEDED_MAX 16
@@ -133,7 +118,6 @@ struct elf_object {
 	u64 file_size;
 	u64 bias;
 	u64 entry;
-	u64 phdr_addr;
 	struct elf64_phdr phdrs[ELF_PHDR_MAX];
 	u16 phnum;
 	u32 needed[ELF_NEEDED_MAX];
@@ -435,17 +419,6 @@ static int map_object(struct exec_image *image, struct elf_object *object,
 			return -EFAULT;
 	}
 	object->entry = object->bias + header.entry;
-	object->phdr_addr = 0;
-	for (i = 0; i < object->phnum; i++) {
-		const struct elf64_phdr *ph = &object->phdrs[i];
-
-		if (ph->type == ELF_PT_LOAD && header.phoff >= ph->offset &&
-		    header.phoff < ph->offset + ph->filesz) {
-			object->phdr_addr = object->bias + ph->vaddr +
-					    (header.phoff - ph->offset);
-			break;
-		}
-	}
 	if (header.entry >= USER_MODULE_SPAN ||
 	    (slot == 0 &&
 	     !object_has_load_range(object, object->entry, 1, ELF_PF_X)) ||
@@ -825,141 +798,7 @@ static void free_objects(struct elf_object *objects, u32 object_count)
 		kfree(objects[i].file);
 }
 
-#define ELF_STACK_SIZE ((u64)ELF_STACK_PAGES * PAGE_SIZE)
-#define ELF_STACK_ARG_MAX 32
-
-struct user_stack {
-	u8 *data;
-	u64 offset;
-};
-
-static int user_stack_push(struct user_stack *stack, const void *data, u64 size,
-			   u64 *address)
-{
-	if (stack->offset < size)
-		return -E2BIG;
-	stack->offset -= size;
-	memcpy(stack->data + stack->offset, data, (size_t)size);
-	if (address)
-		*address = USER_STACK_BASE + stack->offset;
-	return 0;
-}
-
-static int user_stack_push_string(struct user_stack *stack, const char *string,
-				  u64 *address)
-{
-	return user_stack_push(stack, string, strlen(string) + 1, address);
-}
-
-static void user_stack_write(u8 *data, u64 *offset, u64 value)
-{
-	memcpy(data + *offset, &value, sizeof(value));
-	*offset += sizeof(value);
-}
-
-static u64 stack_read_tsc(void)
-{
-	u32 low;
-	u32 high;
-
-	__asm__ volatile("rdtsc" : "=a"(low), "=d"(high));
-	return ((u64)high << 32) | low;
-}
-
-static int build_user_stack(struct exec_image *image,
-			    const struct elf_object *main, const char *path,
-			    int argc, char **argv,
-			    const struct security_cred *cred, u64 *stack_pointer)
-{
-	u64 auxv_type[16];
-	u64 auxv_value[16];
-	u64 argv_address[ELF_STACK_ARG_MAX];
-	u8 random[16];
-	struct user_stack stack;
-	u64 random_address;
-	u64 execfn_address;
-	u64 aux_count = 0;
-	u64 cells;
-	u64 cursor;
-	u64 i;
-	u8 *data;
-	u64 tsc;
-	int ret;
-
-	if (argc < 1 || argc > ELF_STACK_ARG_MAX)
-		return -EINVAL;
-	data = kzalloc((size_t)ELF_STACK_SIZE);
-	if (!data)
-		return -ENOMEM;
-	stack.data = data;
-	stack.offset = ELF_STACK_SIZE;
-	ret = -E2BIG;
-
-	for (i = 0; i < (u64)argc; i++) {
-		if (user_stack_push_string(&stack, argv[i], &argv_address[i]) < 0)
-			goto out;
-	}
-	tsc = stack_read_tsc();
-	for (i = 0; i < 2; i++) {
-		u64 value = tsc * (i + 1) + (stack_read_tsc() << (i * 8));
-		u32 j;
-
-		for (j = 0; j < 8; j++)
-			random[i * 8 + j] = (u8)(value >> (j * 8));
-	}
-	if (user_stack_push(&stack, random, sizeof(random), &random_address) < 0)
-		goto out;
-	if (user_stack_push_string(&stack, path, &execfn_address) < 0)
-		goto out;
-
-	/* The x86-64 psABI expects %rsp to be 16-byte aligned at _start. */
-	stack.offset &= ~0xFULL;
-
-#define ELF_AUX(type, value) \
-	do { \
-		auxv_type[aux_count] = (type); \
-		auxv_value[aux_count] = (u64)(value); \
-		aux_count++; \
-	} while (0)
-	ELF_AUX(ELF_AT_PHDR, main->phdr_addr);
-	ELF_AUX(ELF_AT_PHENT, sizeof(struct elf64_phdr));
-	ELF_AUX(ELF_AT_PHNUM, main->phnum);
-	ELF_AUX(ELF_AT_PAGESZ, PAGE_SIZE);
-	ELF_AUX(ELF_AT_BASE, 0);
-	ELF_AUX(ELF_AT_FLAGS, 0);
-	ELF_AUX(ELF_AT_ENTRY, main->entry);
-	ELF_AUX(ELF_AT_UID, cred->uid);
-	ELF_AUX(ELF_AT_EUID, cred->uid);
-	ELF_AUX(ELF_AT_GID, cred->gid);
-	ELF_AUX(ELF_AT_EGID, cred->gid);
-	ELF_AUX(ELF_AT_SECURE, 0);
-	ELF_AUX(ELF_AT_RANDOM, random_address);
-	ELF_AUX(ELF_AT_EXECFN, execfn_address);
-	ELF_AUX(ELF_AT_NULL, 0);
-#undef ELF_AUX
-
-	cells = 1 + (u64)argc + 1 + 1 + aux_count * 2;
-	if (stack.offset < cells * sizeof(u64))
-		goto out;
-	cursor = (stack.offset - cells * sizeof(u64)) & ~0xFULL;
-	user_stack_write(data, &cursor, (u64)argc);
-	for (i = 0; i < (u64)argc; i++)
-		user_stack_write(data, &cursor, argv_address[i]);
-	user_stack_write(data, &cursor, 0);
-	user_stack_write(data, &cursor, 0);
-	for (i = 0; i < aux_count; i++) {
-		user_stack_write(data, &cursor, auxv_type[i]);
-		user_stack_write(data, &cursor, auxv_value[i]);
-	}
-	*stack_pointer = USER_STACK_BASE +
-			 ((stack.offset - cells * sizeof(u64)) & ~0xFULL);
-	ret = image_copy_to(image, USER_STACK_BASE, data, ELF_STACK_SIZE);
-out:
-	kfree(data);
-	return ret;
-}
-
-int user_exec(const char *path, int argc, char **argv)
+int user_exec(const char *path)
 {
 	struct exec_image *image;
 	struct elf_object *objects;
@@ -967,7 +806,7 @@ int user_exec(const char *path, int argc, char **argv)
 	u32 object_count = 0;
 	u32 main_index;
 	u64 entry;
-	u64 stack = 0;
+	u64 stack = USER_STACK_TOP;
 	u32 i;
 	int ret;
 	struct task *task;
@@ -1014,6 +853,7 @@ int user_exec(const char *path, int argc, char **argv)
 	if (ret < 0)
 		goto fail;
 
+	stack = USER_STACK_TOP - 8 * sizeof(u64);
 	for (i = 0; i < ELF_STACK_PAGES; i++) {
 		u64 virt = USER_STACK_BASE + (u64)i * PAGE_SIZE;
 
@@ -1026,10 +866,17 @@ int user_exec(const char *path, int argc, char **argv)
 			goto fail;
 		}
 	}
-	ret = build_user_stack(image, &objects[main_index], path, argc, argv,
-			       cred, &stack);
-	if (ret < 0)
-		goto fail;
+	{
+		const u64 initial_stack[] = {
+			0, 0, 0, 6, PAGE_SIZE, 0, 0,
+		};
+
+		if (image_copy_to(image, stack, initial_stack,
+				  sizeof(initial_stack)) < 0) {
+			ret = -EFAULT;
+			goto fail;
+		}
+	}
 	ret = protect_image(image, objects, object_count);
 	if (ret < 0)
 		goto fail;

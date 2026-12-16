@@ -289,15 +289,9 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 
 void cmd_run(int argc, char **argv)
 {
-	char path[PATH_MAX];
-
-	if (argc < 2) {
-		printk("usage: run <program> [args...]\n");
+	if (argc != 2) {
+		printk("usage: run <executable>\n");
 		return;
 	}
-	if (strchr(argv[1], '/'))
-		snprintf(path, sizeof(path), "%s", argv[1]);
-	else
-		snprintf(path, sizeof(path), "/posix/bin/%s", argv[1]);
-	(void)user_exec(path, argc - 1, argv + 1);
+	(void)user_exec(argv[1]);
 }

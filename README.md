@@ -191,16 +191,12 @@ zig cc -target x86_64-linux-musl -O2 -fPIC -nostdlib -shared \
   ```
 
   The Linux target emits the ELF container; programs must not depend on Linux
-  libraries. The loader resolves `DT_NEEDED` libraries itself from `/posix/lib`
-  and rejects `PT_INTERP`. `run <program> [args...]` searches `/posix/bin` when
-  the name has no `/`, and starts the program with a Linux-layout initial stack:
-  `argc`, `argv`, a NULL-terminated empty `envp`, and an auxiliary vector
-  (`AT_PHDR`, `AT_PHENT`, `AT_PHNUM`, `AT_PAGESZ`, `AT_BASE`, `AT_FLAGS`,
-  `AT_ENTRY`, `AT_UID`, `AT_EUID`, `AT_GID`, `AT_EGID`, `AT_SECURE`,
-  `AT_RANDOM`, `AT_EXECFN`, `AT_NULL`), with `%rsp` 16-byte aligned at entry.
-  ELF files are no longer rejected based on a fixed byte size; available
-  memory, mapped-page capacity, and supported ELF features still constrain
-  executable loading.
+  libraries. The loader supports SysV ELF hashes and a limited set of x86-64
+  RELA relocations, resolves IronOS `DT_NEEDED` names from `/posix/lib`, and
+  rejects `PT_INTERP`. Programs start with an empty `argv`/`envp` and a minimal
+  auxiliary vector. ELF files are no longer rejected based on a fixed byte
+  size; available memory, mapped-page capacity, and supported ELF features
+  still constrain executable loading.
 
 ## CI
 
