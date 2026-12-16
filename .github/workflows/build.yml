@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 ovmf imagemagick
+            qemu-system-x86 ovmf imagemagick xorriso mtools
           rustup target add x86_64-unknown-none x86_64-unknown-uefi
 
       - name: Zig
@@ -45,6 +45,15 @@ jobs:
             build/uefi/esp/EFI/BOOT/BOOTX64.EFI
           if-no-files-found: error
 
+      - name: Build and boot ISO
+        run: bash scripts/ci-iso.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ironos-iso
+          path: build/iso/IronOS.iso
+          if-no-files-found: error
+
       - name: Build test image
         run: |
           make clean
@@ -61,6 +70,33 @@ jobs:
             build/ci/serial.log
             build/ci/desktop.png
           if-no-files-found: warn
+
+  publish-iso:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    needs: [uefi]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ironos-iso
+          path: dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="iso-${GITHUB_RUN_NUMBER}"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/IronOS.iso --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$tag" --latest --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" dist/IronOS.iso \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "IronOS ISO ${GITHUB_RUN_NUMBER}" \
+              --notes "UEFI ISO built from ${GITHUB_SHA}." \
+              --latest
+          fi
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -79,6 +115,7 @@ jobs:
           mkdir -p pkg/esp/EFI/BOOT
           cp artifacts/ironos-uefi/BOOTX64.EFI pkg/esp/EFI/BOOT/
           cp artifacts/ironos-uefi/SETUP.EFI pkg/
+          cp artifacts/ironos-iso/IronOS.iso pkg/
           cp artifacts/ironos-test/desktop.png pkg/ 2>/dev/null || true
           cp LICENSE pkg/ 2>/dev/null || true
           printf '%s\n' \
