@@ -9,11 +9,13 @@
 
 #include <kernel/block.h>
 #include <kernel/auth.h>
+#include <kernel/errno.h>
 #include <kernel/crc32.h>
 #include <kernel/ext2.h>
 #include <kernel/fs.h>
 #include <kernel/mm.h>
 #include <kernel/partition.h>
+#include <kernel/pkgdb.h>
 #include <kernel/sched.h>
 #include <kernel/security.h>
 #include <kernel/sha256.h>
@@ -115,6 +117,11 @@ void *rust_kzalloc(size_t size)
 void *rust_kmalloc(size_t size)
 {
 	return malloc(size);
+}
+
+void *rust_krealloc(const void *ptr, size_t size)
+{
+	return realloc((void *)ptr, size);
 }
 
 void rust_kfree(const void *ptr)
@@ -231,7 +238,7 @@ static void add_qemu_file_fixture(const char *source_path,
 	inode = vfs_create_file(ramfs_root(), target_path);
 	assert(inode);
 	assert(vfs_write(inode, data, (size_t)size, 0) == size);
-	assert(vfs_chmod(inode, 0644) == 0);
+	assert(vfs_chmod(inode, 0755) == 0);
 	assert(vfs_set_label(inode, "public_content_t") == 0);
 	free(data);
 }
@@ -244,8 +251,18 @@ static void add_qemu_elf_fixture(void)
 
 	if (elf_path)
 		add_qemu_file_fixture(elf_path, "/iron/work/hello.apc");
-	if (library_path)
-		add_qemu_file_fixture(library_path, "/iron/work/libhello.so");
+	if (library_path) {
+		struct inode *libs = vfs_lookup_path("/iron/libs", ramfs_root());
+
+		if (!libs) {
+			assert(vfs_mkdir(ramfs_root(), "/iron/libs") == 0);
+			libs = vfs_lookup_path("/iron/libs", ramfs_root());
+			assert(libs);
+			assert(vfs_chmod(libs, 0755) == 0);
+			assert(vfs_set_label(libs, "public_content_t") == 0);
+		}
+		add_qemu_file_fixture(library_path, "/iron/libs/libhello.so");
+	}
 	if (package_path)
 		add_qemu_file_fixture(package_path, "/iron/work/demo.mexi");
 }
@@ -485,11 +502,37 @@ int main(void)
 	assert(auth_login("dave", "dave-test-password", &credentials) == 0);
 	assert(credentials.uid == 1003);
 	{
+		struct pkgdb db = { 0 };
+		struct pkgdb_package package = { 0 };
+		struct pkgdb_file file = { 0 };
+		struct pkgdb loaded = { 0 };
+
+		strcpy(package.name, "selftest");
+		strcpy(package.version, "1.0");
+		file.kind = 1;
+		strcpy(file.name, "selftest.apc");
+		package.files = &file;
+		package.file_count = 1;
+		assert(pkgdb_add(&db, &package) == 0);
+		assert(pkgdb_save(&db) == 0);
+		pkgdb_free(&db);
+		assert(pkgdb_load(&loaded) == 0);
+		assert(loaded.count == 1);
+		assert(!strcmp(loaded.packages[0].name, "selftest"));
+		assert(loaded.packages[0].file_count == 1);
+		assert(!strcmp(loaded.packages[0].files[0].name, "selftest.apc"));
+		pkgdb_free(&loaded);
+	}
+	{
 		const char *fixture_path = getenv("IRONOS_QEMU_EXT2_FIXTURE");
 
 		if (fixture_path) {
 			add_qemu_elf_fixture();
-			assert(write_qemu_fixture(fixture_path) == 0);
+			if (write_qemu_fixture(fixture_path) != 0) {
+				fprintf(stderr, "ext2: cannot write fixture %s\n",
+					fixture_path);
+				return 1;
+			}
 		}
 	}
 	puts("ext2 tests: ok");

@@ -9,6 +9,28 @@
 #define IRONOS_SYS_WRITE 1
 #define IRONOS_SYS_GETPID 2
 #define IRONOS_SYS_SLEEP 3
+#define IRONOS_SYS_TIME 4
+#define IRONOS_SYS_UPTIME 5
+#define IRONOS_SYS_MEM_ALLOC 6
+#define IRONOS_SYS_FILE_OPEN 7
+#define IRONOS_SYS_FILE_READ 8
+#define IRONOS_SYS_FILE_WRITE 9
+#define IRONOS_SYS_FILE_CLOSE 10
+
+#define IRONOS_OPEN_READ 1
+#define IRONOS_OPEN_WRITE 2
+#define IRONOS_OPEN_CREATE 4
+#define IRONOS_OPEN_TRUNC 8
+
+struct ironos_time {
+	uint32_t year;
+	uint8_t month;
+	uint8_t day;
+	uint8_t hour;
+	uint8_t minute;
+	uint8_t second;
+	uint8_t reserved[2];
+};
 
 static inline long ironos_syscall0(long number)
 {
@@ -35,6 +57,18 @@ static inline long ironos_syscall2(long number, uintptr_t arg0,
 	return result;
 }
 
+static inline long ironos_syscall3(long number, uintptr_t arg0,
+				   uintptr_t arg1, uintptr_t arg2)
+{
+	long result;
+
+	__asm__ volatile("int $0x80"
+			 : "=a"(result)
+			 : "a"(number), "D"(arg0), "S"(arg1), "d"(arg2)
+			 : "memory", "cc", "rcx", "r8", "r9", "r10", "r11");
+	return result;
+}
+
 static inline long ironos_write(const void *buffer, size_t length)
 {
 	return ironos_syscall2(IRONOS_SYS_WRITE, (uintptr_t)buffer, length);
@@ -48,6 +82,46 @@ static inline long ironos_getpid(void)
 static inline long ironos_sleep(unsigned long milliseconds)
 {
 	return ironos_syscall2(IRONOS_SYS_SLEEP, milliseconds, 0);
+}
+
+static inline long ironos_time(struct ironos_time *out)
+{
+	return ironos_syscall2(IRONOS_SYS_TIME, (uintptr_t)out, 0);
+}
+
+static inline unsigned long ironos_uptime(void)
+{
+	return (unsigned long)ironos_syscall0(IRONOS_SYS_UPTIME);
+}
+
+static inline void *ironos_mem_alloc(size_t size)
+{
+	long result = ironos_syscall2(IRONOS_SYS_MEM_ALLOC, size, 0);
+
+	return result < 0 ? (void *)0 : (void *)(uintptr_t)result;
+}
+
+static inline long ironos_file_open(const char *path, unsigned int flags)
+{
+	return ironos_syscall2(IRONOS_SYS_FILE_OPEN, (uintptr_t)path, flags);
+}
+
+static inline long ironos_file_read(long handle, void *buffer, size_t length)
+{
+	return ironos_syscall3(IRONOS_SYS_FILE_READ, (uintptr_t)handle,
+			       (uintptr_t)buffer, length);
+}
+
+static inline long ironos_file_write(long handle, const void *buffer,
+				     size_t length)
+{
+	return ironos_syscall3(IRONOS_SYS_FILE_WRITE, (uintptr_t)handle,
+			       (uintptr_t)buffer, length);
+}
+
+static inline long ironos_file_close(long handle)
+{
+	return ironos_syscall2(IRONOS_SYS_FILE_CLOSE, (uintptr_t)handle, 0);
 }
 
 static inline __attribute__((noreturn)) void ironos_exit(void)

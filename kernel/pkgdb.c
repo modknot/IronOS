@@ -132,8 +132,7 @@ int pkgdb_load(struct pkgdb *db)
 	    header.version != PKGDB_VERSION ||
 	    header.count > (inode->size - sizeof(header)) /
 			   (sizeof(struct pkgdb_package_header) +
-			    sizeof(struct pkgdb_file_record) +
-			    sizeof(struct pkgdb_dependency_record)))
+			    sizeof(struct pkgdb_file_record)))
 		return -EINVAL;
 	ret = crc_range(inode, sizeof(header), inode->size - sizeof(header),
 			&crc);

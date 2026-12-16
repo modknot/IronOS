@@ -226,9 +226,20 @@ Vector 0x80 is a DPL 3 interrupt gate to `isr80` for the IronOS syscall ABI.
 
 Ring 3 is an ordinary task now: `TASK_FLAG_USER`, its own CR3, a kernel
 stack from the BSS pool. `switch_to` writes CR3 on every user switch, and
-`task_start` sets `TSS.rsp0` before entering. `SYS_EXIT` marks the task
-dead; syscalls return with `iretq`. The next `schedule()` reaps the
-task and releases the address space.
+`task_start` sets `TSS.rsp0` before entering. `user_enter_task` passes the
+startup block in `rdi` and clears the other registers. The block is an
+IronOS-owned `struct ironos_start` (magic `IRONSTAR`, see
+`include/ironos/start.h`) placed on the initial stack with `execfn`, argv
+strings and a NULL-terminated argv pointer array; there is no Linux-style
+initial stack frame. `SYS_EXIT` marks the task dead; syscalls return with
+`iretq`. The next `schedule()` reaps the task and releases the address space.
+
+The syscall table is defined in `include/ironos/syscall.h`: exit, write,
+getpid, sleep, time, uptime, mem_alloc, and file open/read/write/close. File
+handles live in the task struct (eight slots); file I/O switches to the kernel
+CR3 around VFS calls and returns negative errno values. The heap lives between
+`USER_STACK_TOP` and `USER_STACK_TOP + 64 pages` and is mapped on demand by
+`SYS_MEM_ALLOC`.
 
 ## Desktop
 

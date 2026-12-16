@@ -110,7 +110,7 @@ int user_spawn(void)
 	 * this function reads its pid. Keep IRQs off across the read.
 	 */
 	flags = irq_save_flags();
-	t = task_create_user(space, USER_CODE_BASE, USER_STACK_TOP,
+	t = task_create_user(space, USER_CODE_BASE, USER_STACK_TOP, 0,
 			     code_phys, stack_phys, NULL,
 			     NULL,
 			     user_task_release, "user");

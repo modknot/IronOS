@@ -10,11 +10,22 @@
  *   return value in rax
  *
  * SYS_WRITE takes (buffer, length), SYS_SLEEP takes milliseconds.
+ * SYS_TIME takes (struct ironos_time *), SYS_UPTIME returns milliseconds.
+ * SYS_MEM_ALLOC takes a byte count and returns a pointer or negative errno.
+ * SYS_FILE_* take (path,flags), (handle,buffer,length) and (handle).
+ * Newer calls return a negative errno number on failure.
  */
 #define SYS_EXIT  0
 #define SYS_WRITE 1
 #define SYS_GETPID 2
 #define SYS_SLEEP 3
+#define SYS_TIME 4
+#define SYS_UPTIME 5
+#define SYS_MEM_ALLOC 6
+#define SYS_FILE_OPEN 7
+#define SYS_FILE_READ 8
+#define SYS_FILE_WRITE 9
+#define SYS_FILE_CLOSE 10
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

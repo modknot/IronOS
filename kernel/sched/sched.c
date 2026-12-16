@@ -23,7 +23,8 @@ unsigned long irq_save_flags(void);
 void irq_restore_flags(unsigned long flags);
 void tss_set_rsp0(u64 rsp0);
 u64 kernel_pagetable_cr3(void);
-void user_enter_task(u64 cr3, u64 entry, u64 stack) __attribute__((sysv_abi));
+void user_enter_task(u64 cr3, u64 entry, u64 stack, u64 arg)
+	__attribute__((sysv_abi));
 
 extern u64 kernel_cr3_save;
 
@@ -99,7 +100,8 @@ static void task_start(void)
 	if (t->flags & TASK_FLAG_USER) {
 		/* switch_to leaves IF clear; iretq sets it from the frame. */
 		tss_set_rsp0(t->kstack_top);
-		user_enter_task(t->cr3, t->user_entry, t->user_stack);
+		user_enter_task(t->cr3, t->user_entry, t->user_stack,
+				t->user_arg);
 		task_exit();
 	}
 
@@ -253,7 +255,7 @@ struct task *task_create(void (*fn)(void), const char *name)
 	return t;
 }
 
-struct task *task_create_user(u64 cr3, u64 entry, u64 stack,
+struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 			      u64 code_phys, u64 stack_phys,
 			      void *user_data,
 			      const struct security_cred *cred,
@@ -281,6 +283,7 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack,
 	t->cr3 = cr3;
 	t->user_entry = entry;
 	t->user_stack = stack;
+	t->user_arg = user_arg;
 	t->user_code_phys = code_phys;
 	t->user_stack_phys = stack_phys;
 	t->user_data = user_data;

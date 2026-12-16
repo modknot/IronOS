@@ -374,7 +374,7 @@ clean:
 	rm -rf build ironos
 
 HOSTCC ?= cc
-HOST_CFLAGS ?= -std=gnu11 -O2 -Wall -Wextra -Iinclude
+HOST_CFLAGS ?= -std=gnu11 -O2 -Wall -Wextra -Iinclude -UNDEBUG
 
 build/tests/ed25519_test: tests/ed25519_test.c security/ed25519.c security/sha512.c
 	@mkdir -p $(dir $@)
@@ -383,6 +383,21 @@ build/tests/ed25519_test: tests/ed25519_test.c security/ed25519.c security/sha51
 test-ed25519: build/tests/ed25519_test
 	$<
 
+EXT2_TEST_SRCS := tests/ext2_test.c fs/vfs.c fs/ramfs/ramfs.c \
+	fs/ext2/ext2.c fs/ext2/ext2-file.c fs/ext2/ext2-alloc.c \
+	fs/ext2/ext2-dir.c fs/ext2/ext2-mount.c security/security.c \
+	security/auth.c security/sha512.c kernel/pkgdb.c lib/string.c \
+	lib/crc32.c
+
+build/tests/ext2_test: $(EXT2_TEST_SRCS)
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOST_CFLAGS) -o $@ $(EXT2_TEST_SRCS)
+
+test-ext2: build/tests/ext2_test
+	$<
+
+test: test-ed25519 test-ext2
+
 -include $(OBJS:.o=.d)
 
-.PHONY: all iso run uefi clean test-ed25519
+.PHONY: all iso run uefi clean test test-ed25519 test-ext2

@@ -209,12 +209,12 @@ user_enter_task:
 	pushq $0x202		/* RFLAGS, IF set */
 	pushq $0x1b		/* user CS */
 	pushq %rsi		/* user RIP */
+	movq %rcx, %rdi		/* fourth argument: startup block pointer */
 	xorq %rax, %rax
 	xorq %rbx, %rbx
 	xorq %rcx, %rcx
 	xorq %rdx, %rdx
 	xorq %rsi, %rsi
-	xorq %rdi, %rdi
 	xorq %rbp, %rbp
 	xorq %r8, %r8
 	xorq %r9, %r9

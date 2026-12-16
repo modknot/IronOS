@@ -52,6 +52,24 @@
 #define ELF_PAGE_MAX 4096
 #define ELF_STACK_PAGES USER_STACK_PAGES
 #define ELF_OBJECT_MAX USER_MODULE_MAX
+#define ELF_START_MAX_ARGS 32
+#define ELF_STACK_BYTES (PAGE_SIZE * ELF_STACK_PAGES)
+
+struct user_start_header {
+	char magic[8];
+	u32 version;
+	u32 size;
+	u32 uid;
+	u32 gid;
+	u32 page_size;
+	u32 argc;
+	u32 heap_pages;
+	u32 reserved;
+	u64 execfn;
+};
+
+_Static_assert(sizeof(struct user_start_header) == 48,
+	       "startup header layout must match include/ironos/start.h");
 
 struct elf64_ehdr {
 	u8 ident[16];
@@ -110,6 +128,7 @@ struct exec_image {
 	u64 space;
 	u32 page_count;
 	struct image_page *pages;
+	u64 heap_end;
 };
 
 struct elf_object {
@@ -798,7 +817,76 @@ static void free_objects(struct elf_object *objects, u32 object_count)
 		kfree(objects[i].file);
 }
 
-int user_exec(const char *path)
+static int stack_push_string(u8 *data, u64 *offset, const char *text,
+			     u64 *addr)
+{
+	u64 len = strlen(text) + 1;
+
+	if (len > *offset)
+		return -E2BIG;
+	*offset -= len;
+	memcpy(data + *offset, text, (size_t)len);
+	*addr = USER_STACK_BASE + *offset;
+	return 0;
+}
+
+static int build_user_start(u8 *data, const char *path, int argc,
+			    char **argv, const struct security_cred *cred,
+			    u64 *rsp, u64 *start)
+{
+	struct user_start_header header;
+	u64 arg_addr[ELF_START_MAX_ARGS];
+	u64 *argv_slots;
+	u64 offset = ELF_STACK_BYTES;
+	u64 reserve;
+	u64 header_off;
+	int i;
+	int ret;
+
+	if (argc < 0 || argc >= ELF_START_MAX_ARGS)
+		return -E2BIG;
+
+	for (i = argc - 1; i >= 0; i--) {
+		if (!argv || !argv[i])
+			return -EINVAL;
+		ret = stack_push_string(data, &offset, argv[i], &arg_addr[i]);
+		if (ret < 0)
+			return ret;
+	}
+
+	memset(&header, 0, sizeof(header));
+	memcpy(header.magic, "IRONSTAR", 8);
+	header.version = 1;
+	header.size = sizeof(header);
+	header.uid = cred->uid;
+	header.gid = cred->gid;
+	header.page_size = PAGE_SIZE;
+	header.argc = (u32)argc;
+	header.heap_pages = USER_HEAP_PAGES;
+	ret = stack_push_string(data, &offset, path, &header.execfn);
+	if (ret < 0)
+		return ret;
+
+	offset &= ~15ULL;
+	reserve = sizeof(header) + (u64)(argc + 1) * sizeof(u64);
+	if (offset < reserve + 16 + 256)
+		return -E2BIG;
+	offset -= reserve;
+	offset &= ~15ULL;
+	header_off = offset;
+
+	memcpy(data + header_off, &header, sizeof(header));
+	argv_slots = (u64 *)(uintptr_t)(data + header_off + sizeof(header));
+	for (i = 0; i < argc; i++)
+		argv_slots[i] = arg_addr[i];
+	argv_slots[argc] = 0;
+
+	*start = USER_STACK_BASE + header_off;
+	*rsp = USER_STACK_BASE + header_off - 16;
+	return 0;
+}
+
+int user_exec(const char *path, int argc, char **argv)
 {
 	struct exec_image *image;
 	struct elf_object *objects;
@@ -806,7 +894,9 @@ int user_exec(const char *path)
 	u32 object_count = 0;
 	u32 main_index;
 	u64 entry;
-	u64 stack = USER_STACK_TOP;
+	u64 stack;
+	u64 user_start;
+	u8 *stack_image = 0;
 	u32 i;
 	int ret;
 	struct task *task;
@@ -853,7 +943,8 @@ int user_exec(const char *path)
 	if (ret < 0)
 		goto fail;
 
-	stack = USER_STACK_TOP - 8 * sizeof(u64);
+	stack = 0;
+	user_start = 0;
 	for (i = 0; i < ELF_STACK_PAGES; i++) {
 		u64 virt = USER_STACK_BASE + (u64)i * PAGE_SIZE;
 
@@ -866,17 +957,24 @@ int user_exec(const char *path)
 			goto fail;
 		}
 	}
-	{
-		const u64 initial_stack[] = {
-			0, 0, 0, 6, PAGE_SIZE, 0, 0,
-		};
-
-		if (image_copy_to(image, stack, initial_stack,
-				  sizeof(initial_stack)) < 0) {
-			ret = -EFAULT;
-			goto fail;
-		}
+	stack_image = kzalloc(ELF_STACK_BYTES);
+	if (!stack_image) {
+		ret = -ENOMEM;
+		goto fail;
 	}
+	ret = build_user_start(stack_image, path, argc, argv, cred,
+			       &stack, &user_start);
+	if (ret < 0) {
+		kfree(stack_image);
+		stack_image = 0;
+		goto fail;
+	}
+	ret = image_copy_to(image, USER_STACK_BASE, stack_image,
+			    ELF_STACK_BYTES);
+	kfree(stack_image);
+	stack_image = 0;
+	if (ret < 0)
+		goto fail;
 	ret = protect_image(image, objects, object_count);
 	if (ret < 0)
 		goto fail;
@@ -898,7 +996,7 @@ int user_exec(const char *path)
 	objects = NULL;
 	object_count = 0;
 
-	task = task_create_user(image->space, entry, stack,
+	task = task_create_user(image->space, entry, stack, user_start,
 				0, 0, image, cred, exec_image_release,
 				task_name);
 	if (!task) {
@@ -921,4 +1019,35 @@ fail:
 	kfree(image);
 	printk("exec: %s rejected or could not be loaded (%d)\n", path, ret);
 	return ret;
+}
+
+u64 user_mem_alloc(u64 size)
+{
+	struct task *task = task_current();
+	struct exec_image *image;
+	u64 start;
+	u64 end;
+	u64 page;
+
+	if (!task || task->release != exec_image_release)
+		return (u64)-ENOSYS;
+	image = task->user_data;
+	if (!image)
+		return (u64)-ENOSYS;
+
+	if (!image->heap_end)
+		image->heap_end = USER_HEAP_BASE;
+	start = (image->heap_end + 15) & ~15ULL;
+	if (start < image->heap_end || start > USER_HEAP_END ||
+	    size > USER_HEAP_END - start)
+		return (u64)-ENOMEM;
+	end = start + size;
+	for (page = start & PAGE_MASK; page < end; page += PAGE_SIZE) {
+		if (rust_vmm_translate(image->space, page))
+			continue;
+		if (image_map_page(image, page, 0) < 0)
+			return (u64)-ENOMEM;
+	}
+	image->heap_end = end;
+	return start;
 }

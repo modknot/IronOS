@@ -290,9 +290,40 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 
 void cmd_run(int argc, char **argv)
 {
-	if (argc != 2) {
-		printk("usage: run <executable>\n");
+	static const char prefix[] = "/iron/apps/";
+	char path[PATH_MAX];
+	size_t length;
+	size_t i;
+	int has_slash = 0;
+	int ret;
+
+	if (argc < 2) {
+		printk("usage: run <program> [args...]\n");
 		return;
 	}
-	(void)user_exec(argv[1]);
+	for (i = 0; argv[1][i]; i++) {
+		if (argv[1][i] == '/') {
+			has_slash = 1;
+			break;
+		}
+	}
+	if (has_slash) {
+		length = strlen(argv[1]);
+		if (length >= sizeof(path)) {
+			printk("run: path too long\n");
+			return;
+		}
+		memcpy(path, argv[1], length + 1);
+	} else {
+		length = strlen(argv[1]);
+		if (sizeof(prefix) - 1 + length >= sizeof(path)) {
+			printk("run: name too long\n");
+			return;
+		}
+		memcpy(path, prefix, sizeof(prefix) - 1);
+		memcpy(path + sizeof(prefix) - 1, argv[1], length + 1);
+	}
+	ret = user_exec(path, argc - 1, argv + 1);
+	if (ret < 0)
+		printk("run: cannot start %s (%d)\n", path, ret);
 }

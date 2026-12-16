@@ -8,6 +8,15 @@
 #define TASK_NAME_LEN 16
 #define TASK_SLICE_TICKS 10
 #define TASK_FLAG_USER 1
+#define TASK_FILE_MAX 8
+
+struct inode;
+
+struct task_file {
+	struct inode *inode;
+	u32 flags;
+	u64 pos;
+};
 
 enum task_state {
 	TASK_RUNNING = 0,
@@ -29,6 +38,7 @@ struct task {
 	u64 cr3;		/* user page table, 0 for a kernel task */
 	u64 user_entry;
 	u64 user_stack;
+	u64 user_arg;
 	u64 user_code_phys;
 	u64 user_stack_phys;
 	void *user_data;
@@ -39,12 +49,13 @@ struct task {
 	struct task *next;	/* ready queue link */
 	struct task *all_next;	/* global task list link */
 	int stack_slot;		/* static kernel stack pool slot, -1 for the boot task */
-	char *io_buf;		/* per-task syscall write buffer */
+	char *io_buf;		/* per-task syscall I/O buffer */
+	struct task_file files[TASK_FILE_MAX];
 };
 
 void sched_init(void);
 struct task *task_create(void (*fn)(void), const char *name);
-struct task *task_create_user(u64 cr3, u64 entry, u64 stack,
+struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 			      u64 code_phys, u64 stack_phys,
 			      void *user_data,
 			      const struct security_cred *cred,

@@ -11,9 +11,13 @@
 #define USER_STACK_BASE (USER_CODE_BASE + USER_MODULE_SPAN * USER_MODULE_MAX)
 #define USER_STACK_PAGES 4
 #define USER_STACK_TOP  (USER_STACK_BASE + USER_STACK_PAGES * 0x1000ULL)
-#define USER_REGION_END (USER_STACK_TOP)
+#define USER_HEAP_BASE  USER_STACK_TOP
+#define USER_HEAP_PAGES 64
+#define USER_HEAP_END   (USER_HEAP_BASE + USER_HEAP_PAGES * 0x1000ULL)
+#define USER_REGION_END (USER_HEAP_END)
 
 int user_spawn(void);
-int user_exec(const char *path);
+int user_exec(const char *path, int argc, char **argv);
+u64 user_mem_alloc(u64 size);
 
 #endif /* _IRONOS_PROC_H */

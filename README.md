@@ -119,6 +119,7 @@ install /iron/work/demo.apc app
 pkg install /iron/work/demo.mexi
 pkg list
 run /iron/apps/demo.apc
+run demo.apc arg1 arg2
 pkg remove app demo.apc
 ```
 
@@ -173,8 +174,13 @@ and installation are separate commands, and fetching never executes a package.
 Applications (`.apc`) must be x86-64 ELF64 `ET_DYN` images built for the IronOS
 syscall ABI in [`include/ironos/syscall.h`](include/ironos/syscall.h). Syscalls
 enter through `int $0x80` with the call number in `rax` and arguments in `rdi`,
-`rsi`, `rdx`; the only calls are `IRONOS_SYS_EXIT`, `IRONOS_SYS_WRITE`,
-`IRONOS_SYS_GETPID` and `IRONOS_SYS_SLEEP`. A small no-libc application can be
+`rsi`, `rdx`. The call table is `IRONOS_SYS_EXIT` (0), `WRITE` (1), `GETPID`
+(2), `SLEEP` (3), `TIME` (4), `UPTIME` (5), `MEM_ALLOC` (6), `FILE_OPEN` (7),
+`FILE_READ` (8), `FILE_WRITE` (9) and `FILE_CLOSE` (10). Calls 4-10 return a
+negative errno number on failure; `FILE_*` handles are per-task and at most
+eight can be open, and file data crosses the syscall boundary in 4096-byte
+chunks. `MEM_ALLOC` carves pages from a fixed 64-page user heap above the
+stack and is released with the process. A small no-libc application can be
 built with a Zig toolchain emitting freestanding x86-64 ELF objects:
 
 ```
@@ -190,16 +196,22 @@ zig ld.lld -shared --hash-style=sysv -e _start \
 
 The loader maps `PT_LOAD` segments, supports SysV ELF hashes and a limited set
 of x86-64 RELA relocations, resolves `DT_NEEDED` libraries from `/iron/libs`,
-and executes `ET_DYN` images only; `PT_INTERP` is rejected. Programs start with
-an empty initial stack and a minimal auxiliary vector (`AT_PAGESZ`, `AT_NULL`).
-ELF files are no longer rejected based on a fixed byte size; available memory,
-mapped-page capacity, and supported ELF features still constrain executable
-loading.
+and executes `ET_DYN` images only; `PT_INTERP` is rejected. Programs receive a
+pointer to `struct ironos_start` (see
+[`include/ironos/start.h`](include/ironos/start.h)) in `rdi`. The block carries
+the magic `IRONSTAR`, version, uid/gid, page size, argument count, heap page
+limit, the resolved `execfn` path and an argv array terminated by NULL; every
+string lives on the program's initial stack above the block. `run <program>
+[args...]` searches `/iron/apps` when the name has no slash, and passes the
+remaining words as argv[0..]. ELF files are no longer rejected based on a fixed
+byte size; available memory, mapped-page capacity, and supported ELF features
+still constrain executable loading.
 
 ## CI
 
-`.github/workflows/build.yml` builds and boots the image on every push. It needs
-no local QEMU, EDK2 firmware or toolchain:
+`.github/workflows/build.yml` runs the host tests (`make test`: Ed25519 plus
+the ext2/ramfs/auth/pkgdb suite) and then builds and boots the image on every
+push. It needs no local QEMU, EDK2 firmware or toolchain:
 
 - **uefi** — `make uefi`, uploads `BOOTX64.EFI` and `SETUP.EFI`, then rebuilds
   with `-DIRONOS_CI_AUTOTERM` (terminal opens on boot), boots the staged ESP
@@ -398,19 +410,23 @@ the TSS descriptor.
 
 The syscall gate is vector 0x80, a DPL 3 interrupt gate pointing at
 `isr80`. `kernel/syscall.c` switches on `rax`: 0 exits, 1 writes a user
-buffer through `printk` after a range check, 2 returns the pid.
+buffer through `printk` after a range check, 2 returns the pid, 3 sleeps,
+4 reads the RTC, 5 returns uptime milliseconds, 6 allocates from the per-process
+heap, and 7-10 operate on per-task file handles.
 
-`kernel/proc/user.c` builds an address space with `rust_vmm_create`,
-identity maps the low 16 GiB in 2 MiB pages for the kernel, takes one page
-for the program image and one for the stack, maps them at 0x8000000000 with
-user permissions, then hands the whole thing to `task_create_user()`.
-`task_start` sets `TSS.rsp0` from the task's kernel stack and enters ring 3
-through `user_enter_task()`. `user/user_prog.S` does three `int 0x80`
-writes and exits.
+`kernel/proc/elf.c` builds an address space with `rust_vmm_create`,
+identity maps the low 1 GiB in 2 MiB pages for the kernel, loads the `.apc` and
+its `/iron/libs` dependencies, maps the user stack and builds the `IRONSTAR`
+startup block and argv strings on it, then hands the whole thing to
+`task_create_user()`. `task_start` sets `TSS.rsp0` from the task's kernel stack
+and enters ring 3 through `user_enter_task()`, which clears every register
+except `rdi` (the startup block pointer) before `iretq`.
+`kernel/proc/user.c` does the older single-page in-kernel program path.
+`user/user_prog.S` does three `int 0x80` writes and exits.
 
 `isr_common` still saves the incoming CR3 and switches to the kernel table
 for exceptions and IRQs, because xHCI and AHCI MMIO live far above the
-16 GiB identity range of a user table. The syscall gate is exempt and keeps
+1 GiB identity range of a user table. The syscall gate is exempt and keeps
 the user table so `write` can read user buffers, and `iretq` restores
 whichever CR3 was saved. Leaving ring 3 is no longer a return path at all:
 `SYS_EXIT` marks the task dead and the next `schedule()` reaps it, address
