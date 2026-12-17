@@ -210,7 +210,9 @@ guest_cmd 'persist' 'persist: fat32 mounted, wal ready' 20
 guest_cmd "pkg fetch http://10.0.2.2:8010/sysprobe.mexi $sha" 'downloaded and SHA-256 verified' 90
 guest_cmd 'chmod 0755 /iron/work/sysprobe.mexi' 'ironos:/ #' 20
 guest_cmd 'run /iron/work/sysprobe.mexi' 'sysprobe: PASS' 40
-expect "sysprobe: child ok" 20
+if [[ "$buf" != *"sysprobe: child ok"* ]]; then
+	expect "sysprobe: child ok" 20
+fi
 echo "guest: ok sysprobe child"
 guest_cmd 'echo app /iron/work/sysprobe.mexi > /iron/work/m.manifest' 'ironos:/ #' 20
 guest_cmd 'pkg create sysprobe 1.0 /iron/work/m.manifest /iron/work/probe.mexi' \
