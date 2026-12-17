@@ -45,12 +45,18 @@ int gui_mouse_ready(void)
 void gui_run(void)
 {
 	u64 last_draw = 0;
+	u64 next_beat = 2000;
 
 	shell_begin();
 	last_second = (u32)(get_jiffies() / HZ);
 
 	for (;;) {
 		int c;
+
+		if (get_jiffies() >= next_beat) {
+			next_beat = get_jiffies() + 2000;
+			printk("dbg: gui alive\n");
+		}
 
 		while ((c = keyboard_getc()) >= 0) {
 			/*

@@ -11,6 +11,9 @@
 
 #include "shell.h"
 
+unsigned long irq_save_flags(void);
+void irq_restore_flags(unsigned long flags);
+
 static int package_name_valid(const char *name)
 {
 	size_t i;
@@ -392,7 +395,13 @@ void cmd_run(int argc, char **argv)
 			printk("run: cannot start %s (%d)\n", path, ret);
 			return;
 		}
-		if (task_wait_child((u32)ret, &code) > 0)
+		if (task_wait_child((u32)ret, &code) > 0) {
+			unsigned long wait_flags = irq_save_flags();
+
+			printk("dbg: wait done if=%u\n",
+			       (unsigned int)((wait_flags >> 9) & 1));
+			irq_restore_flags(wait_flags);
 			printk("run: %s exited with code %u\n", argv[1], code);
+		}
 	}
 }
