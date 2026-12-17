@@ -86,6 +86,17 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		fat_buf[i] = (char)('a' + (i % 26));
 
 	put_text("crash: writing\n");
+	handle = ironos_file_open(FAT_FILE,
+				  IRONOS_OPEN_WRITE | IRONOS_OPEN_CREATE);
+	if (handle < 0)
+		fail("open fat", handle);
+	if (write_all(handle, fat_buf, FAT_SIZE) < 0)
+		fail("write fat", -1);
+	ret = ironos_file_close(handle);
+	if (ret < 0)
+		fail("close fat", ret);
+
+	put_text("crash: ext2\n");
 	for (;;) {
 		work_buf[0] = (char)('0' + (round % 10));
 		handle = ironos_file_open(WORK_FILE,
@@ -98,17 +109,6 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		ret = ironos_file_close(handle);
 		if (ret < 0)
 			fail("close work", ret);
-
-		handle = ironos_file_open(FAT_FILE,
-					  IRONOS_OPEN_WRITE | IRONOS_OPEN_CREATE);
-		if (handle < 0)
-			fail("open fat", handle);
-		if (write_all(handle, fat_buf, FAT_SIZE) < 0)
-			fail("write fat", -1);
-		ret = ironos_file_close(handle);
-		if (ret < 0)
-			fail("close fat", ret);
-
 		round++;
 	}
 }

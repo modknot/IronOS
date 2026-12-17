@@ -139,13 +139,13 @@ for cycle in 1 2 3; do
 			'downloaded and SHA-256 verified' 90
 		guest_cmd 'chmod 0755 /iron/work/crash.mexi' 'ironos:/ #' 20
 	fi
-	guest_cmd 'run /iron/work/crash.mexi' 'crash: writing' 30
+	guest_cmd 'run /iron/work/crash.mexi' 'crash: ext2' 30
 	if [[ "$buf" == *"crash: FAIL"* ]]; then
 		echo "crash: writer failed in cycle $cycle"
 		printf '%s\n' "$buf" > "$out/serial.log"
 		exit 1
 	fi
-	sleep 0.6
+	sleep "0.$((300 + cycle * 170))"
 	pump
 	kill -9 "$pid" 2>/dev/null || true
 	wait "$pid" 2>/dev/null || true
