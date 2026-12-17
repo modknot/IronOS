@@ -296,16 +296,41 @@ static int build_url(const struct pkgrepo_config *config,
 	return 0;
 }
 
-static int update_one(struct pkgrepo_config *config,
+static int repo_install_package(struct pkgrepo_config *config,
+				struct inode *metadata, const char *name,
+				const char *version, int depth);
+
+static int repo_reverse_conflict(struct pkgdb *db, const char *name,
+				 const char *version)
+{
+	u64 i, j;
+
+	for (i = 0; i < db->count; i++) {
+		const struct pkgdb_package *package = &db->packages[i];
+
+		if (!strcmp(package->name, name))
+			continue;
+		for (j = 0; j < package->dependency_count; j++) {
+			const struct pkgdb_dependency *dep =
+				&package->dependencies[j];
+
+			if (!strcmp(dep->name, name) &&
+			    strcmp(dep->version, version)) {
+				printk("pkg: dependency conflict: %s %s requires %s %s\n",
+				       package->name, package->version,
+				       dep->name, dep->version);
+				return 1;
+			}
+		}
+	}
+	return 0;
+}
+
+static int update_one(struct pkgrepo_config *config, struct inode *metadata,
 		      const struct pkgrepo_entry *entry)
 {
 	struct pkgdb db;
 	struct pkgdb_package *installed;
-	char url[PKGREPO_URL_MAX + PKGREPO_ENTRY_PATH_MAX];
-	char sha256[65];
-	char target[NAME_MAX + sizeof("/iron/work/")];
-	char path[NAME_MAX + 1];
-	const char *slash;
 	int ret;
 
 	ret = pkgdb_load(&db);
@@ -318,23 +343,8 @@ static int update_one(struct pkgrepo_config *config,
 		return 0;
 	}
 	pkgdb_free(&db);
-	slash = strrchr(entry->path, '/');
-	strcpy(path, slash ? slash + 1 : entry->path);
-	if (strlen(path) < 6 || strcmp(path + strlen(path) - 5, ".mexi"))
-		return -EINVAL;
-	snprintf(target, sizeof(target), "/iron/work/repo-%s", path);
-	if (vfs_lookup_path(target, ramfs_root()))
-		(void)vfs_unlink(ramfs_root(), target);
-	ret = build_url(config, entry->path, url, sizeof(url));
-	if (ret < 0)
-		return ret;
-	format_hex(entry->sha256, sizeof(entry->sha256), sha256);
-	ret = pkg_fetch_to(url, sha256, target);
-	if (ret < 0)
-		return ret;
-	ret = mexi_install_file(target);
-	(void)vfs_unlink(ramfs_root(), target);
-	return ret;
+	return repo_install_package(config, metadata, entry->name,
+				    entry->version, 0);
 }
 
 static int ensure_work_dir(void)
@@ -441,6 +451,44 @@ static int repo_install_package(struct pkgrepo_config *config,
 		       version ? " " : "", version ? version : "");
 		return ret;
 	}
+	{
+		struct pkgdb db;
+		struct pkgdb_package *installed;
+
+		if (pkgdb_load(&db) == 0) {
+			installed = pkgdb_find(&db, entry.name);
+			if (installed) {
+				int cmp = version_compare(installed->version,
+							  entry.version);
+
+				if (cmp > 0) {
+					printk("pkg: %s %s is newer than %s; "
+					       "refusing downgrade\n",
+					       entry.name, installed->version,
+					       entry.version);
+					pkgdb_free(&db);
+					return -EINVAL;
+				}
+				if (cmp == 0 && repo_reverse_conflict(&db,
+						entry.name, entry.version)) {
+					pkgdb_free(&db);
+					return -EBUSY;
+				}
+				if (cmp == 0) {
+					printk("pkg: %s %s already installed\n",
+					       entry.name, entry.version);
+					pkgdb_free(&db);
+					return 0;
+				}
+				if (repo_reverse_conflict(&db, entry.name,
+							  entry.version)) {
+					pkgdb_free(&db);
+					return -EBUSY;
+				}
+			}
+			pkgdb_free(&db);
+		}
+	}
 	ret = ensure_work_dir();
 	if (ret < 0)
 		return ret;
@@ -463,9 +511,23 @@ static int repo_install_package(struct pkgrepo_config *config,
 
 		if (pkgdb_load(&db) == 0) {
 			installed = pkgdb_find(&db, info.dependencies[i].name);
-			if (installed && !strcmp(installed->version,
-						 info.dependencies[i].version))
-				satisfied = 1;
+			if (installed) {
+				int cmp = version_compare(installed->version,
+							  info.dependencies[i].version);
+
+				if (cmp > 0) {
+					printk("pkg: dependency conflict: %s %s "
+					       "required, %s installed\n",
+					       info.dependencies[i].name,
+					       info.dependencies[i].version,
+					       installed->version);
+					pkgdb_free(&db);
+					(void)vfs_unlink(ramfs_root(), target);
+					return -EINVAL;
+				}
+				if (cmp == 0)
+					satisfied = 1;
+			}
 			pkgdb_free(&db);
 		}
 		if (satisfied)
@@ -490,6 +552,7 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 	struct pkgrepo_metadata_header header;
 	u64 count;
 	u64 i;
+	int failed = 0;
 	int ret;
 
 	(void)cwd;
@@ -559,13 +622,15 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 		ret = metadata_entry(metadata, i, &entry);
 		if (ret < 0)
 			break;
-		ret = update_one(&config, &entry);
-		if (ret < 0)
+		ret = update_one(&config, metadata, &entry);
+		if (ret < 0) {
+			failed = 1;
 			printk("pkg: update %s %s failed (%d)\n",
 			       entry.name, entry.version, ret);
+		}
 	}
-	if (ret < 0)
-		printk("pkg: repository update incomplete (%d)\n", ret);
+	if (failed)
+		printk("pkg: repository update incomplete\n");
 	else
 		printk("pkg: repository update complete (%llu entries)\n",
 		       (unsigned long long)count);

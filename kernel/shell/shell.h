@@ -62,6 +62,8 @@ void cmd_persist(void);
 void cmd_log(void);
 void cmd_pdata(int argc, char **argv);
 void cmd_bootinfo(void);
+void cmd_boottime(void);
+void cmd_hw(void);
 void cmd_user(int argc, char **argv);
 void cmd_ps(void);
 void cmd_hda(void);

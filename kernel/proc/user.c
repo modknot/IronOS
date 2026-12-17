@@ -113,7 +113,8 @@ int user_spawn(void)
 	t = task_create_user(space, USER_CODE_BASE, USER_STACK_TOP, 0,
 			     code_phys, stack_phys, NULL,
 			     NULL,
-			     user_task_release, "user");
+			     user_task_release, "user",
+				     TASK_PARENT_NONE);
 	if (!t) {
 		irq_restore_flags(flags);
 		destroy_user(space, code_phys, stack_phys);

@@ -93,6 +93,89 @@ static int copy_user_path(u64 addr, char *dst, size_t size)
 	return -ENAMETOOLONG;
 }
 
+/*
+ * Resolve a user path against task->cwd and collapse "." / ".." / repeated
+ * slashes lexically.  VFS path walks take absolute paths.
+ */
+static int normalize_path(const struct task *task, const char *in, char *out,
+			  size_t size)
+{
+	size_t olen = 0;
+	size_t stack[64];
+	unsigned int depth = 0;
+	const char *p;
+
+	if (!in[0] || size < 2)
+		return !in[0] ? -EINVAL : -ENAMETOOLONG;
+	if (in[0] == '/') {
+		out[0] = '/';
+		out[1] = '\0';
+		olen = 1;
+		p = in;
+	} else {
+		size_t clen = strlen(task->cwd);
+
+		if (!clen || task->cwd[0] != '/' || clen >= size)
+			return -ENAMETOOLONG;
+		memcpy(out, task->cwd, clen + 1);
+		olen = clen;
+		p = in;
+	}
+
+	while (*p) {
+		const char *s;
+		size_t len, need;
+
+		while (*p == '/')
+			p++;
+		if (!*p)
+			break;
+		s = p;
+		while (*p && *p != '/')
+			p++;
+		len = (size_t)(p - s);
+		if (len == 1 && s[0] == '.')
+			continue;
+		if (len == 2 && s[0] == '.' && s[1] == '.') {
+			if (depth) {
+				olen = stack[--depth];
+				out[olen] = '\0';
+			}
+			continue;
+		}
+		if (len > NAME_MAX)
+			return -ENAMETOOLONG;
+		need = olen + (olen > 1 ? 1 : 0) + len + 1;
+		if (need > size || depth >= 64)
+			return -ENAMETOOLONG;
+		if (olen > 1)
+			out[olen++] = '/';
+		stack[depth++] = olen;
+		memcpy(out + olen, s, len);
+		olen += len;
+		out[olen] = '\0';
+	}
+	if (olen > 1 && out[olen - 1] == '/')
+		out[--olen] = '\0';
+	if (!olen) {
+		out[0] = '/';
+		out[1] = '\0';
+	}
+	return 0;
+}
+
+static int copy_normalized_path(struct task *task, u64 addr, char *out,
+				size_t size)
+{
+	char raw[PATH_MAX];
+	int ret;
+
+	ret = copy_user_path(addr, raw, sizeof(raw));
+	if (ret < 0)
+		return ret;
+	return normalize_path(task, raw, out, size);
+}
+
 static long sys_time(u64 addr)
 {
 	struct rtc_time now;
@@ -138,11 +221,9 @@ static long sys_file_open(struct task *task, u64 addr, u64 flags)
 		flags |= OPEN_READ;
 	if ((flags & OPEN_TRUNC) && !(flags & OPEN_WRITE))
 		return -EINVAL;
-	ret = copy_user_path(addr, path, sizeof(path));
+	ret = copy_normalized_path(task, addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	if (path[0] != '/')
-		return -EINVAL;
 
 	write_cr3(kernel_cr3_save);
 	inode = vfs_lookup_path(path, ramfs_root());
@@ -319,13 +400,13 @@ static long sys_file_seek(struct task *task, u64 handle, s64 offset,
 	return (long)target;
 }
 
-static long sys_mkdir(u64 addr)
+static long sys_mkdir(struct task *task, u64 addr)
 {
 	char path[PATH_MAX];
 	u64 cr3 = read_cr3();
 	int ret;
 
-	ret = copy_user_path(addr, path, sizeof(path));
+	ret = copy_normalized_path(task, addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
 	write_cr3(kernel_cr3_save);
@@ -334,13 +415,13 @@ static long sys_mkdir(u64 addr)
 	return ret;
 }
 
-static long sys_unlink(u64 addr)
+static long sys_unlink(struct task *task, u64 addr)
 {
 	char path[PATH_MAX];
 	u64 cr3 = read_cr3();
 	int ret;
 
-	ret = copy_user_path(addr, path, sizeof(path));
+	ret = copy_normalized_path(task, addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
 	write_cr3(kernel_cr3_save);
@@ -349,7 +430,7 @@ static long sys_unlink(u64 addr)
 	return ret;
 }
 
-static long sys_stat(u64 addr, u64 out_addr)
+static long sys_stat(struct task *task, u64 addr, u64 out_addr)
 {
 	struct user_stat_block block;
 	struct inode *inode;
@@ -357,7 +438,7 @@ static long sys_stat(u64 addr, u64 out_addr)
 	u64 cr3 = read_cr3();
 	int ret;
 
-	ret = copy_user_path(addr, path, sizeof(path));
+	ret = copy_normalized_path(task, addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
 	write_cr3(kernel_cr3_save);
@@ -403,7 +484,8 @@ static int readdir_collect(const char *name, void *arg)
 	return 0;
 }
 
-static long sys_readdir(u64 path_addr, u64 index, u64 name_addr, u64 size)
+static long sys_readdir(struct task *task, u64 path_addr, u64 index,
+			u64 name_addr, u64 size)
 {
 	char path[PATH_MAX];
 	char name[NAME_MAX + 1];
@@ -415,7 +497,7 @@ static long sys_readdir(u64 path_addr, u64 index, u64 name_addr, u64 size)
 
 	if (!size || size > NAME_MAX + 1)
 		return -EINVAL;
-	ret = copy_user_path(path_addr, path, sizeof(path));
+	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
 	write_cr3(kernel_cr3_save);
@@ -445,10 +527,122 @@ static long sys_readdir(u64 path_addr, u64 index, u64 name_addr, u64 size)
 	return 1;
 }
 
+static long sys_chdir(struct task *task, u64 addr)
+{
+	char path[PATH_MAX];
+	struct inode *inode;
+	u64 cr3 = read_cr3();
+	int ret;
+
+	ret = copy_normalized_path(task, addr, path, sizeof(path));
+	if (ret < 0)
+		return ret;
+	write_cr3(kernel_cr3_save);
+	inode = vfs_lookup_path(path, ramfs_root());
+	write_cr3(cr3);
+	if (!inode)
+		return -ENOENT;
+	if (!S_ISDIR(inode->mode))
+		return -ENOTDIR;
+	strcpy(task->cwd, path);
+	return 0;
+}
+
+static long sys_getcwd(struct task *task, u64 addr, u64 size)
+{
+	u64 cr3 = read_cr3();
+	size_t len = strlen(task->cwd) + 1;
+
+	if (size < len)
+		return -ENAMETOOLONG;
+	if (!user_range_mapped(cr3, addr, len))
+		return -EFAULT;
+	memcpy((void *)(uintptr_t)addr, task->cwd, len);
+	return (long)len;
+}
+
+static long sys_rename(struct task *task, u64 old_addr, u64 new_addr)
+{
+	char oldpath[PATH_MAX];
+	char newpath[PATH_MAX];
+	u64 cr3 = read_cr3();
+	int ret;
+
+	ret = copy_normalized_path(task, old_addr, oldpath, sizeof(oldpath));
+	if (ret < 0)
+		return ret;
+	ret = copy_normalized_path(task, new_addr, newpath, sizeof(newpath));
+	if (ret < 0)
+		return ret;
+	write_cr3(kernel_cr3_save);
+	ret = vfs_rename(ramfs_root(), oldpath, newpath);
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_redirect(struct task *task, u64 path_addr, u64 flags)
+{
+	char path[PATH_MAX];
+	struct inode *inode;
+	u64 cr3 = read_cr3();
+	int ret;
+
+	if (!path_addr) {
+		task->out_inode = 0;
+		task->out_pos = 0;
+		return 0;
+	}
+	if (flags & ~(u64)(OPEN_WRITE | OPEN_CREATE | OPEN_TRUNC))
+		return -EINVAL;
+	if (!(flags & OPEN_WRITE))
+		return -EINVAL;
+	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
+	if (ret < 0)
+		return ret;
+	write_cr3(kernel_cr3_save);
+	inode = vfs_lookup_path(path, ramfs_root());
+	if (inode) {
+		if (!S_ISREG(inode->mode)) {
+			ret = S_ISDIR(inode->mode) ? -EISDIR : -EINVAL;
+			goto out;
+		}
+		if (security_inode_permission(inode, MAY_WRITE) < 0) {
+			ret = -EACCES;
+			goto out;
+		}
+		if (flags & OPEN_TRUNC) {
+			ret = vfs_truncate(inode, 0);
+			if (ret < 0)
+				goto out;
+		}
+	} else {
+		if (!(flags & OPEN_CREATE)) {
+			ret = -ENOENT;
+			goto out;
+		}
+		inode = vfs_create_file(ramfs_root(), path);
+		if (!inode) {
+			ret = -EACCES;
+			goto out;
+		}
+		if (security_inode_permission(inode, MAY_WRITE) < 0) {
+			ret = -EACCES;
+			goto out;
+		}
+	}
+	task->out_inode = inode;
+	task->out_pos = (flags & OPEN_TRUNC) ? 0 : inode->size;
+	ret = 0;
+
+out:
+	write_cr3(cr3);
+	return ret;
+}
+
 #define SPAWN_ARG_MAX 16
 #define SPAWN_ARG_LEN 128
 
-static long sys_spawn(u64 path_addr, u64 argv_addr)
+static long sys_spawn(struct task *task, u64 path_addr, u64 argv_addr)
 {
 	char path[PATH_MAX];
 	char args[SPAWN_ARG_MAX][SPAWN_ARG_LEN];
@@ -457,7 +651,7 @@ static long sys_spawn(u64 path_addr, u64 argv_addr)
 	int argc = 0;
 	int ret;
 
-	ret = copy_user_path(path_addr, path, sizeof(path));
+	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
 	if (!path[0])
@@ -486,7 +680,7 @@ static long sys_spawn(u64 path_addr, u64 argv_addr)
 	argv[argc] = 0;
 
 	write_cr3(kernel_cr3_save);
-	ret = user_exec(path, argc, argv);
+	ret = user_exec_waited(path, argc, argv, task->pid);
 	write_cr3(cr3);
 	return ret;
 }
@@ -502,7 +696,7 @@ void do_syscall(struct pt_regs *regs)
 
 	switch (regs->rax) {
 	case SYS_EXIT:
-		task_exit();
+		task_exit_code((u32)regs->rdi);
 		return;
 
 	case SYS_WRITE: {
@@ -525,6 +719,22 @@ void do_syscall(struct pt_regs *regs)
 
 		for (i = 0; i < len; i++)
 			kbuf[i] = buf[i];
+
+		if (task->out_inode) {
+			long n;
+
+			write_cr3(kernel_cr3_save);
+			n = (long)vfs_write(task->out_inode, kbuf,
+					    (size_t)len, task->out_pos);
+			write_cr3(user_cr3);
+			if (n < 0) {
+				regs->rax = (u64)n;
+				return;
+			}
+			task->out_pos += (u64)n;
+			regs->rax = (u64)n;
+			return;
+		}
 
 		/*
 		 * The user table does not map the framebuffer.  printk draws to
@@ -585,24 +795,60 @@ void do_syscall(struct pt_regs *regs)
 		return;
 
 	case SYS_UNLINK:
-		regs->rax = (u64)sys_unlink(regs->rdi);
+		regs->rax = (u64)sys_unlink(task, regs->rdi);
 		return;
 
 	case SYS_MKDIR:
-		regs->rax = (u64)sys_mkdir(regs->rdi);
+		regs->rax = (u64)sys_mkdir(task, regs->rdi);
 		return;
 
 	case SYS_STAT:
-		regs->rax = (u64)sys_stat(regs->rdi, regs->rsi);
+		regs->rax = (u64)sys_stat(task, regs->rdi, regs->rsi);
 		return;
 
 	case SYS_READDIR:
-		regs->rax = (u64)sys_readdir(regs->rdi, regs->rsi, regs->rdx,
-					     regs->r10);
+		regs->rax = (u64)sys_readdir(task, regs->rdi, regs->rsi,
+					     regs->rdx, regs->r10);
 		return;
 
 	case SYS_SPAWN:
-		regs->rax = (u64)sys_spawn(regs->rdi, regs->rsi);
+		regs->rax = (u64)sys_spawn(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_CHDIR:
+		regs->rax = (u64)sys_chdir(task, regs->rdi);
+		return;
+
+	case SYS_GETCWD:
+		regs->rax = (u64)sys_getcwd(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_RENAME:
+		regs->rax = (u64)sys_rename(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_WAIT: {
+		u32 code = 0;
+		long pid = task_wait_child((u32)regs->rdi, &code);
+		u64 cr3 = read_cr3();
+
+		if (pid < 0) {
+			regs->rax = (u64)pid;
+			return;
+		}
+		if (regs->rsi) {
+			if (!user_range_mapped(cr3, regs->rsi, sizeof(code)))
+				pid = -EFAULT;
+			else
+				memcpy((void *)(uintptr_t)regs->rsi, &code,
+				       sizeof(code));
+		}
+		regs->rax = (u64)pid;
+		return;
+	}
+
+	case SYS_REDIRECT:
+		regs->rax = (u64)sys_redirect(task, regs->rdi, regs->rsi);
 		return;
 
 	default:

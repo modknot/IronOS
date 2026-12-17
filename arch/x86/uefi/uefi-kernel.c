@@ -2,6 +2,7 @@
 
 #include <asm/io.h>
 #include <kernel/block.h>
+#include <kernel/boottime.h>
 #include <kernel/console.h>
 #include <kernel/fat32.h>
 #include <kernel/ext2.h>
@@ -54,18 +55,22 @@ void uefi_kernel_main(void)
 
 	setup_arch();
 	timer_init();
+	boot_stage("timer");
 	keyboard_init();
 	ps2_mouse_init();
 	usb_probe();
 	xhci_init();
 	xhci_irq_setup();
+	boot_stage("input");
 	block_init();
 	part_scan();
 	part_print();
+	boot_stage("storage-scan");
 	fat32_mount();
 	fat32_vfs_init();
 	ext2_mount_all();
 	persist_log_init();
+	boot_stage("filesystems");
 	printk("persist: boot log append=%d\n",
 	       persist_log_write("kernel boot, wal generation %u recovered %u",
 				 (unsigned int)ext2_wal_generation(),
@@ -73,6 +78,7 @@ void uefi_kernel_main(void)
 	ntfs_mount_all();
 	net_init();
 	hda_init();
+	boot_stage("net-hda");
 
 	printk("total memory: %llu MiB, free: %llu KiB\n",
 	       (unsigned long long)(total_memory_bytes() >> 20),
@@ -87,10 +93,12 @@ void uefi_kernel_main(void)
 	printk("%s\n", rustbuf);
 
 	printk("boot self-test: OK\n");
+	boot_stage("selftests");
 
 	sched_init();
 	security_init();
 	shell_init();
+	boot_stage("sched-shell");
 
 	if (gfx_init((u64)(uintptr_t)fb_ptr, fb_width, fb_height,
 		     fb_stride, fb_fmt) < 0)
@@ -99,6 +107,9 @@ void uefi_kernel_main(void)
 	gui_settings_load();
 	persist_log_write("desktop initialised, settings from disk");
 	persist_boot_mark();
+	boot_stage("desktop");
+	printk("boot: desktop ready at %llu ms\n",
+	       (unsigned long long)boot_elapsed_ms());
 
 	sti();
 #ifdef IRONOS_CI_AUTOTERM

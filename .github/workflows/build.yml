@@ -41,6 +41,7 @@ jobs:
           name: ironos-uefi
           path: |
             build/uefi/BOOTX64.EFI
+            build/uefi/BOOTMGR.EFI
             build/uefi/SETUP.EFI
             build/uefi/esp/EFI/BOOT/BOOTX64.EFI
           if-no-files-found: error
@@ -51,6 +52,12 @@ jobs:
       - name: Install with boot volume and guest selftest
         run: bash scripts/ci-install.sh
 
+      - name: Signed repository end-to-end
+        run: bash scripts/ci-repo.sh
+
+      - name: Power-loss consistency regression
+        run: bash scripts/ci-crash.sh
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -60,6 +67,9 @@ jobs:
             build/iso/boot-serial.log
             build/ci-install/install-serial.log
             build/ci-install/guest-serial.log
+            build/ci-repo/guest-serial.log
+            build/ci-crash/serial.log
+            build/ci-crash/boot*.log
           if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4
@@ -90,27 +100,76 @@ jobs:
     needs: [uefi]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: ironos-iso
           path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ironos-uefi
+          path: dist/uefi
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ironos-test
+          path: dist/test
+        continue-on-error: true
+
+      - name: Assemble bundle
+        run: |
+          mkdir -p bundle/EFI/BOOT
+          cp dist/IronOS.iso bundle/IronOS.iso
+          cp dist/uefi/BOOTX64.EFI bundle/EFI/BOOT/BOOTX64.EFI
+          cp dist/uefi/SETUP.EFI bundle/SETUP.EFI
+          cp dist/uefi/BOOTMGR.EFI bundle/BOOTMGR.EFI
+          cp dist/test/desktop.png bundle/desktop.png 2>/dev/null || true
+          cp LICENSE bundle/LICENSE 2>/dev/null || true
+          printf '%s\n' \
+            "IronOS release bundle." \
+            "" \
+            "IronOS.iso               bootable UEFI ISO with installer and desktop" \
+            "EFI/BOOT/BOOTX64.EFI     kernel booted from a FAT32 partition or stick" \
+            "BOOTMGR.EFI              installed-disk boot manager" \
+            "SETUP.EFI                installer / setup payload" \
+            "desktop.png              screenshot from the CI run" \
+            "" \
+            "QEMU, UEFI firmware and the toolchain are not bundled." \
+            > bundle/README.txt
+          (cd bundle && zip -r "$GITHUB_WORKSPACE/IronOS-bundle-${GITHUB_RUN_NUMBER}.zip" .)
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="iso-${GITHUB_RUN_NUMBER}"
+          bundle="IronOS-bundle-${GITHUB_RUN_NUMBER}.zip"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/IronOS.iso --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$tag" dist/IronOS.iso "$bundle" --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$tag" --latest --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" dist/IronOS.iso \
+            gh release create "$tag" dist/IronOS.iso "$bundle" \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "IronOS ISO ${GITHUB_RUN_NUMBER}" \
-              --notes "UEFI ISO built from ${GITHUB_SHA}." \
+              --notes "UEFI ISO and release bundle built from ${GITHUB_SHA}." \
               --latest
           fi
+
+      - name: Remove obsolete IronOS-c.zip assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for rel in $(gh release list --limit 100 --json tagName \
+              -q '.[].tagName' --repo "$GITHUB_REPOSITORY"); do
+            ids=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$rel" \
+              --jq '.assets[] | select(.name == "IronOS-c.zip") | .id' 2>/dev/null || true)
+            for id in $ids; do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id" || true
+            done
+          done
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -128,6 +187,7 @@ jobs:
           tag="${{ github.ref_name }}"
           mkdir -p pkg/esp/EFI/BOOT
           cp artifacts/ironos-uefi/BOOTX64.EFI pkg/esp/EFI/BOOT/
+          cp artifacts/ironos-uefi/BOOTMGR.EFI pkg/
           cp artifacts/ironos-uefi/SETUP.EFI pkg/
           cp artifacts/ironos-iso/IronOS.iso pkg/
           cp artifacts/ironos-test/desktop.png pkg/ 2>/dev/null || true
@@ -136,7 +196,9 @@ jobs:
             "IronOS UEFI image." \
             "" \
             "esp/EFI/BOOT/BOOTX64.EFI  boot this from a FAT32 partition or stick" \
+            "BOOTMGR.EFI               installed-disk boot manager" \
             "SETUP.EFI                 installer / setup payload" \
+            "IronOS.iso                bootable UEFI ISO" \
             "desktop.png               screenshot from the CI run" \
             "" \
             "QEMU, UEFI firmware and the toolchain are not bundled." \

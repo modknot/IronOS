@@ -79,6 +79,7 @@ int vfs_mount_dir(const char *name, struct inode *dir);
 int vfs_mkdir(struct inode *cwd, const char *path);
 struct inode *vfs_create_file(struct inode *cwd, const char *path);
 int vfs_unlink(struct inode *cwd, const char *path);
+int vfs_rename(struct inode *cwd, const char *oldpath, const char *newpath);
 ssize_t vfs_read(struct inode *inode, void *buf, size_t count, u64 pos);
 ssize_t vfs_write(struct inode *inode, const void *buf, size_t count, u64 pos);
 int vfs_truncate(struct inode *inode, u64 size);

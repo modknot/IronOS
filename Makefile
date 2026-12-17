@@ -48,6 +48,7 @@ obj-y := \
 	kernel/printk.o \
 	kernel/panic.o \
 	kernel/time/timer.o \
+	kernel/time/boottime.o \
 	kernel/shell/shell.o \
 	kernel/shell/shell-cmds.o \
 	kernel/shell/shell-fs.o \
@@ -203,6 +204,7 @@ UEFI_C_SRCS := \
 	kernel/printk.c \
 	kernel/panic.c \
 	kernel/time/timer.c \
+	kernel/time/boottime.c \
 	kernel/shell/shell.c \
 	kernel/shell/shell-cmds.c \
 	kernel/shell/shell-fs.c \

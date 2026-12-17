@@ -289,20 +289,26 @@ startup block in `rdi` and clears the other registers. The block is an
 IronOS-owned `struct ironos_start` (magic `IRONSTAR`, see
 `include/ironos/start.h`) placed on the initial stack with `execfn`, argv
 strings and a NULL-terminated argv pointer array; there is no Linux-style
-initial stack frame. `SYS_EXIT` marks the task dead; syscalls return with
-`iretq`. The next `schedule()` reaps the task and releases the address space.
+initial stack frame. `SYS_EXIT` stores the exit code and marks the task dead;
+a task created by `SPAWN` stays waitable until its parent collects it with
+`SYS_WAIT`, otherwise the next `schedule()` reaps it and releases the address
+space.
 
-The syscall table is defined in `include/ironos/syscall.h`: exit, write,
-getpid, sleep, time, uptime, mem_alloc, file open/read/write/close, then
-file seek, unlink, mkdir, stat, readdir and spawn. Four-argument calls pass
-the fourth argument in `r10`; userspace uses `ironos_syscall4()`. File
-handles live in the task struct (sixteen slots); file I/O switches to the
-kernel CR3 around VFS calls and returns negative errno values. `spawn` copies
-the path and up to 16 argv strings into kernel memory, switches to the kernel
-CR3 and starts the program through the ELF loader. The heap lives between
-`USER_STACK_TOP` and `USER_STACK_TOP + 64 pages` and is mapped on demand by
-`SYS_MEM_ALLOC`. `tests/syscall_probe.c` exercises the full table, including
-the parent/child spawn path, from ring 3.
+The syscall table is defined in `include/ironos/syscall.h`: exit (with code),
+write, getpid, sleep, time, uptime, mem_alloc, file open/read/write/close,
+file seek, unlink, mkdir, stat, readdir, spawn, chdir, getcwd, rename, wait
+and redirect. Four-argument calls pass the fourth argument in `r10`;
+userspace uses `ironos_syscall4()`. Paths resolve relative to the task cwd and
+are lexically normalised before VFS lookup; `rename` currently covers ramfs
+only. File handles live in the task struct (sixteen slots); file I/O switches
+to the kernel CR3 around VFS calls and returns negative errno values. `spawn`
+copies the path and up to 16 argv strings into kernel memory, switches to the
+kernel CR3 and starts the program through the ELF loader as a waitable child.
+`redirect` attaches a file inode to the task so later `write` calls append to
+it instead of the console. The heap lives between `USER_STACK_TOP` and
+`USER_STACK_TOP + 64 pages` and is mapped on demand by `SYS_MEM_ALLOC`.
+`tests/syscall_probe.c` exercises the full table, including wait/exit code,
+relative paths, rename, redirect and the parent/child spawn path, from ring 3.
 
 ## Desktop
 

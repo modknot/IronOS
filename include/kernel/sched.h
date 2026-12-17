@@ -2,12 +2,15 @@
 #ifndef _IRONOS_SCHED_H
 #define _IRONOS_SCHED_H
 
+#include <kernel/fs.h>
 #include <kernel/types.h>
 #include <kernel/security.h>
 
 #define TASK_NAME_LEN 16
 #define TASK_SLICE_TICKS 10
 #define TASK_FLAG_USER 1
+#define TASK_FLAG_WAITABLE 2
+#define TASK_PARENT_NONE 0xffffffffu
 #define TASK_FILE_MAX 16
 
 struct inode;
@@ -31,6 +34,8 @@ struct task {
 	u32 flags;
 	u32 ticks;		/* remaining slice, in timer ticks */
 	u16 umask;
+	u32 parent_pid;
+	u32 exit_code;
 	u64 sleep_until;	/* jiffies deadline when sleeping */
 	u64 kernel_rsp;		/* saved kernel stack pointer */
 	u64 stack_base;		/* allocated stack base, 0 for the boot task */
@@ -50,6 +55,9 @@ struct task {
 	struct task *all_next;	/* global task list link */
 	int stack_slot;		/* static kernel stack pool slot, -1 for the boot task */
 	char *io_buf;		/* per-task syscall I/O buffer */
+	struct inode *out_inode;	/* redirected SYS_WRITE target, NULL for console */
+	u64 out_pos;
+	char cwd[PATH_MAX];
 	struct task_file files[TASK_FILE_MAX];
 };
 
@@ -60,11 +68,13 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 			      void *user_data,
 			      const struct security_cred *cred,
 			      void (*release)(struct task *),
-			      const char *name);
+			      const char *name, u32 parent_pid);
 void schedule(void);
 void task_yield(void);
 void task_sleep_ms(u32 ms);
 void task_exit(void);
+void task_exit_code(u32 code);
+long task_wait_child(u32 pid, u32 *code);
 
 struct task *task_current(void);
 struct task *task_first(void);

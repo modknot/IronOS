@@ -22,6 +22,11 @@
 #define IRONOS_SYS_STAT 14
 #define IRONOS_SYS_READDIR 15
 #define IRONOS_SYS_SPAWN 16
+#define IRONOS_SYS_CHDIR 17
+#define IRONOS_SYS_GETCWD 18
+#define IRONOS_SYS_RENAME 19
+#define IRONOS_SYS_WAIT 20
+#define IRONOS_SYS_REDIRECT 21
 
 #define IRONOS_OPEN_READ 1
 #define IRONOS_OPEN_WRITE 2
@@ -193,11 +198,43 @@ static inline long ironos_spawn(const char *path, char **argv)
 			       (uintptr_t)argv);
 }
 
-static inline __attribute__((noreturn)) void ironos_exit(void)
+static inline long ironos_chdir(const char *path)
 {
-	(void)ironos_syscall0(IRONOS_SYS_EXIT);
+	return ironos_syscall2(IRONOS_SYS_CHDIR, (uintptr_t)path, 0);
+}
+
+static inline long ironos_getcwd(char *buf, size_t size)
+{
+	return ironos_syscall2(IRONOS_SYS_GETCWD, (uintptr_t)buf, size);
+}
+
+static inline long ironos_rename(const char *oldpath, const char *newpath)
+{
+	return ironos_syscall2(IRONOS_SYS_RENAME, (uintptr_t)oldpath,
+			       (uintptr_t)newpath);
+}
+
+static inline long ironos_wait(long pid, unsigned int *code)
+{
+	return ironos_syscall2(IRONOS_SYS_WAIT, (uintptr_t)pid,
+			       (uintptr_t)code);
+}
+
+static inline long ironos_redirect(const char *path, unsigned int flags)
+{
+	return ironos_syscall2(IRONOS_SYS_REDIRECT, (uintptr_t)path, flags);
+}
+
+static inline __attribute__((noreturn)) void ironos_exit_code(int code)
+{
+	(void)ironos_syscall2(IRONOS_SYS_EXIT, (uintptr_t)code, 0);
 	for (;;)
 		__asm__ volatile("hlt");
+}
+
+static inline __attribute__((noreturn)) void ironos_exit(void)
+{
+	ironos_exit_code(0);
 }
 
 #endif /* _IRONOS_USER_SYSCALL_H */

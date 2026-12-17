@@ -32,6 +32,11 @@
 #define SYS_STAT 14
 #define SYS_READDIR 15
 #define SYS_SPAWN 16
+#define SYS_CHDIR 17
+#define SYS_GETCWD 18
+#define SYS_RENAME 19
+#define SYS_WAIT 20
+#define SYS_REDIRECT 21
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

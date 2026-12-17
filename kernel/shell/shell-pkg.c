@@ -382,7 +382,17 @@ void cmd_run(int argc, char **argv)
 		memcpy(path, prefix, sizeof(prefix) - 1);
 		memcpy(path + sizeof(prefix) - 1, argv[1], length + 1);
 	}
-	ret = user_exec(path, argc - 1, argv + 1);
-	if (ret < 0)
-		printk("run: cannot start %s (%d)\n", path, ret);
+	{
+		struct task *self = task_current();
+		u32 parent = self ? self->pid : TASK_PARENT_NONE;
+		u32 code = 0;
+
+		ret = user_exec_waited(path, argc - 1, argv + 1, parent);
+		if (ret < 0) {
+			printk("run: cannot start %s (%d)\n", path, ret);
+			return;
+		}
+		if (task_wait_child((u32)ret, &code) > 0)
+			printk("run: %s exited with code %u\n", argv[1], code);
+	}
 }

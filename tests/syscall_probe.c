@@ -77,7 +77,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		put_text("sysprobe: child ok pid=");
 		put_number(ironos_getpid());
 		put_text("\n");
-		ironos_exit();
+		ironos_exit_code(7);
 	}
 	put_text("sysprobe: begin\n");
 
@@ -132,25 +132,92 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	}
 	REQUIRE(found, 29);
 
-	REQUIRE(ironos_unlink(PROBE_FILE) == 0, 30);
-	REQUIRE(ironos_stat(PROBE_FILE, &info) < 0, 31);
-	REQUIRE(ironos_unlink(PROBE_DIR) == 0, 32);
-	REQUIRE(ironos_stat(PROBE_DIR, &info) < 0, 33);
+	REQUIRE(ironos_chdir("/iron/work") == 0, 30);
+	buffer[0] = 0;
+	result = ironos_getcwd(name, sizeof(name));
+	REQUIRE(result == 11, 31);
+	REQUIRE(texts_equal(name, "/iron/work"), 32);
+	REQUIRE(ironos_chdir("sysprobe") == 0, 33);
+	result = ironos_getcwd(name, sizeof(name));
+	REQUIRE(result == 20, 34);
+	REQUIRE(texts_equal(name, "/iron/work/sysprobe"), 35);
+	REQUIRE(ironos_mkdir("sub") == 0, 36);
+	handle = ironos_file_open("sub/rel.txt",
+				  IRONOS_OPEN_READ | IRONOS_OPEN_WRITE |
+				  IRONOS_OPEN_CREATE | IRONOS_OPEN_TRUNC);
+	REQUIRE(handle >= 0, 37);
+	REQUIRE(ironos_file_write(handle, "rel", 3) == 3, 38);
+	REQUIRE(ironos_file_close(handle) == 0, 39);
+	REQUIRE(ironos_stat("sub/rel.txt", &info) == 0, 40);
+	REQUIRE(info.size == 3, 41);
+	REQUIRE(ironos_chdir("sub") == 0, 42);
+	REQUIRE(ironos_stat("rel.txt", &info) == 0, 43);
+	REQUIRE(ironos_chdir("..") == 0, 44);
+	REQUIRE(ironos_unlink("sub/rel.txt") == 0, 45);
+	REQUIRE(ironos_unlink("sub") == 0, 46);
+	REQUIRE(ironos_chdir("..") == 0, 47);
+	REQUIRE(ironos_getcwd(name, sizeof(name)) == 11, 48);
+	REQUIRE(texts_equal(name, "/iron/work"), 49);
+	REQUIRE(ironos_chdir("/") == 0, 50);
+	REQUIRE(ironos_getcwd(name, sizeof(name)) == 2, 51);
+	REQUIRE(texts_equal(name, "/"), 52);
+
+	(void)ironos_unlink("/sp-old");
+	(void)ironos_unlink("/sp-new");
+	handle = ironos_file_open("/sp-old",
+				  IRONOS_OPEN_READ | IRONOS_OPEN_WRITE |
+				  IRONOS_OPEN_CREATE | IRONOS_OPEN_TRUNC);
+	REQUIRE(handle >= 0, 53);
+	REQUIRE(ironos_file_write(handle, "x", 1) == 1, 54);
+	REQUIRE(ironos_file_close(handle) == 0, 55);
+	REQUIRE(ironos_rename("/sp-old", "/sp-new") == 0, 56);
+	REQUIRE(ironos_stat("/sp-old", &info) < 0, 57);
+	REQUIRE(ironos_stat("/sp-new", &info) == 0, 58);
+	REQUIRE(info.size == 1, 59);
+	REQUIRE(ironos_unlink("/sp-new") == 0, 60);
+
+	(void)ironos_unlink("/sp-redir.txt");
+	REQUIRE(ironos_redirect("/sp-redir.txt",
+				IRONOS_OPEN_WRITE | IRONOS_OPEN_CREATE |
+				IRONOS_OPEN_TRUNC) == 0, 61);
+	put_text("hello-redir");
+	REQUIRE(ironos_redirect(0, 0) == 0, 62);
+	REQUIRE(ironos_stat("/sp-redir.txt", &info) == 0, 63);
+	REQUIRE(info.size == 11, 64);
+	handle = ironos_file_open("/sp-redir.txt", IRONOS_OPEN_READ);
+	REQUIRE(handle >= 0, 65);
+	buffer[0] = 0;
+	REQUIRE(ironos_file_read(handle, buffer, 5) == 5, 66);
+	REQUIRE(buffer[0] == 'h' && buffer[4] == 'o', 67);
+	REQUIRE(ironos_file_close(handle) == 0, 68);
+	REQUIRE(ironos_unlink("/sp-redir.txt") == 0, 69);
+
+	REQUIRE(ironos_unlink(PROBE_FILE) == 0, 70);
+	REQUIRE(ironos_stat(PROBE_FILE, &info) < 0, 71);
+	REQUIRE(ironos_unlink(PROBE_DIR) == 0, 72);
+	REQUIRE(ironos_stat(PROBE_DIR, &info) < 0, 73);
 
 	{
 		char *argv[3];
+		unsigned int code = 0;
+		long child;
 
 		argv[0] = start->execfn;
 		argv[1] = "child";
 		argv[2] = 0;
 		result = ironos_spawn(start->execfn, argv);
-		REQUIRE(result > 0, 34);
+		REQUIRE(result > 0, 74);
 		put_text("sysprobe: spawned pid ");
 		put_number(result);
 		put_text("\n");
+		child = ironos_wait(result, &code);
+		REQUIRE(child == result, 75);
+		REQUIRE(code == 7, 76);
+		put_text("sysprobe: wait code ");
+		put_number((long)code);
+		put_text("\n");
 	}
 
-	(void)ironos_sleep(400);
 	put_text("sysprobe: PASS\n");
 	ironos_exit();
 }

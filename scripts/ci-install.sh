@@ -205,6 +205,8 @@ expect "welcome, root" 120
 expect "ironos:/ #" 60
 
 guest_cmd 'mkdir /iron/work' 'ironos:/ #' 20
+guest_cmd 'hw' 'hw: block' 20
+guest_cmd 'boottime' 'desktop' 20
 guest_cmd 'fatfs' 'fatfs: PASS' 60
 guest_cmd 'persist' 'persist: fat32 mounted, wal ready' 20
 guest_cmd "pkg fetch http://10.0.2.2:8010/sysprobe.mexi $sha" 'downloaded and SHA-256 verified' 90

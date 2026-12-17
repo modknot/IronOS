@@ -364,6 +364,10 @@ static void run_command(int argc, char **argv)
 		cmd_pdata(argc, argv);
 	else if (!strcmp(argv[0], "bootinfo"))
 		cmd_bootinfo();
+	else if (!strcmp(argv[0], "boottime"))
+		cmd_boottime();
+	else if (!strcmp(argv[0], "hw"))
+		cmd_hw();
 	else if (!strcmp(argv[0], "user"))
 		cmd_user(argc, argv);
 	else if (!strcmp(argv[0], "ps"))

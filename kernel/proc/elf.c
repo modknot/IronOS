@@ -886,7 +886,7 @@ static int build_user_start(u8 *data, const char *path, int argc,
 	return 0;
 }
 
-int user_exec(const char *path, int argc, char **argv)
+int user_exec_waited(const char *path, int argc, char **argv, u32 parent_pid)
 {
 	struct exec_image *image;
 	struct elf_object *objects;
@@ -998,7 +998,7 @@ int user_exec(const char *path, int argc, char **argv)
 
 	task = task_create_user(image->space, entry, stack, user_start,
 				0, 0, image, cred, exec_image_release,
-				task_name);
+				task_name, parent_pid);
 	if (!task) {
 		ret = -EAGAIN;
 		goto fail;
@@ -1019,6 +1019,11 @@ fail:
 	kfree(image);
 	printk("exec: %s rejected or could not be loaded (%d)\n", path, ret);
 	return ret;
+}
+
+int user_exec(const char *path, int argc, char **argv)
+{
+	return user_exec_waited(path, argc, argv, TASK_PARENT_NONE);
 }
 
 u64 user_mem_alloc(u64 size)

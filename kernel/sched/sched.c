@@ -142,10 +142,15 @@ static struct task *task_alloc(const char *name)
 	t->state = TASK_READY;
 	t->ticks = TASK_SLICE_TICKS;
 	t->umask = current ? current->umask : 0022;
+	t->parent_pid = TASK_PARENT_NONE;
 	t->stack_base = stack;
 	t->kstack_top = stack + STACK_SIZE;
-	if (current)
+	if (current) {
 		t->cred = current->cred;
+		strcpy(t->cwd, current->cwd);
+	} else {
+		strcpy(t->cwd, "/");
+	}
 
 	if (name) {
 		strncpy(t->name, name, TASK_NAME_LEN - 1);
@@ -195,7 +200,8 @@ static void task_reap(struct task *keep)
 	while (t) {
 		struct task *next = t->all_next;
 
-		if (t != keep && t->state == TASK_DEAD) {
+		if (t != keep && t->state == TASK_DEAD &&
+		    !(t->flags & TASK_FLAG_WAITABLE)) {
 			if (prev)
 				prev->all_next = next;
 			else
@@ -217,6 +223,9 @@ void sched_init(void)
 	memset(&main_task, 0, sizeof(main_task));
 
 	main_task.pid = 0;
+	main_task.parent_pid = TASK_PARENT_NONE;
+	main_task.cwd[0] = '/';
+	main_task.cwd[1] = '\0';
 	main_task.state = TASK_RUNNING;
 	main_task.ticks = TASK_SLICE_TICKS;
 	main_task.umask = 0022;
@@ -260,7 +269,7 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 			      void *user_data,
 			      const struct security_cred *cred,
 			      void (*release)(struct task *),
-			      const char *name)
+			      const char *name, u32 parent_pid)
 {
 	struct task *t = task_alloc(name);
 
@@ -268,6 +277,10 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 		return 0;
 
 	t->flags = TASK_FLAG_USER;
+	if (parent_pid != TASK_PARENT_NONE) {
+		t->parent_pid = parent_pid;
+		t->flags |= TASK_FLAG_WAITABLE;
+	}
 	if (cred) {
 		t->cred = *cred;
 	} else {
@@ -361,16 +374,62 @@ void task_sleep_ms(u32 ms)
 
 void task_exit(void)
 {
+	task_exit_code(0);
+}
+
+void task_exit_code(u32 code)
+{
 	unsigned long flags;
+	struct task *t;
 
 	flags = irq_save();
+	for (t = all_head; t; t = t->all_next) {
+		if (t->parent_pid == current->pid &&
+		    (t->flags & TASK_FLAG_WAITABLE)) {
+			t->flags &= ~TASK_FLAG_WAITABLE;
+			t->parent_pid = TASK_PARENT_NONE;
+		}
+	}
+	current->exit_code = code;
 	current->state = TASK_DEAD;
 	schedule();
 	irq_restore(flags);
 
 	/* A dead task is never picked again; park it if it somehow returns. */
 	for (;;)
-		hlt();
+		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
+}
+
+long task_wait_child(u32 pid, u32 *code)
+{
+	for (;;) {
+		unsigned long flags = irq_save();
+		struct task *t;
+		int found = 0;
+
+		for (t = all_head; t; t = t->all_next) {
+			if (t->parent_pid != current->pid ||
+			    !(t->flags & TASK_FLAG_WAITABLE))
+				continue;
+			if (pid != 0 && pid != 0xffffffffu && t->pid != pid)
+				continue;
+			found = 1;
+			if (t->state == TASK_DEAD) {
+				u32 child_pid = t->pid;
+
+				if (code)
+					*code = t->exit_code;
+				t->flags &= ~TASK_FLAG_WAITABLE;
+				t->parent_pid = TASK_PARENT_NONE;
+				irq_restore(flags);
+				return (long)child_pid;
+			}
+		}
+		irq_restore(flags);
+		if (!found)
+			return -10;	/* ECHILD */
+		task_sleep_ms(10);
+	}
 }
 
 struct task *task_current(void)

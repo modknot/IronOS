@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <asm/io.h>
 #include <kernel/block.h>
+#include <kernel/boottime.h>
 #include <kernel/ext2.h>
 #include <kernel/fat32.h>
 #include <kernel/gui.h>
 #include <kernel/hda.h>
 #include <kernel/mm.h>
+#include <kernel/net.h>
+#include <kernel/ntfs.h>
 #include <kernel/persist.h>
 #include <kernel/printk.h>
 #include <kernel/proc.h>
@@ -14,6 +17,7 @@
 #include <kernel/string.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
+#include <kernel/usb.h>
 #include <kernel/vmm.h>
 #include <kernel/wal.h>
 
@@ -181,6 +185,32 @@ void cmd_pdata(int argc, char **argv)
 	printk("%s\n", buf);
 }
 
+void cmd_boottime(void)
+{
+	boot_time_print();
+}
+
+void cmd_hw(void)
+{
+	const char *netname = net_device_name();
+
+	printk("hw: memory %llu MiB total, %llu KiB free\n",
+	       (unsigned long long)(total_memory_bytes() >> 20),
+	       (unsigned long long)(free_memory_bytes() >> 10));
+	printk("hw: block %llu sectors, fat32 %s, ext2 wal %s, ntfs %d\n",
+	       (unsigned long long)block_sectors(),
+	       fat32_ready() ? "mounted" : "absent",
+	       ext2_wal_ready() ? "ready" : "absent",
+	       ntfs_mount_count());
+	printk("hw: usb keyboard %s, usb mouse %s, hda %s, net %s%s%s%s\n",
+	       xhci_keyboard_ready() ? "ready" : "absent",
+	       xhci_mouse_ready() ? "ready" : "absent",
+	       hda_ready() ? "ready" : "absent",
+	       net_ready() ? "ready" : "absent",
+	       netname ? " (" : "", netname ? netname : "",
+	       netname ? ")" : "");
+}
+
 void cmd_bootinfo(void)
 {
 	char buf[128];
@@ -211,6 +241,10 @@ void cmd_help(void)
 	printk("  pkg repo add <url> <public-key>  configure a signed repository (root)\n");
 	printk("  pkg repo update  update packages from the signed repository (root)\n");
 	printk("  pkg list        list installed packages\n");
+	printk("  pkg info <name> show installed or repository package information\n");
+	printk("  pkg search [text]  search the signed repository index\n");
+	printk("  pkg upgrade     update installed packages from the repository (root)\n");
+	printk("  pkg remove <name>  remove a package and its files (root)\n");
 	printk("  pkg remove <app|lib> <name>  remove an installed file (root)\n");
 	printk("  run <program> [args...]  launch an IronOS program (.apc ELF)\n");
 	printk("  stat <path>     show inode information\n");
@@ -242,6 +276,8 @@ void cmd_help(void)
 	printk("  log             dump the persistent boot log\n");
 	printk("  pdata [text]    read or write persistent user data\n");
 	printk("  bootinfo        show the last confirmed boot marker\n");
+	printk("  boottime        show boot stage timings\n");
+	printk("  hw              show memory, storage, USB, HDA and net readiness\n");
 	printk("  user [n]        spawn n ring 3 demo processes (default 1)\n");
 	printk("  ps              list scheduler tasks\n");
 	printk("  hda             show HDA codec output path\n");

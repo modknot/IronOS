@@ -129,11 +129,14 @@ programs receive mode `0755`, libraries `0644`. `pkg install` unpacks a
 MEXI archive, backs up replaced files under `/iron/work` and rolls back on
 failure, then records package ownership in `/iron/cfg/ironos-packages.bin`.
 `pkg list` reads that database; `pkg remove <name>` removes a package and its
-files, `pkg remove <app|lib> <name>` removes a single file. `pkg install
-<name> [version]` installs from the signed repository index and resolves
-missing exact-version dependencies recursively; `pkg search [text]`, `pkg info
-<name>` and `pkg upgrade` read or refresh that index. Installation and
-removal are root-only.
+files, `pkg remove <app|lib> <name>` removes a single file, and removing a
+package that another installed package still depends on fails with `EBUSY`.
+`pkg install <name> [version]` installs from the signed repository index and
+resolves missing exact-version dependencies recursively; `pkg search [text]`,
+`pkg info <name>` and `pkg upgrade` read or refresh that index. Upgrades that
+would downgrade an installed package, replace a dependency another package
+pins to a different version, or break an installed dependant are rejected
+before any file is replaced. Installation and removal are root-only.
 
 MEXI version 3 is current; version 1 and version 2 archives are still accepted.
 Archives carry package name/version metadata, dependency entries and per-file
@@ -155,8 +158,11 @@ and public key in `/iron/cfg/ironos-repo.bin`; `pkg repo update` downloads
 `iron_ed25519_verify`, caches it at `/iron/cfg/ironos-repo.meta`, then fetches
 and installs every listed `.mexi` whose version is newer than the installed
 one (each download is checked against the SHA-256 in the signed metadata).
-`pkg repo update` also accepts the base URL with or without a trailing slash,
-and a failed refresh removes the unverified cache.
+Updates go through the same dependency-aware installer, so metadata entry
+order does not matter; a corrupt or conflict-rejected upgrade leaves the
+installed version and its files in place. `pkg repo update` also accepts the
+base URL with or without a trailing slash, and a failed refresh removes the
+unverified cache.
 
 ```
 pkg repo add http://mirror.example/ironos <ed25519-public-key-hex>
@@ -181,18 +187,24 @@ Applications (`.apc`) must be x86-64 ELF64 `ET_DYN` images built for the IronOS
 syscall ABI in [`include/ironos/syscall.h`](include/ironos/syscall.h). Syscalls
 enter through `int $0x80` with the call number in `rax` and arguments in `rdi`,
 `rsi`, `rdx`, `r10`; four-argument calls use `ironos_syscall4()`. The call table
-is `IRONOS_SYS_EXIT` (0), `WRITE` (1), `GETPID` (2), `SLEEP` (3), `TIME` (4),
-`UPTIME` (5), `MEM_ALLOC` (6), `FILE_OPEN` (7), `FILE_READ` (8), `FILE_WRITE`
-(9), `FILE_CLOSE` (10), `FILE_SEEK` (11), `UNLINK` (12), `MKDIR` (13), `STAT`
-(14), `READDIR` (15) and `SPAWN` (16). Calls 4-16 return a negative errno
-number on failure; `FILE_*` handles are per-task and at most sixteen can be
-open, and file data crosses the syscall boundary in 4096-byte chunks.
-`FILE_SEEK` accepts `SEEK_SET`, `SEEK_CUR` and `SEEK_END`; `STAT` fills a
-32-byte `struct ironos_stat`; `READDIR` returns one directory entry name per
-call by index; `SPAWN` copies the path and up to 16 argv strings into kernel
-memory and starts the program through the ELF loader. `MEM_ALLOC` carves pages
-from a fixed 64-page user heap above the stack and is released with the
-process. A small no-libc application can be built with a Zig toolchain emitting
+is `IRONOS_SYS_EXIT` (0, exit code in `rdi`), `WRITE` (1), `GETPID` (2),
+`SLEEP` (3), `TIME` (4), `UPTIME` (5), `MEM_ALLOC` (6), `FILE_OPEN` (7),
+`FILE_READ` (8), `FILE_WRITE` (9), `FILE_CLOSE` (10), `FILE_SEEK` (11),
+`UNLINK` (12), `MKDIR` (13), `STAT` (14), `READDIR` (15), `SPAWN` (16),
+`CHDIR` (17), `GETCWD` (18), `RENAME` (19, ramfs only), `WAIT` (20) and
+`REDIRECT` (21). Calls 4-21 return a negative errno number on failure;
+`FILE_*` handles are per-task and at most sixteen can be open, and file data
+crosses the syscall boundary in 4096-byte chunks. Path arguments may be
+relative to the task's cwd (`.`, `..` and repeated slashes are normalised).
+`WAIT` blocks until a child spawned with `SPAWN` exits and returns its exit
+code; `REDIRECT(path, flags)` sends later `WRITE` calls for that task to a
+file, and `REDIRECT(NULL, 0)` restores the console. `FILE_SEEK` accepts
+`SEEK_SET`, `SEEK_CUR` and `SEEK_END`; `STAT` fills a 32-byte
+`struct ironos_stat`; `READDIR` returns one directory entry name per call by
+index; `SPAWN` copies the path and up to 16 argv strings into kernel memory
+and starts the program through the ELF loader. `MEM_ALLOC` carves pages from a
+fixed 64-page user heap above the stack and is released with the process. A
+small no-libc application can be built with a Zig toolchain emitting
 freestanding x86-64 ELF objects:
 
 ```
@@ -237,22 +249,46 @@ needs no local QEMU, EDK2 firmware or toolchain:
 - **install** — boots `SETUP.EFI` from a FAT boot volume with a second 256 MiB
   disk attached, requires the boot volume to be excluded from the disk list
   and installs to the remaining disk, then boots it and drives the serial
-  shell through FAT32 self-tests, the userspace syscall probe, package
-  create/install/list/info/remove and repository commands against a host HTTP
-  fixture.
-- **publish-iso** — every push to `main` publishes the ISO as Release
-  `iso-<run number>`. Installer/guest serial logs are kept as CI artefacts.
-- **release** — on a `v*` tag, publishes `IronOS-<tag>.zip` with the EFI image,
-  the ISO, the screenshot and `LICENSE`.
+  shell through `hw`, `boottime`, FAT32 self-tests, the userspace syscall probe
+  (including wait/exit code, chdir/getcwd, rename and redirect), package
+  create/install/list/info/remove and a rejected repository configuration.
+- **signed repository** — builds dependency-bearing MEXI packages with
+  `tools/mexi-pack.c`, signs metadata with OpenSSL Ed25519, and drives a QEMU
+  guest through signed metadata install, dependency recursion, upgrade,
+  downgrade rejection, dependency-removal `EBUSY`, corrupt-upgrade rollback and
+  reverse dependency conflicts.
+- **power loss** — runs `tests/crash_writer.c` in QEMU, SIGKILLs the VM while
+  it writes ext2 (WAL) and FAT32, reboots three times and requires clean FAT32
+  self-tests plus at least one non-zero WAL rollback.
+- **publish-iso** — every push to `main` publishes `IronOS.iso` and
+  `IronOS-bundle-<run number>.zip` as Release `iso-<run number>`, and removes
+  obsolete `IronOS-c.zip` assets. Installer/guest serial logs are kept as CI
+  artefacts.
+- **release** — on a `v*` tag, publishes `IronOS-<tag>.zip` with the EFI
+  images, the ISO, the screenshot and `LICENSE`.
 
-Download the artefacts under Actions, or the latest ISO from Releases. Nothing
-in the build is stored in the repository.
+Download the artefacts under Actions, or the latest ISO and bundle from
+Releases. Nothing in the build is stored in the repository.
+
+## Boot timing and diagnostics
+
+`boottime` prints the recorded boot stages in milliseconds since timer
+initialisation (`timer`, `input`, `storage-scan`, `filesystems`, `net-hda`,
+`selftests`, `sched-shell`, `desktop`); the serial log also carries the single
+`boot: desktop ready at <n> ms` line. `hw` prints memory, block size, FAT32,
+ext2 WAL, NTFS mount count, xHCI keyboard/mouse, HDA and network readiness.
+Both are exercised by CI on QEMU.
+
+The real B85S1/RTL8168 installation, real HDA codec tone playback and USB
+hot-plug are not verified here; the QEMU checks cover the same command paths
+but not those physical devices.
 
 ## Installing IronOS from the ISO
 
-Download `IronOS.iso` from the latest `iso-*` Release and write it to a USB
-stick or attach it as a CD-ROM. Boot it in UEFI mode. The firmware starts
-`SETUP.EFI`:
+Download `IronOS.iso` (or `IronOS-bundle-<n>.zip`, which also carries
+`BOOTX64.EFI`, `BOOTMGR.EFI` and `SETUP.EFI`) from the latest `iso-*` Release
+and write the ISO to a USB stick or attach it as a CD-ROM. Boot it in UEFI
+mode. The firmware starts `SETUP.EFI`:
 
 1. It lists every writable 512-byte-sector disk (`1:`..`9:`) and waits. The
    disk or medium the installer booted from is excluded from the list.
@@ -554,7 +590,7 @@ this configuration with `TEST.TXT` and `WALL.BMP` on the FAT32 image.
 ls    cd     cat    echo >   stat   free   uptime
 date  vmm    slab   disk     fatls  fatcat fatput
 net   ping   dns    tcp      udp    hda    beep
-user  poweroff
+boottime  hw  pkg  run  user  poweroff
 ```
 
 Paths, directories, `..` and redirection all go through the VFS.

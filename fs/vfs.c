@@ -244,6 +244,75 @@ int vfs_unlink(struct inode *cwd, const char *path)
 	return ramfs_unlink(parent, name);
 }
 
+int vfs_rename(struct inode *cwd, const char *oldpath, const char *newpath)
+{
+	char old_parent_path[PATH_MAX];
+	char new_parent_path[PATH_MAX];
+	char old_name[NAME_MAX + 1];
+	char new_name[NAME_MAX + 1];
+	struct inode *old_parent;
+	struct inode *new_parent;
+	struct inode *target;
+	struct inode *walk;
+	struct dentry *entry;
+	struct dentry *prev = NULL;
+	int ret;
+
+	ret = split_parent(oldpath, old_parent_path, old_name);
+	if (ret < 0)
+		return ret;
+	ret = split_parent(newpath, new_parent_path, new_name);
+	if (ret < 0)
+		return ret;
+	if (!old_name[0] || !new_name[0])
+		return -EINVAL;
+
+	old_parent = vfs_lookup_path(old_parent_path, cwd);
+	if (!old_parent)
+		return -ENOENT;
+	new_parent = vfs_lookup_path(new_parent_path, cwd);
+	if (!new_parent)
+		return -ENOENT;
+	if (!S_ISDIR(old_parent->mode) || !S_ISDIR(new_parent->mode))
+		return -ENOTDIR;
+	ret = security_inode_permission(old_parent, MAY_WRITE | MAY_EXEC);
+	if (ret < 0)
+		return ret;
+	ret = security_inode_permission(new_parent, MAY_WRITE | MAY_EXEC);
+	if (ret < 0)
+		return ret;
+	if (old_parent->ops || new_parent->ops)
+		return -ENOSYS;
+
+	for (entry = old_parent->children; entry; entry = entry->next) {
+		if (!strcmp(entry->name, old_name))
+			break;
+		prev = entry;
+	}
+	if (!entry)
+		return -ENOENT;
+	target = entry->inode;
+	if (dir_lookup(new_parent, new_name))
+		return -EEXIST;
+	if (S_ISDIR(target->mode)) {
+		for (walk = new_parent; walk; walk = walk->parent) {
+			if (walk == target)
+				return -EINVAL;
+		}
+	}
+
+	if (prev)
+		prev->next = entry->next;
+	else
+		old_parent->children = entry->next;
+
+	strcpy(entry->name, new_name);
+	entry->next = new_parent->children;
+	new_parent->children = entry;
+	target->parent = new_parent;
+	return 0;
+}
+
 int vfs_readdir(struct inode *dir, int (*cb)(const char *name, void *arg),
 		void *arg)
 {
