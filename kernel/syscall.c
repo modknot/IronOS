@@ -101,8 +101,6 @@ static int normalize_path(const struct task *task, const char *in, char *out,
 			  size_t size)
 {
 	size_t olen = 0;
-	size_t stack[64];
-	unsigned int depth = 0;
 	const char *p;
 
 	if (!in[0] || size < 2)
@@ -137,20 +135,27 @@ static int normalize_path(const struct task *task, const char *in, char *out,
 		if (len == 1 && s[0] == '.')
 			continue;
 		if (len == 2 && s[0] == '.' && s[1] == '.') {
-			if (depth) {
-				olen = stack[--depth];
-				out[olen] = '\0';
+			while (olen > 1) {
+				olen--;
+				if (out[olen] == '/') {
+					if (!olen) {
+						out[1] = '\0';
+						olen = 1;
+					} else {
+						out[olen] = '\0';
+					}
+					break;
+				}
 			}
 			continue;
 		}
 		if (len > NAME_MAX)
 			return -ENAMETOOLONG;
 		need = olen + (olen > 1 ? 1 : 0) + len + 1;
-		if (need > size || depth >= 64)
+		if (need > size)
 			return -ENAMETOOLONG;
 		if (olen > 1)
 			out[olen++] = '/';
-		stack[depth++] = olen;
 		memcpy(out + olen, s, len);
 		olen += len;
 		out[olen] = '\0';

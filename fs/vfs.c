@@ -238,9 +238,6 @@ int vfs_unlink(struct inode *cwd, const char *path)
 		return -ENOSYS;
 	}
 
-	if (S_ISDIR(target->mode))
-		return -EISDIR;
-
 	return ramfs_unlink(parent, name);
 }
 
