@@ -1,25 +1,22 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * SETUP.EFI installs the embedded kernel pair and Boot Manager into a
- * FAT32 ESP.  It does not create partitions; the target volume must already
- * exist.  The data volume is only used for the raw boot marker/request.
+ * SETUP.EFI partitions a whole disk into a FAT32 ESP and an ext2 data
+ * volume, formats both, writes the Boot Manager, both kernel slots and
+ * the raw A/B manifest, then leaves the disk ready to boot.
  */
+#include <asm/io.h>
 #include <kernel/crc32.h>
-#include <kernel/printk.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
 
+#include "setup.h"
 #include "uefi-boot.h"
 
-#define EFI_FILE_MODE_READ	1ULL
-#define EFI_FILE_MODE_WRITE	2ULL
-#define EFI_FILE_MODE_CREATE	0x8000000000000000ULL
-#define EFI_FILE_DIRECTORY	0x10
 #define MAN_MAGIC		"IRONMAN1"
 #define MAN_VERSION		1U
-#define BOOT_MAGIC		"IRONBOOT"
 #define MAN_CRC_OFF		28U
 #define MAN_SIZE		512U
+#define MAX_DISKS		9
 
 struct boot_manifest {
 	char magic[8];
@@ -39,30 +36,10 @@ struct boot_manifest {
 	u8 pad[MAN_SIZE - 40];
 };
 
-struct boot_marker {
-	char magic[8];
-	u8 slot;
-	u8 pad[3];
-	u32 version;
-	u32 boot_id;
-	u32 attempt;
-	u32 crc;
-	u8 pad2[MAN_SIZE - 28];
-};
-
-extern const u8 setup_kernel_start[];
-extern const u8 setup_kernel_end[];
-extern const u8 setup_bootmgr_start[];
-extern const u8 setup_bootmgr_end[];
-
 static EFI_SYSTEM_TABLE *g_st;
 static EFI_BOOT_SERVICES *g_bs;
 static EFI_HANDLE g_image;
 
-static GUID g_sfs_guid = {
-	0x964e5b22, 0x6459, 0x11d2,
-	{ 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b }
-};
 static GUID g_li_guid = {
 	0x5b1b31a1, 0x9562, 0x11d2,
 	{ 0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b }
@@ -72,10 +49,29 @@ static GUID g_block_guid = {
 	{ 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b }
 };
 
-static void out(CHAR16 *s)
+extern const u8 setup_kernel_start[];
+extern const u8 setup_kernel_end[];
+extern const u8 setup_bootmgr_start[];
+extern const u8 setup_bootmgr_end[];
+
+static void serial_init(void)
 {
-	if (g_st && g_st->ConOut)
-		g_st->ConOut->OutputString(g_st->ConOut, s);
+	outb(0x00, 0x3f8 + 1);
+	outb(0x80, 0x3f8 + 3);
+	outb(0x01, 0x3f8);
+	outb(0x00, 0x3f8 + 1);
+	outb(0x03, 0x3f8 + 3);
+	outb(0xc7, 0x3f8 + 2);
+	outb(0x0b, 0x3f8 + 4);
+}
+
+static void serial_putc(char c)
+{
+	u32 spins = 0;
+
+	while (!(inb(0x3f8 + 5) & 0x20) && ++spins < 100000)
+		;
+	outb((u8)c, 0x3f8);
 }
 
 static void put_ascii(const char *s)
@@ -83,22 +79,27 @@ static void put_ascii(const char *s)
 	CHAR16 buf[160];
 	int i = 0;
 
-	while (*s && i < 159)
-		buf[i++] = (CHAR16)*s++;
+	while (*s) {
+		serial_putc(*s);
+		if (i < 159)
+			buf[i++] = (CHAR16)(u8)*s;
+		s++;
+	}
 	buf[i] = 0;
-	out(buf);
+	if (g_st && g_st->ConOut)
+		g_st->ConOut->OutputString(g_st->ConOut, buf);
 }
 
-static void put_dec(u32 v)
+static void put_dec(u64 v)
 {
-	char b[12];
+	char b[24];
 	int i = 0;
 
 	if (!v) {
 		put_ascii("0");
 		return;
 	}
-	while (v && i < 11) {
+	while (v && i < 23) {
 		b[i++] = (char)('0' + v % 10);
 		v /= 10;
 	}
@@ -106,96 +107,22 @@ static void put_dec(u32 v)
 		put_ascii((char[]){ b[--i], 0 });
 }
 
-static EFI_FILE_PROTOCOL *open_path(EFI_FILE_PROTOCOL *root, CHAR16 *path,
-				    u64 mode, u64 attr)
+
+static int wait_key(EFI_INPUT_KEY *key)
 {
-	EFI_FILE_PROTOCOL *file = 0;
+	u32 spins = 0;
 
-	if (!root)
-		return 0;
-	if (root->Open(root, &file, path, mode, attr) != 0)
-		return 0;
-	return file;
-}
-
-static int ensure_dir(EFI_FILE_PROTOCOL *root, CHAR16 *path)
-{
-	EFI_FILE_PROTOCOL *dir;
-
-	dir = open_path(root, path, EFI_FILE_MODE_READ, 0);
-	if (dir) {
-		dir->Close(dir);
-		return 0;
-	}
-	dir = open_path(root, path,
-			EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE |
-			EFI_FILE_MODE_CREATE, EFI_FILE_DIRECTORY);
-	if (!dir)
+	if (!g_st || !g_st->ConIn)
 		return -1;
-	dir->Close(dir);
-	return 0;
-}
+	for (;;) {
+		EFI_STATUS r = g_st->ConIn->ReadKeyStroke(g_st->ConIn, key);
 
-static int write_file(EFI_FILE_PROTOCOL *root, CHAR16 *path,
-		      const u8 *buf, u64 size)
-{
-	EFI_FILE_PROTOCOL *file;
-	EFI_FILE_PROTOCOL *old;
-	u64 done = 0;
-
-	old = open_path(root, path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
-	if (old) {
-		(void)old->Delete(old);
-		old = 0;
+		if (r == 0)
+			return 0;
+		((FN_STALL)g_bs->Stall)(100000);
+		if (++spins > 6000)
+			return -1;
 	}
-	file = open_path(root, path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE |
-			 EFI_FILE_MODE_CREATE, 0);
-	if (!file) {
-		put_ascii("SETUP: file open failed\r\n");
-		return -1;
-	}
-	if (file->SetPosition)
-		(void)file->SetPosition(file, 0);
-
-	while (done < size) {
-		u64 chunk = size - done;
-		EFI_STATUS r;
-
-		if (chunk > 4096)
-			chunk = 4096;
-		r = file->Write(file, &chunk, buf + done);
-		if (r != 0) {
-			put_ascii("SETUP: file write status ");
-			put_dec((u32)r);
-			put_ascii(" after ");
-			put_dec((u32)done);
-			put_ascii(" bytes\r\n");
-			break;
-		}
-		if (!chunk) {
-			put_ascii("SETUP: file write returned zero\r\n");
-			break;
-		}
-		done += chunk;
-	}
-
-	if (done == size) {
-		if (file->Flush)
-			(void)file->Flush(file);
-	}
-	file->Close(file);
-	return done == size ? 0 : -1;
-}
-
-static int block_write(EFI_BLOCK_IO_PROTOCOL *b, u64 lba, const void *buf)
-{
-	if (!b || !b->Media || b->Media->BlockSize != 512)
-		return -1;
-	if (b->WriteBlocks(b, b->Media->MediaId, lba, 512, buf) != 0)
-		return -1;
-	if (b->FlushBlocks)
-		(void)b->FlushBlocks(b);
-	return 0;
 }
 
 static u32 manifest_crc(const struct boot_manifest *m)
@@ -218,196 +145,190 @@ static void make_manifest(struct boot_manifest *m, u32 seq, u8 active,
 	m->boot_id = seq + 1;
 }
 
-static int write_manifest(EFI_BLOCK_IO_PROTOCOL *b, struct boot_manifest *m,
-			  EFI_FILE_PROTOCOL *root)
+static int write_manifest(EFI_BLOCK_IO_PROTOCOL *disk, u64 esp_lba,
+			  u64 esp_sectors, struct boot_manifest *m)
 {
 	u8 buf[MAN_SIZE];
-	u64 last;
+	u64 last = esp_lba + esp_sectors - 1;
 
-	if (!b || !b->Media)
-		return -1;
-	last = b->Media->LastBlock;
 	m->crc = manifest_crc(m);
 	memset(buf, 0, sizeof(buf));
 	memcpy(buf, m, sizeof(*m));
-	if (block_write(b, last, buf) < 0)
+	if (setup_block_write(disk, last, buf, sizeof(buf)) < 0)
 		return -1;
-	if (last > 0)
-		(void)block_write(b, last - 1, buf);
-	(void)root;
+	if (setup_block_write(disk, last - 1, buf, sizeof(buf)) < 0)
+		return -1;
 	return 0;
 }
 
-static int write_marker(EFI_BLOCK_IO_PROTOCOL *b, u8 slot, u32 boot_id,
-			EFI_FILE_PROTOCOL *root)
-{
-	struct boot_marker marker;
-	char request[512];
-	u8 buf[MAN_SIZE];
-	u64 last;
-	int n;
-
-	if (!b || !b->Media)
-		return -1;
-	memset(&marker, 0, sizeof(marker));
-	memcpy(marker.magic, BOOT_MAGIC, 8);
-	marker.slot = slot;
-	marker.version = 1;
-	marker.boot_id = boot_id;
-	marker.attempt = 0;
-	marker.crc = crc32_buf(&marker, 24);
-
-	memset(request, 0, sizeof(request));
-	n = snprintf(request, sizeof(request),
-		     "slot=%c\nboot_id=%u\nattempt=0\n", (char)slot,
-		     (unsigned int)boot_id);
-	if (n < 0)
-		return -1;
-
-	memset(buf, 0, sizeof(buf));
-	memcpy(buf, &marker, sizeof(marker));
-	last = b->Media->LastBlock;
-	if (last > 2049 && block_write(b, last - 2049, request) < 0)
-		return -1;
-	if (last > 2048)
-		(void)block_write(b, last - 2048, buf);
-	(void)root;
-	return 0;
-}
-
-static void wait_key(EFI_INPUT_KEY *key)
-{
-	if (!g_st || !g_st->ConIn)
-		return;
-	while (g_st->ConIn->ReadKeyStroke(g_st->ConIn, key) != 0)
-		((FN_STALL)g_bs->Stall)(100000);
-}
-
-static int choose_volume(EFI_HANDLE *handles, u64 count, const char *prompt)
-{
-	EFI_INPUT_KEY key;
-	(void)handles;
-	(void)count;
-	put_ascii(prompt);
-	put_ascii(" (press 1-9, 0=cancel)\r\n");
-	wait_key(&key);
-	if (key.UnicodeChar >= '1' && key.UnicodeChar <= '9')
-		return key.UnicodeChar - '1';
-	return -1;
-}
-
-EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
+static int find_disks(EFI_BLOCK_IO_PROTOCOL **disks)
 {
 	EFI_HANDLE *handles = 0;
 	u64 count = 0;
-	EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *sfs_t[9];
-	EFI_FILE_PROTOCOL *roots[9];
-	EFI_BLOCK_IO_PROTOCOL *blocks[9];
-	EFI_LOADED_IMAGE *li = 0;
-	FN_HANDLE_PROTOCOL hp;
-	FN_LOCATE_HANDLE_BUFFER lhb;
-	FN_FREE_POOL free_pool;
+	FN_HANDLE_PROTOCOL hp = (FN_HANDLE_PROTOCOL)g_bs->HandleProtocol;
+	FN_LOCATE_HANDLE_BUFFER lhb =
+		(FN_LOCATE_HANDLE_BUFFER)g_bs->LocateHandleBuffer;
+	FN_FREE_POOL free_pool = (FN_FREE_POOL)g_bs->FreePool;
 	u64 i;
-	int target;
-	int data;
-	u64 kernel_size;
-	u64 bootmgr_size;
+	int n = 0;
+
+	if (lhb(2, &g_block_guid, 0, &count, &handles) != 0 || !handles)
+		return 0;
+	for (i = 0; i < count && n < MAX_DISKS; i++) {
+		EFI_BLOCK_IO_PROTOCOL *b = 0;
+		EFI_BLOCK_IO_MEDIA *md;
+		int j;
+
+		if (hp(handles[i], &g_block_guid, (void **)&b) != 0 ||
+		    !b || !b->Media)
+			continue;
+		md = b->Media;
+		if (!md->MediaPresent || md->LogicalPartition ||
+		    md->ReadOnly || md->BlockSize != SETUP_SECTOR_SIZE)
+			continue;
+		for (j = 0; j < n; j++)
+			if (disks[j] == b)
+				break;
+		if (j == n)
+			disks[n++] = b;
+	}
+	if (free_pool && handles)
+		free_pool(handles);
+	return n;
+}
+
+static void print_disk(u64 sectors, int removable)
+{
+	u64 mib = sectors / 2048;
+
+	put_dec(mib);
+	put_ascii(" MiB");
+	put_ascii(removable ? " removable" : " fixed");
+}
+
+static int install_disk(EFI_BLOCK_IO_PROTOCOL *disk)
+{
+	EFI_BLOCK_IO_MEDIA *md = disk->Media;
+	u64 total = md->LastBlock + 1;
+	u64 esp_lba = SETUP_ESP_LBA;
+	u64 esp_sectors = SETUP_ESP_SECTORS;
+	u64 ext2_lba = esp_lba + esp_sectors;
+	u64 ext2_sectors = total - ext2_lba;
+	u64 kernel_size = (u64)(setup_kernel_end - setup_kernel_start);
+	u64 bootmgr_size = (u64)(setup_bootmgr_end - setup_bootmgr_start);
 	struct boot_manifest m;
-	EFI_STATUS r;
+
+	if (total < SETUP_MIN_DISK_SECTORS) {
+		put_ascii("SETUP: disk too small, need at least 129 MiB\r\n");
+		return 1;
+	}
+	if (ext2_sectors > 0xffffffffULL - ext2_lba)
+		ext2_sectors = 0xffffffffULL - ext2_lba;
+	if (ext2_sectors < SETUP_EXT2_MIN_SECTORS) {
+		put_ascii("SETUP: not enough room for the ext2 volume\r\n");
+		return 1;
+	}
+
+	put_ascii("Partitioning MBR: ESP ");
+	put_dec(esp_sectors / 2048);
+	put_ascii(" MiB at LBA ");
+	put_dec(esp_lba);
+	put_ascii(", ext2 at LBA ");
+	put_dec(ext2_lba);
+	put_ascii("\r\n");
+	if (setup_write_mbr(disk, esp_lba, esp_sectors, ext2_lba,
+			    ext2_sectors) < 0) {
+		put_ascii("SETUP: MBR write failed\r\n");
+		return 1;
+	}
+
+	put_ascii("Formatting FAT32 ESP...\r\n");
+	if (setup_format_fat32(disk, esp_lba, esp_sectors,
+			       setup_bootmgr_start, bootmgr_size,
+			       setup_kernel_start, kernel_size) < 0) {
+		put_ascii("SETUP: FAT32 format failed\r\n");
+		return 1;
+	}
+
+	put_ascii("Formatting ext2 data volume...\r\n");
+	if (setup_format_ext2(disk, ext2_lba, ext2_sectors) < 0) {
+		put_ascii("SETUP: ext2 format failed\r\n");
+		return 1;
+	}
+
+	put_ascii("Writing A/B boot manifest...\r\n");
+	make_manifest(&m, 1, 'A', 'A', 'A', 1);
+	m.a_size = (u32)kernel_size;
+	m.b_size = (u32)kernel_size;
+	if (write_manifest(disk, esp_lba, esp_sectors, &m) < 0) {
+		put_ascii("SETUP: manifest write failed\r\n");
+		return 1;
+	}
+	if (setup_disk_flush(disk) < 0) {
+		put_ascii("SETUP: disk flush failed\r\n");
+		return 1;
+	}
+	return 0;
+}
+
+EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image,
+					   EFI_SYSTEM_TABLE *st)
+{
+	EFI_BLOCK_IO_PROTOCOL *disks[MAX_DISKS];
+	EFI_INPUT_KEY key;
+	int count;
+	int chosen;
 
 	g_image = image;
 	g_st = st;
 	g_bs = st ? st->BootServices : 0;
 	if (!g_bs || !st->ConOut)
 		return 1;
+	serial_init();
 
-	put_ascii("IronOS SETUP.EFI\r\n");
-	put_ascii("This writes A/B kernels and Boot Manager to an existing FAT32 ESP.\r\n");
-	put_ascii("It does not partition or format a disk.\r\n\r\n");
-
-	hp = (FN_HANDLE_PROTOCOL)g_bs->HandleProtocol;
-	lhb = (FN_LOCATE_HANDLE_BUFFER)g_bs->LocateHandleBuffer;
-	free_pool = (FN_FREE_POOL)g_bs->FreePool;
-	if (hp(g_image, &g_li_guid, (void **)&li) == 0)
-		;
-	if (lhb(2, &g_sfs_guid, 0, &count, &handles) != 0 || !handles)
+	put_ascii("IronOS SETUP 0.3.0\r\n");
+	put_ascii("Automatic partition and format installer\r\n\r\n");
+	count = find_disks(disks);
+	if (!count) {
+		put_ascii("SETUP: no writable 512-byte-sector disk found\r\n");
 		return 1;
-	if (count > 9)
-		count = 9;
+	}
 
-	for (i = 0; i < count; i++) {
-		sfs_t[i] = 0;
-		roots[i] = 0;
-		blocks[i] = 0;
-		(void)hp(handles[i], &g_sfs_guid, (void **)&sfs_t[i]);
-		if (!sfs_t[i] || sfs_t[i]->OpenVolume(sfs_t[i], &roots[i]) != 0)
-			roots[i] = 0;
-		(void)hp(handles[i], &g_block_guid, (void **)&blocks[i]);
-		put_dec((u32)(i + 1));
+	put_ascii("Disks:\r\n");
+	for (int i = 0; i < count; i++) {
+		put_ascii("  ");
+		put_dec((u64)i + 1);
 		put_ascii(": ");
-		if (blocks[i] && blocks[i]->Media)
-			put_dec((u32)(blocks[i]->Media->LastBlock >> 11));
-		else
-			put_ascii("?");
-		put_ascii(" MiB\r\n");
+		print_disk(disks[i]->Media->LastBlock + 1,
+			   disks[i]->Media->Removable);
+		if (disks[i]->Media->LastBlock + 1 < SETUP_MIN_DISK_SECTORS)
+			put_ascii(" (too small)");
+		put_ascii("\r\n");
 	}
-	if (free_pool && handles)
-		free_pool(handles);
-
-	target = choose_volume(0, 0, "\r\nTarget ESP");
-	if (target < 0 || target >= (int)count || !roots[target]) {
-		put_ascii("SETUP: cancelled or invalid target\r\n");
+	put_ascii("\r\nSelect target disk (1-9, 0=cancel): ");
+	if (wait_key(&key) < 0 || key.UnicodeChar < '1' ||
+	    key.UnicodeChar > '9') {
+		put_ascii("\r\nSETUP: cancelled\r\n");
 		return 1;
 	}
-
-	put_ascii("\r\nCreating directories\r\n");
-	if (ensure_dir(roots[target], (CHAR16 *)L"EFI") < 0 ||
-	    ensure_dir(roots[target], (CHAR16 *)L"EFI\\IRONOS") < 0 ||
-	    ensure_dir(roots[target], (CHAR16 *)L"EFI\\IRONOS\\A") < 0 ||
-	    ensure_dir(roots[target], (CHAR16 *)L"EFI\\IRONOS\\B") < 0 ||
-	    ensure_dir(roots[target], (CHAR16 *)L"EFI\\BOOT") < 0) {
-		put_ascii("SETUP: cannot create EFI directories\r\n");
+	chosen = key.UnicodeChar - '1';
+	if (chosen >= count) {
+		put_ascii("\r\nSETUP: invalid disk\r\n");
 		return 1;
 	}
-
-	kernel_size = (u64)(setup_kernel_end - setup_kernel_start);
-	bootmgr_size = (u64)(setup_bootmgr_end - setup_bootmgr_start);
-	put_ascii("Writing A kernel: ");
-	put_dec((u32)kernel_size);
-	put_ascii(" bytes\r\n");
-	if (write_file(roots[target], (CHAR16 *)L"EFI\\IRONOS\\A\\BOOTX64.EFI",
-		       setup_kernel_start, kernel_size) < 0 ||
-	    write_file(roots[target], (CHAR16 *)L"EFI\\IRONOS\\B\\BOOTX64.EFI",
-		       setup_kernel_start, kernel_size) < 0) {
-		put_ascii("SETUP: kernel write failed\r\n");
+	put_ascii("\r\nTarget: ");
+	print_disk(disks[chosen]->Media->LastBlock + 1,
+		   disks[chosen]->Media->Removable);
+	put_ascii("\r\nALL DATA ON THIS DISK WILL BE ERASED.\r\n");
+	put_ascii("Press Y to partition and format, any other key cancels: ");
+	if (wait_key(&key) < 0 ||
+	    (key.UnicodeChar != 'Y' && key.UnicodeChar != 'y')) {
+		put_ascii("\r\nSETUP: cancelled\r\n");
 		return 1;
 	}
-	put_ascii("Writing Boot Manager\r\n");
-	if (write_file(roots[target], (CHAR16 *)L"EFI\\BOOT\\BOOTX64.EFI",
-		       setup_bootmgr_start, bootmgr_size) < 0) {
-		put_ascii("SETUP: Boot Manager write failed\r\n");
+	put_ascii("\r\n\r\n");
+	if (install_disk(disks[chosen]) != 0)
 		return 1;
-	}
-
-	make_manifest(&m, 1, 'A', 'A', 'A', 1);
-	m.a_size = (u32)kernel_size;
-	m.b_size = (u32)kernel_size;
-	if (write_manifest(blocks[target], &m, roots[target]) < 0)
-		put_ascii("SETUP: raw manifest write failed (files are still installed)\r\n");
-	else
-		put_ascii("SETUP: A/B manifest written\r\n");
-
-	put_ascii("\r\nData volume");
-	data = choose_volume(0, 0, " (FAT data disk)");
-	if (data >= 0 && data < (int)count && blocks[data]) {
-		if (write_marker(blocks[data], 'A', 2, roots[data]) < 0)
-			put_ascii("SETUP: data marker write failed\r\n");
-		else
-			put_ascii("SETUP: data marker written\r\n");
-	} else {
-		put_ascii("SETUP: no data marker written\r\n");
-	}
-
-	put_ascii("\r\nSETUP completed.  Eject/reconnect the target and boot it.\r\n");
+	put_ascii("\r\nSETUP completed. Reboot and boot from the target disk.\r\n");
 	return 0;
 }

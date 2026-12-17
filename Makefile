@@ -326,13 +326,14 @@ bootmap: $(UEFI_OBJS) $(UEFI_RUSTLIB)
 	$(ZIG) lld-link /subsystem:efi_application /entry:EfiMain /nodefaultlib /out:build/uefi/BOOTX64-map.efi /map:build/uefi/kernel.map $(UEFI_OBJS) $(UEFI_RUSTLIB)
 	@echo "  MAP     build/uefi/kernel.map"
 
-$(SETUP_IMAGE): build/uefi/arch/x86/uefi/setup.o build/uefi/arch/x86/uefi/setup-payload.o build/uefi/lib/string.o build/uefi/lib/crc32.o build/uefi/lib/vsprintf.o
+$(SETUP_IMAGE): build/uefi/arch/x86/uefi/setup.o build/uefi/arch/x86/uefi/setup-disk.o build/uefi/arch/x86/uefi/setup-fat32.o build/uefi/arch/x86/uefi/setup-ext2.o build/uefi/arch/x86/uefi/setup-payload.o build/uefi/lib/string.o build/uefi/lib/crc32.o build/uefi/lib/vsprintf.o
 	$(ZIG) cc -target x86_64-uefi -nostdlib -Wl,--subsystem,efi_application -o $@ $^
 	@echo "  UEFI    $@"
 
 build/uefi/arch/x86/uefi/setup-payload.o: arch/x86/uefi/setup-payload.S $(UEFI_IMAGE) $(BOOTMGR_IMAGE)
 	@mkdir -p $(dir $@)
-	$(ZIG) cc $(UEFI_CFLAGS) -c -o $@ $<
+	@rm -rf build/uefi/.payload-cache
+	ZIG_LOCAL_CACHE_DIR=build/uefi/.payload-cache $(ZIG) cc $(UEFI_CFLAGS) -c -o $@ $<
 
 
 $(BOOTMGR_IMAGE): build/uefi/arch/x86/uefi/bootmgr.o build/uefi/lib/string.o build/uefi/lib/crc32.o

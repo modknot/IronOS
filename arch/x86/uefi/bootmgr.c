@@ -340,6 +340,8 @@ static int find_volumes(void)
 		EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *sfs = 0;
 
 		g_esp_dev = li->DeviceHandle;
+		if (hp(li->DeviceHandle, &block_io_guid, (void **)&g_esp_block) != 0)
+			g_esp_block = 0;
 		if (hp(li->DeviceHandle, &g_sfs_guid, (void **)&sfs) == 0 &&
 		    sfs && sfs->OpenVolume(sfs, &g_esp_root) == 0)
 			;
@@ -612,10 +614,8 @@ static int confirm_trial(void)
 
 	if (m->confirmed || m->target == m->active)
 		return 0;
-	if (!g_data_root) {
-		put_ascii("boot: no data volume for trial confirmation\r\n");
+	if (!g_data_root && !g_data_block)
 		return -1;
-	}
 	if (read_marker(g_data_root, &marker) == 0 &&
 	    marker.slot == m->target && marker.boot_id == m->boot_id) {
 		u8 old_active = m->active;
@@ -658,7 +658,7 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *s
 	if (read_manifest(g_esp_root, &g_man) < 0)
 		default_manifest(&g_man);
 
-	if (!g_data_root)
+	if (!g_data_root && !g_data_block)
 		put_ascii("boot: data volume not found\r\n");
 
 	confirm_trial();

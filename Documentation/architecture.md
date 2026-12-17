@@ -14,6 +14,31 @@ is set and `kernel_main(magic, info)` is called.
 
 The UEFI path is a different story and lives in `arch/x86/uefi`.
 
+## UEFI installer and boot slots
+
+`SETUP.EFI` embeds `BOOTMGR.EFI` and `BOOTX64.EFI` and formats a whole disk
+itself instead of using the firmware's SimpleFileSystem driver. `setup-disk.c`
+owns 512-byte block I/O and the MBR; the MBR signature is `IROS`. Partition 1
+starts at LBA 2048, is 64 MiB of FAT32 and carries the boot files; partition 2
+starts right after it and fills the remaining 32-bit MBR sector count with
+ext2. `setup-fat32.c` writes the BPB, both FATs, FSInfo and the directory tree
+by hand; the FAT32 volume is two sectors shorter than the partition so the
+manifest in the ESP's last two sectors cannot be allocated as file data.
+`setup-ext2.c` writes 4 KiB-block ext2 with 32768-block groups and 512-inode
+groups, plus a root inode with `.` and `..`.
+
+The boot manager reads its manifest from the ESP's last two sectors
+(`LastBlock` and `LastBlock - 1`), so it takes the ESP block device from the
+loaded image handle instead of requiring `IRONMAN.BIN` files on a FAT volume.
+It writes the A/B slot request and trial marker to the data disk's raw tail.
+Slot A and slot B both hold the same kernel on a fresh install; switching
+slots through the boot menu bumps the manifest sequence.
+
+`setup-payload.S` uses `.incbin` for the two EFI images. Zig caches assembly
+output by source file contents, so changing `BOOTX64.EFI` alone leaves the
+old kernel embedded in `SETUP.EFI`. The Makefile therefore gives the payload
+object its own emptied `ZIG_LOCAL_CACHE_DIR` on every build.
+
 ## Interrupts
 
 `entry.S` generates one stub per exception, with a synthetic error code for

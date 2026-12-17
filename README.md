@@ -64,8 +64,9 @@ terminal.
 mingw32-make ZIG=<path-to-zig.exe> uefi
 ```
 
-Output is `build/uefi/BOOTX64.EFI`, also staged into
-`build/uefi/esp/EFI/BOOT/`:
+Output is `build/uefi/BOOTX64.EFI` (kernel), `build/uefi/BOOTMGR.EFI`
+(A/B boot manager) and `build/uefi/SETUP.EFI` (disk installer). The kernel is
+also staged into `build/uefi/esp/EFI/BOOT/`:
 
 ```
 qemu-system-x86_64 -machine q35 -m 256M \
@@ -218,11 +219,37 @@ push. It needs no local QEMU, EDK2 firmware or toolchain:
   under OVMF, captures a screenshot, injects every shifted symbol and the
   numeric keypad through the QEMU monitor, and requires the exact echo on COM1.
   Any panic/#PF/#GP fails the run.
+- **iso** — builds `IronOS.iso` whose EFI boot file is `SETUP.EFI`, boots it
+  under OVMF with a blank disk, confirms the install over the QEMU monitor,
+  then boots the installed disk alone and requires `/iron` to mount.
+- **publish-iso** — every push to `main` publishes the ISO as Release
+  `iso-<run number>`. Both installer-test serial logs are kept as CI
+  artefacts.
 - **release** — on a `v*` tag, publishes `IronOS-<tag>.zip` with the EFI image,
-  the screenshot and `LICENSE`.
+  the ISO, the screenshot and `LICENSE`.
 
-Download the artefacts under Actions, or the zip from Releases. Nothing in
-the build is stored in the repository.
+Download the artefacts under Actions, or the latest ISO from Releases. Nothing
+in the build is stored in the repository.
+
+## Installing IronOS from the ISO
+
+Download `IronOS.iso` from the latest `iso-*` Release and write it to a USB
+stick or attach it as a CD-ROM. Boot it in UEFI mode. The firmware starts
+`SETUP.EFI`:
+
+1. It lists every writable 512-byte-sector disk (`1:`..`9:`) and waits.
+2. Type the target disk number. Check the size, then press `Y`.
+3. It writes an MBR with a 64 MiB FAT32 ESP (partition 1) and an ext2 data
+   volume occupying the rest of the disk (partition 2).
+4. It formats both volumes, writes `EFI/BOOT/BOOTX64.EFI` (the boot manager)
+   and the kernel into both A and B slots, and writes the A/B manifest into
+   the last two sectors of the ESP.
+5. Remove the installation medium and boot the disk. The boot manager loads
+   slot A, the kernel mounts the ext2 partition at `/iron`, and the first
+   boot asks for a root password.
+
+The disk needs at least 129 MiB. The install is destructive: the selected
+disk's partition table and all existing partitions are replaced.
 
 ## Booting from a USB stick
 
