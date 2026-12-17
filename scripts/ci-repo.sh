@@ -186,7 +186,7 @@ guest_cmd 'pkg list' 'appdemo 1.0' 20
 guest_cmd 'pkg info appdemo' 'depends depdemo 1.0' 20
 guest_cmd 'run appdemo.apc' 'repoapp: version 1' 40
 guest_cmd 'run depdemo.apc' 'repodep: ready' 40
-guest_cmd 'pkg remove depdemo' 'pkg: cannot remove depdemo (16)' 20
+guest_cmd 'pkg remove depdemo' 'pkg: cannot remove depdemo (-16)' 20
 
 cat "$out/v2.raw" "$out/v2.sig" > "$www/repo.meta"
 guest_cmd 'pkg repo update' 'pkg: repository update complete (2 entries)' 90
