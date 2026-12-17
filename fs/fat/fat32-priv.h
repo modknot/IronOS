@@ -11,6 +11,11 @@
 #define FAT_EOC		0x0fffffff
 #define DIR_ENTRY_SIZE	32
 
+struct fat32_dir_slot {
+	u32 lba;
+	u32 off;
+};
+
 extern struct fat32_info fat32_info;
 extern int fat32_mounted;
 extern u8 fat32_sector[BLOCK_SECTOR_SIZE];
@@ -31,6 +36,12 @@ u32 fat32_dir_entry_size(u8 *e);
 int fat32_find_entry_in(u32 dir_cluster, const char *name,
 			u32 *entry_lba, u32 *entry_off,
 			u32 *first_cluster, u32 *size, u8 *attr);
+int fat32_find_entry_info(u32 dir_cluster, const char *name,
+			  u32 *entry_lba, u32 *entry_off,
+			  u32 *first_cluster, u32 *size, u8 *attr,
+			  struct fat32_dir_slot *lfn_slots, int *lfn_count);
+int fat32_resolve_parent(const char *path, u32 *dir_cluster,
+			 char *leaf, size_t leaf_size);
 int fat32_mkdir_entry(u32 dir_cluster, const char *name);
 int fat32_unlink_entry(u32 dir_cluster, const char *name);
 int fat32_find_entry(const char *path, u32 *entry_lba, u32 *entry_off,

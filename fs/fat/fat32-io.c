@@ -3,7 +3,6 @@
 #include <kernel/errno.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
-#include <kernel/wal.h>
 
 #include "fat32-priv.h"
 
@@ -14,7 +13,7 @@ int fat32_read_sector(u32 lba)
 
 int fat32_write_sector(u32 lba)
 {
-	return wal_write_sector(fat32_info.part_lba + lba, fat32_sector);
+	return block_write(fat32_info.part_lba + lba, 1, fat32_sector);
 }
 
 u32 fat32_cluster_to_lba(u32 cluster)

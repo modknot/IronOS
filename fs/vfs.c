@@ -153,14 +153,13 @@ int vfs_mkdir(struct inode *cwd, const char *path)
 		return ret;
 
 	/* Mounted filesystems implement mkdir themselves. */
+	if (dir_lookup(parent, name))
+		return -EEXIST;
 	if (parent->ops) {
 		if (!parent->ops->mkdir)
 			return -ENOSYS;
 		return parent->ops->mkdir(parent, name) ? 0 : -ENOMEM;
 	}
-
-	if (ramfs_lookup(parent, name))
-		return -EEXIST;
 
 	if (!ramfs_create(parent, name, S_IFDIR | 0755))
 		return -ENOMEM;

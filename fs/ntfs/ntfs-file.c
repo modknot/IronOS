@@ -3,7 +3,6 @@
 #include <kernel/errno.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
-#include <kernel/wal.h>
 
 #include "ntfs-priv.h"
 
@@ -41,7 +40,6 @@ ssize_t ntfs_write(struct ntfs_volume *vol, u64 record, const void *buf,
 	u64 alloc;
 	u64 initialized;
 	u32 attr_len;
-	int txn;
 	ssize_t ret;
 
 	if (read_record(vol, record, &rec) < 0)
@@ -57,10 +55,6 @@ ssize_t ntfs_write(struct ntfs_volume *vol, u64 record, const void *buf,
 
 	if (!count)
 		return 0;
-
-	txn = wal_begin();
-	if (txn < 0)
-		txn = 0;
 
 	attr_len = get_le32(rec + data + 4);
 	if (rec[data + 8]) {
@@ -118,14 +112,10 @@ ssize_t ntfs_write(struct ntfs_volume *vol, u64 record, const void *buf,
 		goto out;
 	}
 
-	if (txn)
-		(void)wal_commit();
 	ret = (ssize_t)count;
 	return ret;
 
 out:
-	if (txn)
-		(void)wal_abort();
 	return ret;
 }
 

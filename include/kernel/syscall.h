@@ -26,6 +26,12 @@
 #define SYS_FILE_READ 8
 #define SYS_FILE_WRITE 9
 #define SYS_FILE_CLOSE 10
+#define SYS_FILE_SEEK 11
+#define SYS_UNLINK 12
+#define SYS_MKDIR 13
+#define SYS_STAT 14
+#define SYS_READDIR 15
+#define SYS_SPAWN 16
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

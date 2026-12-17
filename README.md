@@ -129,7 +129,10 @@ programs receive mode `0755`, libraries `0644`. `pkg install` unpacks a
 MEXI archive, backs up replaced files under `/iron/work` and rolls back on
 failure, then records package ownership in `/iron/cfg/ironos-packages.bin`.
 `pkg list` reads that database; `pkg remove <name>` removes a package and its
-files, `pkg remove <app|lib> <name>` removes a single file. Installation and
+files, `pkg remove <app|lib> <name>` removes a single file. `pkg install
+<name> [version]` installs from the signed repository index and resolves
+missing exact-version dependencies recursively; `pkg search [text]`, `pkg info
+<name>` and `pkg upgrade` read or refresh that index. Installation and
 removal are root-only.
 
 MEXI version 3 is current; version 1 and version 2 archives are still accepted.
@@ -149,9 +152,11 @@ pkg install /iron/work/demo.mexi
 Repositories use Ed25519-signed metadata. `pkg repo add` stores one base URL
 and public key in `/iron/cfg/ironos-repo.bin`; `pkg repo update` downloads
 `repo.meta`, verifies the signature over the metadata with
-`iron_ed25519_verify`, then fetches and installs every listed `.mexi` whose
-version is newer than the installed one (each download is checked against the
-SHA-256 in the signed metadata):
+`iron_ed25519_verify`, caches it at `/iron/cfg/ironos-repo.meta`, then fetches
+and installs every listed `.mexi` whose version is newer than the installed
+one (each download is checked against the SHA-256 in the signed metadata).
+`pkg repo update` also accepts the base URL with or without a trailing slash,
+and a failed refresh removes the unverified cache.
 
 ```
 pkg repo add http://mirror.example/ironos <ed25519-public-key-hex>
@@ -175,14 +180,20 @@ and installation are separate commands, and fetching never executes a package.
 Applications (`.apc`) must be x86-64 ELF64 `ET_DYN` images built for the IronOS
 syscall ABI in [`include/ironos/syscall.h`](include/ironos/syscall.h). Syscalls
 enter through `int $0x80` with the call number in `rax` and arguments in `rdi`,
-`rsi`, `rdx`. The call table is `IRONOS_SYS_EXIT` (0), `WRITE` (1), `GETPID`
-(2), `SLEEP` (3), `TIME` (4), `UPTIME` (5), `MEM_ALLOC` (6), `FILE_OPEN` (7),
-`FILE_READ` (8), `FILE_WRITE` (9) and `FILE_CLOSE` (10). Calls 4-10 return a
-negative errno number on failure; `FILE_*` handles are per-task and at most
-eight can be open, and file data crosses the syscall boundary in 4096-byte
-chunks. `MEM_ALLOC` carves pages from a fixed 64-page user heap above the
-stack and is released with the process. A small no-libc application can be
-built with a Zig toolchain emitting freestanding x86-64 ELF objects:
+`rsi`, `rdx`, `r10`; four-argument calls use `ironos_syscall4()`. The call table
+is `IRONOS_SYS_EXIT` (0), `WRITE` (1), `GETPID` (2), `SLEEP` (3), `TIME` (4),
+`UPTIME` (5), `MEM_ALLOC` (6), `FILE_OPEN` (7), `FILE_READ` (8), `FILE_WRITE`
+(9), `FILE_CLOSE` (10), `FILE_SEEK` (11), `UNLINK` (12), `MKDIR` (13), `STAT`
+(14), `READDIR` (15) and `SPAWN` (16). Calls 4-16 return a negative errno
+number on failure; `FILE_*` handles are per-task and at most sixteen can be
+open, and file data crosses the syscall boundary in 4096-byte chunks.
+`FILE_SEEK` accepts `SEEK_SET`, `SEEK_CUR` and `SEEK_END`; `STAT` fills a
+32-byte `struct ironos_stat`; `READDIR` returns one directory entry name per
+call by index; `SPAWN` copies the path and up to 16 argv strings into kernel
+memory and starts the program through the ELF loader. `MEM_ALLOC` carves pages
+from a fixed 64-page user heap above the stack and is released with the
+process. A small no-libc application can be built with a Zig toolchain emitting
+freestanding x86-64 ELF objects:
 
 ```
 zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib \
@@ -210,9 +221,9 @@ still constrain executable loading.
 
 ## CI
 
-`.github/workflows/build.yml` runs the host tests (`make test`: Ed25519 plus
-the ext2/ramfs/auth/pkgdb suite) and then builds and boots the image on every
-push. It needs no local QEMU, EDK2 firmware or toolchain:
+`.github/workflows/build.yml` runs the host tests (`make test`: Ed25519, WAL,
+ext2/ramfs/auth/pkgdb) and then builds and boots the image on every push. It
+needs no local QEMU, EDK2 firmware or toolchain:
 
 - **uefi** — `make uefi`, uploads `BOOTX64.EFI` and `SETUP.EFI`, then rebuilds
   with `-DIRONOS_CI_AUTOTERM` (terminal opens on boot), boots the staged ESP
@@ -221,10 +232,16 @@ push. It needs no local QEMU, EDK2 firmware or toolchain:
   Any panic/#PF/#GP fails the run.
 - **iso** — builds `IronOS.iso` whose EFI boot file is `SETUP.EFI`, boots it
   under OVMF with a blank disk, confirms the install over the QEMU monitor,
-  then boots the installed disk alone and requires `/iron` to mount.
+  then boots the installed disk alone and requires `/iron` and `/disk` to
+  mount.
+- **install** — boots `SETUP.EFI` from a FAT boot volume with a second 256 MiB
+  disk attached, requires the boot volume to be excluded from the disk list
+  and installs to the remaining disk, then boots it and drives the serial
+  shell through FAT32 self-tests, the userspace syscall probe, package
+  create/install/list/info/remove and repository commands against a host HTTP
+  fixture.
 - **publish-iso** — every push to `main` publishes the ISO as Release
-  `iso-<run number>`. Both installer-test serial logs are kept as CI
-  artefacts.
+  `iso-<run number>`. Installer/guest serial logs are kept as CI artefacts.
 - **release** — on a `v*` tag, publishes `IronOS-<tag>.zip` with the EFI image,
   the ISO, the screenshot and `LICENSE`.
 
@@ -330,13 +347,21 @@ issue lives in `ahci-cmd.c` with READ DMA EXT, WRITE DMA EXT and FLUSH
 CACHE EXT, a 512-byte PRDT and a hand-built H2D FIS that uses SATA field
 order rather than ATA port order.
 
-FAT32 is split four ways: mount and BPB in `fat32.c`, sectors and mirrored
-FATs in `fat32-io.c`, 8.3 names in `fat32-dir.c`, read/write/chain rebuild
-in `fat32-file.c`. A write reserves the new cluster and links it
-afterwards, so a power cut leaves one lost cluster instead of a loop.
-`fat32-vfs.c` mounts it at `/disk`; `ls`, `cat`, `cd`, `stat`, `touch` and
-`echo >` go through the VFS. `mkdir` and `rm` there return `ENOSYS`, the
-ops table has no handler for them.
+FAT32 is split five ways: mount and BPB in `fat32.c`, sectors and mirrored
+FATs in `fat32-io.c`, 8.3 entries in `fat32-dir.c`, long file names and alias
+handling in `fat32-lfn.c`, read/write/chain rebuild in `fat32-file.c`. A write
+reserves the new cluster and links it afterwards, so a power cut leaves one
+lost cluster instead of a loop. `fat32-vfs.c` mounts it at `/disk`; `ls`, `cat`,
+`cd`, `stat`, `touch`, `echo >`, `mkdir`, `rm`, long names and nested
+directories work through the VFS and `fatfs` runs a self-test over all of
+them.
+
+The ext2 volume at `/iron` keeps an undo journal in its last 2048 sectors:
+`fs/persist/wal.c` validates the dual header on mount, rolls back an active
+record (old sector data plus flush) and clears it, and every ext2 metadata or
+file write goes through that journal before the target sector is written.
+FAT32 and NTFS writes use direct block writes followed by `block_flush`; there
+is no global WAL.
 
 `part.c` reads the MBR (extended chain included) or a GPT, then each
 partition's VBR. NTFS mounts read-only, boot partition as `/c`, data

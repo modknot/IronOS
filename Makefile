@@ -141,6 +141,7 @@ obj-y := \
 	fs/fat/fat32.o \
 	fs/fat/fat32-io.o \
 	fs/fat/fat32-dir.o \
+	fs/fat/fat32-lfn.o \
 	fs/fat/fat32-file.o \
 	fs/fat/fat32-vfs.o \
 	fs/ntfs/ntfs.o \
@@ -293,6 +294,7 @@ UEFI_C_SRCS := \
 	fs/fat/fat32.c \
 	fs/fat/fat32-io.c \
 	fs/fat/fat32-dir.c \
+	fs/fat/fat32-lfn.c \
 	fs/fat/fat32-file.c \
 	fs/fat/fat32-vfs.c \
 	fs/ntfs/ntfs.c \
@@ -388,7 +390,7 @@ EXT2_TEST_SRCS := tests/ext2_test.c fs/vfs.c fs/ramfs/ramfs.c \
 	fs/ext2/ext2.c fs/ext2/ext2-file.c fs/ext2/ext2-alloc.c \
 	fs/ext2/ext2-dir.c fs/ext2/ext2-mount.c security/security.c \
 	security/auth.c security/sha512.c kernel/pkgdb.c lib/string.c \
-	lib/crc32.c
+	lib/crc32.c fs/persist/wal.c
 
 build/tests/ext2_test: $(EXT2_TEST_SRCS)
 	@mkdir -p $(dir $@)
@@ -397,8 +399,16 @@ build/tests/ext2_test: $(EXT2_TEST_SRCS)
 test-ext2: build/tests/ext2_test
 	$<
 
-test: test-ed25519 test-ext2
+build/tests/wal_test: tests/wal_test.c fs/persist/wal.c lib/string.c lib/crc32.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOST_CFLAGS) -o $@ tests/wal_test.c fs/persist/wal.c \
+		lib/string.c lib/crc32.c
+
+test-wal: build/tests/wal_test
+	$<
+
+test: test-ed25519 test-ext2 test-wal
 
 -include $(OBJS:.o=.d)
 
-.PHONY: all iso run uefi clean test test-ed25519 test-ext2
+.PHONY: all iso run uefi clean test test-ed25519 test-ext2 test-wal

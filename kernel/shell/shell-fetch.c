@@ -63,7 +63,8 @@ static int safe_filename(const char *name)
 	size_t i;
 
 	if (!length || length > NAME_MAX || length < 6 ||
-	    strcmp(name + length - 5, ".mexi"))
+	    (strcmp(name + length - 5, ".mexi") &&
+	     strcmp(name + length - 5, ".meta")))
 		return 0;
 	for (i = 0; i < length; i++) {
 		char c = name[i];

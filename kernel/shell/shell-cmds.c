@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <asm/io.h>
 #include <kernel/block.h>
+#include <kernel/ext2.h>
 #include <kernel/fat32.h>
 #include <kernel/gui.h>
 #include <kernel/hda.h>
@@ -134,8 +135,9 @@ void cmd_settings(int argc, char **argv)
 void cmd_persist(void)
 {	printk("persist: fat32 %s, wal %s generation %u recovered %u\n",
 	       fat32_ready() ? "mounted" : "absent",
-	       wal_ready() ? "ready" : "absent",
-	       (unsigned int)wal_generation(), (unsigned int)wal_recovered());
+	       ext2_wal_ready() ? "ready" : "absent",
+	       (unsigned int)ext2_wal_generation(),
+	       (unsigned int)ext2_wal_recovered());
 	printk("settings=%s log=%s user=%s boot=%s\n",
 	       PERSIST_SETTINGS_PATH, PERSIST_LOG_PATH,
 	       PERSIST_USER_PATH, PERSIST_BOOT_PATH);

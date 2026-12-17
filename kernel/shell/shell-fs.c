@@ -529,12 +529,28 @@ void cmd_fatput(int argc, char **argv)
 		printk("fatput: wrote %u bytes to %s\n", (unsigned int)len, argv[1]);
 }
 
+struct fatfs_scan {
+	const char *want;
+	int found;
+};
+
+static int fatfs_scan_cb(const char *name, void *arg)
+{
+	struct fatfs_scan *scan = arg;
+
+	if (!strcmp(name, scan->want))
+		scan->found = 1;
+	return 0;
+}
+
 void cmd_fatfs(void)
 {
 	struct inode *disk;
 	struct inode *dir;
 	struct inode *file;
+	struct fatfs_scan scan;
 	char text[] = "hello";
+	char buf[16];
 	int ret = 0;
 
 	disk = vfs_lookup_path("/disk", shell_cwd);
@@ -548,20 +564,61 @@ void cmd_fatfs(void)
 	dir = vfs_lookup_path("/disk/FSTEST", shell_cwd);
 	if (!dir || vfs_mkdir(dir, "SUB") < 0)
 		ret = -2;
+	if (vfs_mkdir(disk, "FSTEST/Long Folder Name") < 0)
+		ret = -7;
 
 	file = vfs_create_file(shell_cwd, "/disk/FSTEST/A.TXT");
 	if (!file || vfs_write(file, text, 5, 0) != 5)
 		ret = -3;
-
 	if (vfs_unlink(shell_cwd, "/disk/FSTEST/A.TXT") < 0)
 		ret = -4;
+
+	file = vfs_create_file(shell_cwd,
+			       "/disk/FSTEST/Long Folder Name/Deep File.txt");
+	if (!file || vfs_write(file, text, 5, 0) != 5)
+		ret = -8;
+	file = vfs_lookup_path("/disk/FSTEST/Long Folder Name/Deep File.txt",
+			       shell_cwd);
+	if (!file)
+		ret = -9;
+	else {
+		struct inode *lower = vfs_lookup_path(
+			"/disk/FSTEST/long folder name/DEEP FILE.TXT",
+			shell_cwd);
+
+		if (!lower || lower->ino != file->ino)
+			ret = -9;
+	}
+	memset(buf, 0, sizeof(buf));
+	if (!file || vfs_read(file, buf, sizeof(buf), 0) != 5 ||
+	    memcmp(buf, text, 5))
+		ret = -10;
+	scan.want = "Deep File.txt";
+	scan.found = 0;
+	dir = vfs_lookup_path("/disk/FSTEST/Long Folder Name", shell_cwd);
+	if (!dir)
+		ret = -11;
+	else
+		vfs_readdir(dir, fatfs_scan_cb, &scan);
+	if (!scan.found)
+		ret = -12;
+	if (vfs_unlink(shell_cwd,
+		       "/disk/FSTEST/Long Folder Name/Deep File.txt") < 0)
+		ret = -13;
+	if (vfs_unlink(shell_cwd, "/disk/FSTEST/Long Folder Name") < 0)
+		ret = -14;
+	if (vfs_lookup_path("/disk/FSTEST/Long Folder Name", shell_cwd))
+		ret = -15;
+
 	if (vfs_unlink(shell_cwd, "/disk/FSTEST/SUB") < 0)
 		ret = -5;
 	if (vfs_unlink(shell_cwd, "/disk/FSTEST") < 0)
 		ret = -6;
 
-	printk("fatfs: %s (mkdir/write/unlink empty dir)\n",
+	printk("fatfs: %s (mkdir/lfn/subdir/write/read/unlink)\n",
 	       ret ? "FAIL" : "PASS");
+	if (ret)
+		printk("fatfs: failed step %d\n", -ret);
 }
 
 static char ntfs_test_name[NAME_MAX + 1];

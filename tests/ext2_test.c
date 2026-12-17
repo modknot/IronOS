@@ -167,31 +167,6 @@ const struct partition_info *part_get(int index)
 	return index == 0 ? &test_partition : NULL;
 }
 
-int wal_ready(void)
-{
-	return 0;
-}
-
-int wal_begin(void)
-{
-	return 0;
-}
-
-int wal_abort(void)
-{
-	return 0;
-}
-
-int wal_commit(void)
-{
-	return 0;
-}
-
-int wal_write_sector(u64 lba, const void *data)
-{
-	return block_write(lba, 1, data);
-}
-
 static int write_qemu_fixture(const char *path)
 {
 	u8 mbr[BLOCK_SECTOR_SIZE] = { 0 };

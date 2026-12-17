@@ -3,6 +3,7 @@
 #define _IRONOS_SHELL_INTERNAL_H
 
 #include <kernel/fs.h>
+#include <kernel/mexi.h>
 #include <kernel/types.h>
 
 #define SHELL_LINE_MAX 256
@@ -27,12 +28,17 @@ void cmd_rm(struct inode *cwd, int argc, char **argv);
 void cmd_install(struct inode *cwd, int argc, char **argv);
 void cmd_pkg(struct inode *cwd, int argc, char **argv);
 void cmd_mexi_install(struct inode *cwd, const char *path);
+int mexi_install_file(const char *path);
+int mexi_archive_info(const char *path, struct mexi_archive_info *out);
 void cmd_mexi_create(struct inode *cwd, const char *name,
 		     const char *version, const char *manifest,
 		     const char *output);
 void cmd_pkg_fetch(const char *url, const char *sha256);
 int pkg_fetch_to(const char *url, const char *sha256, const char *target);
 void cmd_pkg_repo(struct inode *cwd, int argc, char **argv);
+void cmd_pkg_repo_search(const char *term);
+int pkg_repo_install(const char *name, const char *version);
+int pkg_repo_show_entry(const char *name, const char *version);
 void cmd_run(int argc, char **argv);
 void cmd_stat(struct inode *cwd, int argc, char **argv);
 void cmd_chmod(struct inode *cwd, int argc, char **argv);

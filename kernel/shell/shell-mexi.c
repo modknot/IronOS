@@ -571,7 +571,7 @@ static int rollback_install(struct mexi_package *package,
 	return ret;
 }
 
-void cmd_mexi_install(struct inode *cwd, const char *archive_path)
+static int install_archive(struct inode *cwd, const char *archive_path)
 {
 	struct inode *source;
 	struct mexi_package package;
@@ -589,18 +589,18 @@ void cmd_mexi_install(struct inode *cwd, const char *archive_path)
 
 	if (security_current_cred()->uid != 0) {
 		printk("pkg: install requires root\n");
-		return;
+		return -EPERM;
 	}
 	source = vfs_lookup_path(archive_path, cwd);
 	if (!source || !S_ISREG(source->mode)) {
 		printk("pkg: archive is not a regular file\n");
-		return;
+		return -EINVAL;
 	}
 	ret = parse_archive(source, &package);
 	if (ret < 0) {
 		printk("pkg: invalid or failed archive %s (%d)\n",
 		       archive_path, ret);
-		return;
+		return ret;
 	}
 	memset(&db, 0, sizeof(db));
 	memset(&old_db, 0, sizeof(old_db));
@@ -610,6 +610,7 @@ void cmd_mexi_install(struct inode *cwd, const char *archive_path)
 		goto fail_package;
 	}
 	if (pkgdb_load(&old_db) < 0) {
+		ret = -EIO;
 		printk("pkg: cannot snapshot package database\n");
 		goto fail_db;
 	}
@@ -778,7 +779,7 @@ void cmd_mexi_install(struct inode *cwd, const char *archive_path)
 	kfree(old_files);
 	printk("installed package %s %s (%llu files)\n", package.name,
 	       package.version, (unsigned long long)package.file_count);
-	return;
+	return 0;
 
 rollback:
 	(void)rollback_install(&package, &db, &old_db, old_files,
@@ -794,4 +795,51 @@ fail_package:
 	kfree(package.dependencies);
 	kfree(old_files);
 	printk("pkg: invalid or failed archive %s (%d)\n", archive_path, ret);
+	return ret < 0 ? ret : -EIO;
+}
+
+void cmd_mexi_install(struct inode *cwd, const char *path)
+{
+	(void)install_archive(cwd, path);
+}
+
+int mexi_install_file(const char *path)
+{
+	return install_archive(ramfs_root(), path);
+}
+
+int mexi_archive_info(const char *path, struct mexi_archive_info *out)
+{
+	struct inode *source;
+	struct mexi_package package;
+	u64 i;
+	int ret;
+
+	if (!out)
+		return -EINVAL;
+	memset(out, 0, sizeof(*out));
+	source = vfs_lookup_path(path, ramfs_root());
+	if (!source || !S_ISREG(source->mode))
+		return -ENOENT;
+	ret = parse_archive(source, &package);
+	if (ret < 0)
+		return ret;
+	if (package.dependency_count > MEXI_ARCHIVE_DEPS_MAX) {
+		ret = -E2BIG;
+		goto out;
+	}
+	strcpy(out->name, package.name);
+	strcpy(out->version, package.version);
+	out->dependency_count = (u32)package.dependency_count;
+	for (i = 0; i < package.dependency_count; i++) {
+		strcpy(out->dependencies[i].name,
+		       package.dependencies[i].name);
+		strcpy(out->dependencies[i].version,
+		       package.dependencies[i].version);
+	}
+	ret = 0;
+out:
+	kfree(package.files);
+	kfree(package.dependencies);
+	return ret;
 }

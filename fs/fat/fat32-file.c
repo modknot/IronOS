@@ -2,10 +2,11 @@
 #include <kernel/block.h>
 #include <kernel/errno.h>
 #include <kernel/fat32.h>
+#include <kernel/fs.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
-#include <kernel/wal.h>
 
+#include "fat32-lfn.h"
 #include "fat32-priv.h"
 
 int fat32_read(const char *path, void *buf, u32 max)
@@ -114,22 +115,14 @@ int fat32_write_entry(u32 dir_cluster, const char *name,
 	u32 cluster;
 	u32 size;
 	u8 attr;
-	u8 name11[11];
 	u8 *e;
 	u32 first;
-	u32 slot_lba;
-	u32 slot_off;
-	int txn;
 	int err = -EIO;
 
 	if (!fat32_mounted)
 		return -ENODEV;
 	if (dir_cluster < 2)
 		return -EINVAL;
-
-	txn = wal_begin();
-	if (txn < 0)
-		txn = 0;
 
 	if (fat32_find_entry_in(dir_cluster, name, &lba, &off, &cluster, &size,
 				&attr) == 0) {
@@ -168,14 +161,7 @@ int fat32_write_entry(u32 dir_cluster, const char *name,
 		if (fat32_write_sector(lba) < 0)
 			goto fail;
 
-		if (txn)
-			(void)wal_commit();
 		return block_flush();
-	}
-
-	if (!fat32_find_free_dir_slot_in(dir_cluster, &slot_lba, &slot_off)) {
-		err = -ENOSPC;
-		goto fail;
 	}
 
 	if (len) {
@@ -190,41 +176,26 @@ int fat32_write_entry(u32 dir_cluster, const char *name,
 		first = 0;
 	}
 
-	if (fat32_read_sector(slot_lba) < 0)
+	err = fat32_write_dir_entries(dir_cluster, name, 0x20, first, len);
+	if (err < 0)
 		goto fail;
 
-	e = fat32_sector + slot_off * DIR_ENTRY_SIZE;
-	memset(e, 0, DIR_ENTRY_SIZE);
-	fat32_encode_name(name, name11);
-	memcpy(e, name11, 11);
-	e[11] = 0x20;
-	fat32_set_dir_entry_cluster(e, first);
-	*(u32 *)(e + 28) = len;
-
-	if (fat32_write_sector(slot_lba) < 0)
-		goto fail;
-
-	if (txn)
-		(void)wal_commit();
 	return block_flush();
 
 fail:
-	if (txn)
-		(void)wal_abort();
 	return err;
 }
 
 int fat32_write(const char *path, const void *buf, u32 len)
 {
-	while (*path == '/')
-		path++;
-	if (!strncmp(path, "disk/", 5))
-		path += 5;
+	char leaf[NAME_MAX + 1];
+	u32 dir_cluster;
+	int ret;
 
-	if (!*path)
-		return -EINVAL;
-
-	return fat32_write_entry(fat32_info.root_cluster, path, buf, len);
+	ret = fat32_resolve_parent(path, &dir_cluster, leaf, sizeof(leaf));
+	if (ret < 0)
+		return ret;
+	return fat32_write_entry(dir_cluster, leaf, buf, len);
 }
 
 static void fat32_make_dot_entry(u8 *e, const char *name, u32 cluster)
@@ -262,13 +233,8 @@ int fat32_mkdir_entry(u32 dir_cluster, const char *name)
 	u32 old_cluster;
 	u32 old_size;
 	u8 old_attr;
-	u32 slot_lba;
-	u32 slot_off;
 	u32 child;
-	u8 name11[11];
-	u8 *e;
-	int txn;
-	int err = -EIO;
+	int err;
 
 	if (!fat32_mounted)
 		return -ENODEV;
@@ -279,45 +245,23 @@ int fat32_mkdir_entry(u32 dir_cluster, const char *name)
 				&old_size, &old_attr) == 0)
 		return -EEXIST;
 
-	if (!fat32_find_free_dir_slot_in(dir_cluster, &slot_lba, &slot_off))
-		return -ENOSPC;
-
-	txn = wal_begin();
-	if (txn < 0)
-		txn = 0;
-
 	child = fat32_alloc_cluster();
-	if (!child) {
-		err = -ENOSPC;
-		goto fail;
+	if (!child)
+		return -ENOSPC;
+	if (fat32_init_dir_cluster(child, dir_cluster) < 0 ||
+	    fat32_fat_set(child, FAT_EOC) < 0) {
+		fat32_free_chain(child);
+		return -EIO;
 	}
-	if (fat32_init_dir_cluster(child, dir_cluster) < 0)
-		goto fail;
-	if (fat32_fat_set(child, FAT_EOC) < 0)
-		goto fail;
 
-	if (fat32_read_sector(slot_lba) < 0)
-		goto fail;
+	err = fat32_write_dir_entries(dir_cluster, name, FAT_ATTR_DIR,
+				      child, 0);
+	if (err < 0) {
+		fat32_free_chain(child);
+		return err;
+	}
 
-	e = fat32_sector + slot_off * DIR_ENTRY_SIZE;
-	memset(e, 0, DIR_ENTRY_SIZE);
-	fat32_encode_name(name, name11);
-	memcpy(e, name11, 11);
-	e[11] = FAT_ATTR_DIR;
-	fat32_set_dir_entry_cluster(e, child);
-	*(u32 *)(e + 28) = 0;
-
-	if (fat32_write_sector(slot_lba) < 0)
-		goto fail;
-
-	if (txn)
-		(void)wal_commit();
 	return block_flush();
-
-fail:
-	if (txn)
-		(void)wal_abort();
-	return err;
 }
 
 static int fat32_dir_empty(u32 cluster)
@@ -350,22 +294,24 @@ static int fat32_dir_empty(u32 cluster)
 
 int fat32_unlink_entry(u32 dir_cluster, const char *name)
 {
+	struct fat32_dir_slot lfn_slots[FAT_LFN_MAX_ENTRIES];
 	u32 lba;
 	u32 off;
 	u32 cluster;
 	u32 size;
 	u8 attr;
+	int lfn_count = 0;
 	u8 *e;
-	int txn;
 	int err;
+	int i;
 
 	if (!fat32_mounted)
 		return -ENODEV;
 	if (dir_cluster < 2 || !name || !*name)
 		return -EINVAL;
 
-	err = fat32_find_entry_in(dir_cluster, name, &lba, &off, &cluster,
-				  &size, &attr);
+	err = fat32_find_entry_info(dir_cluster, name, &lba, &off, &cluster,
+				    &size, &attr, lfn_slots, &lfn_count);
 	if (err < 0)
 		return err;
 
@@ -378,32 +324,27 @@ int fat32_unlink_entry(u32 dir_cluster, const char *name)
 			return -ENOTEMPTY;
 	}
 
-	txn = wal_begin();
-	if (txn < 0)
-		txn = 0;
-
 	if (cluster >= 2)
 		fat32_free_chain(cluster);
 
-	if (fat32_read_sector(lba) < 0) {
-		err = -EIO;
-		goto fail;
+	for (i = 0; i < lfn_count; i++) {
+		if (fat32_read_sector(lfn_slots[i].lba) < 0)
+			return -EIO;
+		e = fat32_sector +
+		    lfn_slots[i].off * DIR_ENTRY_SIZE;
+		e[0] = 0xe5;
+		if (fat32_write_sector(lfn_slots[i].lba) < 0)
+			return -EIO;
 	}
+
+	if (fat32_read_sector(lba) < 0)
+		return -EIO;
 	e = fat32_sector + off * DIR_ENTRY_SIZE;
 	e[0] = 0xe5;
-	if (fat32_write_sector(lba) < 0) {
-		err = -EIO;
-		goto fail;
-	}
+	if (fat32_write_sector(lba) < 0)
+		return -EIO;
 
-	if (txn)
-		(void)wal_commit();
 	return block_flush();
-
-fail:
-	if (txn)
-		(void)wal_abort();
-	return err;
 }
 
 int fat32_read_data(u32 start_cluster, u32 file_size, void *buf, u32 max,

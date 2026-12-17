@@ -6,6 +6,7 @@
 
 #define PKGREPO_CONFIG_PATH "/iron/cfg/ironos-repo.bin"
 #define PKGREPO_METADATA_PATH "/iron/work/ironos-repo.meta"
+#define PKGREPO_CACHE_PATH "/iron/cfg/ironos-repo.meta"
 #define PKGREPO_URL_MAX 512
 #define PKGREPO_ENTRY_PATH_MAX 384
 

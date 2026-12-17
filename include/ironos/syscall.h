@@ -16,11 +16,30 @@
 #define IRONOS_SYS_FILE_READ 8
 #define IRONOS_SYS_FILE_WRITE 9
 #define IRONOS_SYS_FILE_CLOSE 10
+#define IRONOS_SYS_FILE_SEEK 11
+#define IRONOS_SYS_UNLINK 12
+#define IRONOS_SYS_MKDIR 13
+#define IRONOS_SYS_STAT 14
+#define IRONOS_SYS_READDIR 15
+#define IRONOS_SYS_SPAWN 16
 
 #define IRONOS_OPEN_READ 1
 #define IRONOS_OPEN_WRITE 2
 #define IRONOS_OPEN_CREATE 4
 #define IRONOS_OPEN_TRUNC 8
+
+#define IRONOS_SEEK_SET 0
+#define IRONOS_SEEK_CUR 1
+#define IRONOS_SEEK_END 2
+
+struct ironos_stat {
+	uint64_t size;
+	uint32_t mode;
+	uint32_t uid;
+	uint32_t gid;
+	uint32_t reserved;
+	uint64_t ino;
+};
 
 struct ironos_time {
 	uint32_t year;
@@ -66,6 +85,21 @@ static inline long ironos_syscall3(long number, uintptr_t arg0,
 			 : "=a"(result)
 			 : "a"(number), "D"(arg0), "S"(arg1), "d"(arg2)
 			 : "memory", "cc", "rcx", "r8", "r9", "r10", "r11");
+	return result;
+}
+
+static inline long ironos_syscall4(long number, uintptr_t arg0,
+				   uintptr_t arg1, uintptr_t arg2,
+				   uintptr_t arg3)
+{
+	register uintptr_t r10 __asm__("r10") = arg3;
+	long result;
+
+	__asm__ volatile("int $0x80"
+			 : "=a"(result)
+			 : "a"(number), "D"(arg0), "S"(arg1), "d"(arg2),
+			   "r"(r10)
+			 : "memory", "cc", "rcx", "r8", "r9", "r11");
 	return result;
 }
 
@@ -122,6 +156,41 @@ static inline long ironos_file_write(long handle, const void *buffer,
 static inline long ironos_file_close(long handle)
 {
 	return ironos_syscall2(IRONOS_SYS_FILE_CLOSE, (uintptr_t)handle, 0);
+}
+
+static inline long ironos_file_seek(long handle, long offset, int whence)
+{
+	return ironos_syscall3(IRONOS_SYS_FILE_SEEK, (uintptr_t)handle,
+			       (uintptr_t)offset, (uintptr_t)whence);
+}
+
+static inline long ironos_unlink(const char *path)
+{
+	return ironos_syscall2(IRONOS_SYS_UNLINK, (uintptr_t)path, 0);
+}
+
+static inline long ironos_mkdir(const char *path)
+{
+	return ironos_syscall2(IRONOS_SYS_MKDIR, (uintptr_t)path, 0);
+}
+
+static inline long ironos_stat(const char *path, struct ironos_stat *out)
+{
+	return ironos_syscall2(IRONOS_SYS_STAT, (uintptr_t)path,
+			       (uintptr_t)out);
+}
+
+static inline long ironos_readdir(const char *path, unsigned long index,
+				  char *name, size_t size)
+{
+	return ironos_syscall4(IRONOS_SYS_READDIR, (uintptr_t)path, index,
+			       (uintptr_t)name, size);
+}
+
+static inline long ironos_spawn(const char *path, char **argv)
+{
+	return ironos_syscall2(IRONOS_SYS_SPAWN, (uintptr_t)path,
+			       (uintptr_t)argv);
 }
 
 static inline __attribute__((noreturn)) void ironos_exit(void)

@@ -64,11 +64,6 @@ int ext2_open_volume(struct ext2_volume *vol,
 	if (vol->start_lba >= block_sectors() ||
 	    vol->sectors > block_sectors() - vol->start_lba)
 		return -EINVAL;
-	if (wal_ready() &&
-	    (vol->start_lba > block_sectors() - WAL_RESERVE_SECTORS ||
-	     vol->sectors > block_sectors() - WAL_RESERVE_SECTORS -
-			    vol->start_lba))
-		return -EROFS;
 	if (ext2_read_bytes(vol, 1024, super, sizeof(super)) < 0)
 		return -EIO;
 	if (ext2_get16(super + 56) != EXT2_SUPER_MAGIC)
@@ -125,7 +120,35 @@ int ext2_open_volume(struct ext2_volume *vol,
 	    (u64)vol->blocks_count * vol->block_size >
 	    vol->sectors * BLOCK_SECTOR_SIZE)
 		return -EINVAL;
+
+	if (vol->sectors >= WAL_RESERVE_SECTORS + 64 &&
+	    (u64)vol->blocks_count * vol->block_size <=
+	    (vol->sectors - WAL_RESERVE_SECTORS) * BLOCK_SECTOR_SIZE) {
+		u64 journal_lba = vol->start_lba + vol->sectors -
+				  WAL_RESERVE_SECTORS;
+
+		if (wal_mount(&vol->wal, journal_lba, vol->start_lba) < 0)
+			printk("ext2: no WAL journal at LBA %llu (mounted without one)\n",
+			       (unsigned long long)journal_lba);
+	} else {
+		printk("ext2: volume too small for a WAL journal\n");
+	}
 	return 0;
+}
+
+int ext2_wal_ready(void)
+{
+	return volume_count && wal_ready(&volumes[0].wal);
+}
+
+u32 ext2_wal_generation(void)
+{
+	return volume_count ? wal_generation(&volumes[0].wal) : 0;
+}
+
+u32 ext2_wal_recovered(void)
+{
+	return volume_count ? wal_recovered(&volumes[0].wal) : 0;
 }
 
 int ext2_mount_all(void)

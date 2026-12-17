@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+#include <kernel/crc32.h>
 #include <kernel/string.h>
+#include <kernel/wal.h>
 
 #include "setup.h"
 
@@ -32,7 +34,7 @@ static void put32(u8 *p, u32 v)
 int setup_format_ext2(EFI_BLOCK_IO_PROTOCOL *disk, u64 part_lba,
 		      u64 part_sectors)
 {
-	u64 blocks64 = part_sectors / EXT2_SECTORS_PER_BLOCK;
+	u64 blocks64;
 	u32 blocks_count;
 	u32 group_count;
 	u32 gdt_blocks;
@@ -41,6 +43,12 @@ int setup_format_ext2(EFI_BLOCK_IO_PROTOCOL *disk, u64 part_lba,
 	u64 free_blocks_total = 0;
 	u64 free_inodes_total;
 	u8 super[1024];
+
+	if (part_sectors <= WAL_RESERVE_SECTORS +
+			    (u64)64 * EXT2_SECTORS_PER_BLOCK)
+		return -1;
+	blocks64 = (part_sectors - WAL_RESERVE_SECTORS) /
+		   EXT2_SECTORS_PER_BLOCK;
 
 	if (blocks64 < 64)
 		return -1;
@@ -232,6 +240,32 @@ int setup_format_ext2(EFI_BLOCK_IO_PROTOCOL *disk, u64 part_lba,
 		if (setup_write_zeros(disk, lba,
 				      (u64)(2 + EXT2_INODE_TABLE_BLOCKS) *
 				      EXT2_BLOCK_SIZE) < 0)
+			return -1;
+	}
+	{
+		u64 journal_lba = part_lba + part_sectors -
+				  WAL_RESERVE_SECTORS;
+		struct wal_disk_header header;
+		u8 wal_headers[WAL_HEADER_SIZE * 2];
+
+		memset(&header, 0, sizeof(header));
+		memcpy(header.magic, WAL_MAGIC, 8);
+		header.version = WAL_VERSION;
+		header.header_size = WAL_HEADER_SIZE;
+		header.journal_lba = journal_lba;
+		header.journal_sectors = WAL_MAX_RECORDS * WAL_REC_SECTORS;
+		header.active = 0;
+		header.seq = 1;
+		header.count = 0;
+		header.record_sectors = WAL_REC_SECTORS;
+		header.data_start = part_lba;
+		header.data_end = journal_lba;
+		header.stamp = 1;
+		header.crc = crc32_buf(&header, WAL_HEADER_CRC_LEN);
+		memcpy(wal_headers, &header, WAL_HEADER_SIZE);
+		memcpy(wal_headers + WAL_HEADER_SIZE, &header, WAL_HEADER_SIZE);
+		if (setup_block_write(disk, journal_lba, wal_headers,
+				      sizeof(wal_headers)) < 0)
 			return -1;
 	}
 	return 0;

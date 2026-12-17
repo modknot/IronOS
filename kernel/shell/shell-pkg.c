@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <kernel/errno.h>
 #include <kernel/fs.h>
+#include <kernel/mexi.h>
 #include <kernel/pkgdb.h>
 #include <kernel/printk.h>
 #include <kernel/proc.h>
@@ -223,6 +224,35 @@ static int package_remove(const char *name)
 	return ret;
 }
 
+static int package_info(const char *name)
+{
+	struct pkgdb db;
+	struct pkgdb_package *package;
+	u64 i;
+	int ret;
+
+	ret = pkgdb_load(&db);
+	if (ret < 0)
+		return ret;
+	package = pkgdb_find(&db, name);
+	if (!package) {
+		pkgdb_free(&db);
+		return -ENOENT;
+	}
+	printk("package: %s %s\n", package->name, package->version);
+	for (i = 0; i < package->file_count; i++) {
+		printk("  %s %s\n",
+		       package->files[i].kind == MEXI_FILE_APP ? "app" : "lib",
+		       package->files[i].name);
+	}
+	for (i = 0; i < package->dependency_count; i++) {
+		printk("  depends %s %s\n", package->dependencies[i].name,
+		       package->dependencies[i].version);
+	}
+	pkgdb_free(&db);
+	return 0;
+}
+
 void cmd_pkg(struct inode *cwd, int argc, char **argv)
 {
 	char path[PATH_MAX];
@@ -230,7 +260,15 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 
 	(void)cwd;
 	if (argc == 3 && !strcmp(argv[1], "install")) {
-		cmd_mexi_install(cwd, argv[2]);
+		if (argv[2][0] == '/' || vfs_lookup_path(argv[2], cwd))
+			cmd_mexi_install(cwd, argv[2]);
+		else
+			(void)pkg_repo_install(argv[2], NULL);
+		return;
+	}
+	if (argc == 4 && !strcmp(argv[1], "install") &&
+	    argv[2][0] != '/' && !vfs_lookup_path(argv[2], cwd)) {
+		(void)pkg_repo_install(argv[2], argv[3]);
 		return;
 	}
 	if (argc == 6 && !strcmp(argv[1], "create")) {
@@ -241,8 +279,28 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 		cmd_pkg_fetch(argv[2], argv[3]);
 		return;
 	}
-	if ((argc == 4 || argc == 3) && !strcmp(argv[1], "repo")) {
-		cmd_pkg_repo(cwd, argc, argv);
+	if (argc >= 3 && !strcmp(argv[1], "repo")) {
+		cmd_pkg_repo(cwd, argc - 1, argv + 1);
+		return;
+	}
+	if (argc == 2 && !strcmp(argv[1], "upgrade")) {
+		char *repo_argv[2] = { "repo", "update" };
+
+		cmd_pkg_repo(cwd, 2, repo_argv);
+		return;
+	}
+	if ((argc == 2 || argc == 3) && !strcmp(argv[1], "search")) {
+		cmd_pkg_repo_search(argc == 3 ? argv[2] : "");
+		return;
+	}
+	if (argc == 3 && !strcmp(argv[1], "info") &&
+	    package_name_valid(argv[2])) {
+		if (package_info(argv[2]) == 0)
+			return;
+		ret = pkg_repo_show_entry(argv[2], NULL);
+		if (ret < 0)
+			printk("pkg: package %s is not installed or listed\n",
+			       argv[2]);
 		return;
 	}
 	if (argc == 2 && !strcmp(argv[1], "list")) {
@@ -267,8 +325,9 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 	    (strcmp(argv[2], "app") && strcmp(argv[2], "lib")) ||
 	    !package_name_valid(argv[3])) {
 		printk("usage: pkg create <name> <version> <manifest> <output> | "
-		       "pkg list | pkg install <archive> | "
+		       "pkg list | pkg install <archive|name> [version] | "
 		       "pkg fetch <http-url> <sha256> | "
+		       "pkg search [text] | pkg info <name> | pkg upgrade | "
 		       "pkg repo add <http-url> <ed25519-public-key> | "
 		       "pkg repo update | "
 		       "pkg remove <name> | "

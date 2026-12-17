@@ -117,7 +117,7 @@ static struct inode *ext2_create_common(struct inode *dir, const char *name,
 		return NULL;
 	}
 
-	transaction = ext2_tx_begin();
+	transaction = ext2_tx_begin(vol);
 	if (transaction < 0)
 		return NULL;
 	ret = ext2_alloc_inode(vol, is_directory, &ino);
@@ -193,7 +193,7 @@ static struct inode *ext2_create_common(struct inode *dir, const char *name,
 		if (ret < 0)
 			goto failed;
 	}
-	ret = ext2_tx_end(transaction, 0);
+	ret = ext2_tx_end(vol, transaction, 0);
 	transaction = 0;
 	if (ret < 0)
 		goto failed_no_tx;
@@ -212,7 +212,8 @@ static struct inode *ext2_create_common(struct inode *dir, const char *name,
 	return created;
 
 failed:
-	(void)ext2_tx_end(transaction, ret);
+	printk("ext2: create '%s' failed (%d)\n", name, ret);
+	(void)ext2_tx_end(vol, transaction, ret);
 failed_no_tx:
 	if (zero_block)
 		kfree(zero_block);
@@ -364,7 +365,7 @@ int ext2_unlink(struct inode *dir, const char *name)
 		ret = -EIO;
 		goto release_target;
 	}
-	transaction = ext2_tx_begin();
+	transaction = ext2_tx_begin(vol);
 	if (transaction < 0) {
 		ret = transaction;
 		goto release_target;
@@ -392,7 +393,7 @@ int ext2_unlink(struct inode *dir, const char *name)
 		ret = ext2_write_inode(vol, node->ino, raw);
 		if (ret < 0)
 			goto failed;
-		ret = ext2_tx_end(transaction, 0);
+		ret = ext2_tx_end(vol, transaction, 0);
 		goto release_target;
 	}
 	ext2_put16(raw + 26, 0);
@@ -436,13 +437,13 @@ int ext2_unlink(struct inode *dir, const char *name)
 	ret = ext2_free_inode(vol, node->ino, is_directory);
 	if (ret < 0)
 		goto failed;
-	ret = ext2_tx_end(transaction, 0);
+	ret = ext2_tx_end(vol, transaction, 0);
 	if (indirect)
 		kfree(indirect);
 	goto release_target;
 
 failed:
-	(void)ext2_tx_end(transaction, ret);
+	(void)ext2_tx_end(vol, transaction, ret);
 	if (indirect)
 		kfree(indirect);
 release_target:
@@ -473,7 +474,7 @@ int ext2_set_label(struct inode *inode, const char *label)
 	if (ext2_read_inode(node->volume, node->ino, raw) < 0)
 		return -EIO;
 
-	transaction = ext2_tx_begin();
+	transaction = ext2_tx_begin(node->volume);
 	if (transaction < 0)
 		return transaction;
 	if (node->file_acl) {
@@ -557,7 +558,7 @@ int ext2_set_label(struct inode *inode, const char *label)
 finish:
 	if (xattr)
 		kfree(xattr);
-	ret = ext2_tx_end(transaction, ret);
+	ret = ext2_tx_end(node->volume, transaction, ret);
 	if (ret == 0) {
 		if (!node->file_acl)
 			node->file_acl = xattr_block;

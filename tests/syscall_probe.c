@@ -1,0 +1,156 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#include <ironos/start.h>
+#include <ironos/syscall.h>
+
+#define PROBE_DIR "/iron/work/sysprobe"
+#define PROBE_FILE PROBE_DIR "/data.txt"
+
+static size_t text_len(const char *text)
+{
+	size_t length = 0;
+
+	while (text[length])
+		length++;
+	return length;
+}
+
+static void put_text(const char *text)
+{
+	(void)ironos_write(text, text_len(text));
+}
+
+static void put_number(long value)
+{
+	char digits[24];
+	int count = 0;
+	unsigned long number;
+
+	if (value < 0) {
+		put_text("-");
+		number = (unsigned long)(-value);
+	} else {
+		number = (unsigned long)value;
+	}
+	if (!number) {
+		(void)ironos_write("0", 1);
+		return;
+	}
+	while (number) {
+		digits[count++] = (char)('0' + number % 10);
+		number /= 10;
+	}
+	while (count--)
+		(void)ironos_write(&digits[count], 1);
+}
+
+static int texts_equal(const char *left, const char *right)
+{
+	while (*left && *left == *right) {
+		left++;
+		right++;
+	}
+	return *left == *right;
+}
+
+static __attribute__((noreturn)) void fail(int step)
+{
+	put_text("sysprobe: FAIL step ");
+	put_number(step);
+	put_text("\n");
+	ironos_exit();
+}
+
+#define REQUIRE(cond, step) do { if (!(cond)) fail(step); } while (0)
+
+__attribute__((noreturn)) void _start(struct ironos_start *start)
+{
+	struct ironos_stat info;
+	char name[64];
+	char buffer[8];
+	const char *data = "abcdef";
+	long handle;
+	long result;
+	int found;
+	int step;
+
+	if (start->argc > 1 && texts_equal(start->argv[1], "child")) {
+		put_text("sysprobe: child ok pid=");
+		put_number(ironos_getpid());
+		put_text("\n");
+		ironos_exit();
+	}
+	put_text("sysprobe: begin\n");
+
+	(void)ironos_unlink(PROBE_FILE);
+	(void)ironos_unlink(PROBE_DIR);
+	REQUIRE(ironos_mkdir(PROBE_DIR) == 0, 1);
+	REQUIRE(ironos_mkdir(PROBE_DIR) < 0, 2);
+
+	REQUIRE(ironos_stat(PROBE_DIR, &info) == 0, 3);
+	REQUIRE((info.mode & 0170000) == 0040000, 4);
+	REQUIRE(info.ino != 0, 5);
+
+	handle = ironos_file_open(PROBE_FILE,
+				  IRONOS_OPEN_READ | IRONOS_OPEN_WRITE |
+				  IRONOS_OPEN_CREATE | IRONOS_OPEN_TRUNC);
+	REQUIRE(handle >= 0, 6);
+	REQUIRE(ironos_file_write(handle, data, 6) == 6, 7);
+	REQUIRE(ironos_file_close(handle) == 0, 8);
+
+	REQUIRE(ironos_stat(PROBE_FILE, &info) == 0, 9);
+	REQUIRE((info.mode & 0170000) == 0100000, 10);
+	REQUIRE(info.size == 6, 11);
+
+	handle = ironos_file_open(PROBE_FILE, IRONOS_OPEN_READ);
+	REQUIRE(handle >= 0, 12);
+	buffer[0] = 0;
+	REQUIRE(ironos_file_read(handle, buffer, 2) == 2, 13);
+	REQUIRE(buffer[0] == 'a' && buffer[1] == 'b', 14);
+	REQUIRE(ironos_file_seek(handle, -1, IRONOS_SEEK_CUR) == 1, 15);
+	REQUIRE(ironos_file_read(handle, buffer, 1) == 1, 16);
+	REQUIRE(buffer[0] == 'b', 17);
+	REQUIRE(ironos_file_seek(handle, 4, IRONOS_SEEK_SET) == 4, 18);
+	REQUIRE(ironos_file_read(handle, buffer, 1) == 1, 19);
+	REQUIRE(buffer[0] == 'e', 20);
+	REQUIRE(ironos_file_seek(handle, -1, IRONOS_SEEK_END) == 5, 21);
+	REQUIRE(ironos_file_read(handle, buffer, 1) == 1, 22);
+	REQUIRE(buffer[0] == 'f', 23);
+	REQUIRE(ironos_file_seek(handle, 99, IRONOS_SEEK_SET) < 0, 24);
+	REQUIRE(ironos_file_seek(handle, 0, 99) < 0, 25);
+	REQUIRE(ironos_file_close(handle) == 0, 26);
+
+	found = 0;
+	REQUIRE(ironos_readdir(PROBE_DIR, 0, name, 0) < 0, 27);
+	for (step = 0; step < 32; step++) {
+		result = ironos_readdir(PROBE_DIR, (unsigned long)step, name,
+					sizeof(name));
+		REQUIRE(result >= 0, 28);
+		if (result == 0)
+			break;
+		if (texts_equal(name, "data.txt"))
+			found = 1;
+	}
+	REQUIRE(found, 29);
+
+	REQUIRE(ironos_unlink(PROBE_FILE) == 0, 30);
+	REQUIRE(ironos_stat(PROBE_FILE, &info) < 0, 31);
+	REQUIRE(ironos_unlink(PROBE_DIR) == 0, 32);
+	REQUIRE(ironos_stat(PROBE_DIR, &info) < 0, 33);
+
+	{
+		char *argv[3];
+
+		argv[0] = start->execfn;
+		argv[1] = "child";
+		argv[2] = 0;
+		result = ironos_spawn(start->execfn, argv);
+		REQUIRE(result > 0, 34);
+		put_text("sysprobe: spawned pid ");
+		put_number(result);
+		put_text("\n");
+	}
+
+	(void)ironos_sleep(400);
+	put_text("sysprobe: PASS\n");
+	ironos_exit();
+}

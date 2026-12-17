@@ -70,7 +70,6 @@ void kernel_main(u64 magic, u64 info)
 	xhci_init();
 	xhci_irq_setup();
 	if (block_init() == 0) {
-		wal_init();
 		part_scan();
 		ext2_mount_all();
 	}

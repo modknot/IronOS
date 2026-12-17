@@ -27,6 +27,7 @@
 #define EXT2_XATTR_HEADER_SIZE 32
 
 struct ext2_volume {
+	struct wal_volume wal;
 	u64 start_lba;
 	u64 sectors;
 	u32 block_size;
@@ -56,8 +57,8 @@ struct ext2_node {
 extern struct ext2_volume volumes[PART_MAX];
 extern u32 volume_count;
 
-int ext2_tx_begin(void);
-int ext2_tx_end(int transaction, int status);
+int ext2_tx_begin(struct ext2_volume *vol);
+int ext2_tx_end(struct ext2_volume *vol, int transaction, int status);
 u16 ext2_get16(const u8 *p);
 u32 ext2_get32(const u8 *p);
 void ext2_put16(u8 *p, u16 value);

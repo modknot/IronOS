@@ -2,6 +2,7 @@
 #include <kernel/ed25519.h>
 #include <kernel/errno.h>
 #include <kernel/fs.h>
+#include <kernel/mexi.h>
 #include <kernel/mm.h>
 #include <kernel/pkgdb.h>
 #include <kernel/pkgrepo.h>
@@ -145,17 +146,29 @@ static int load_config(struct pkgrepo_config *config)
 	return 0;
 }
 
+static int ensure_cfg_dir(void)
+{
+	struct inode *dir = vfs_lookup_path("/iron/cfg", ramfs_root());
+	int ret;
+
+	if (dir)
+		return S_ISDIR(dir->mode) ? 0 : -ENOTDIR;
+	ret = vfs_mkdir(ramfs_root(), "/iron/cfg");
+	if (ret < 0 && ret != -EEXIST)
+		return ret;
+	dir = vfs_lookup_path("/iron/cfg", ramfs_root());
+	return dir && S_ISDIR(dir->mode) ? 0 : -ENOENT;
+}
+
 static int save_config(const struct pkgrepo_config *config)
 {
 	struct inode *inode;
 	ssize_t n;
 	int ret;
 
-	if (!vfs_lookup_path("/iron/cfg", ramfs_root())) {
-		ret = vfs_mkdir(ramfs_root(), "/iron/cfg");
-		if (ret < 0 && ret != -EEXIST)
-			return ret;
-	}
+	ret = ensure_cfg_dir();
+	if (ret < 0)
+		return ret;
 	inode = vfs_lookup_path(PKGREPO_CONFIG_PATH, ramfs_root());
 	if (!inode)
 		inode = vfs_create_file(ramfs_root(), PKGREPO_CONFIG_PATH);
@@ -319,9 +332,155 @@ static int update_one(struct pkgrepo_config *config,
 	ret = pkg_fetch_to(url, sha256, target);
 	if (ret < 0)
 		return ret;
-	cmd_mexi_install(ramfs_root(), target);
+	ret = mexi_install_file(target);
 	(void)vfs_unlink(ramfs_root(), target);
+	return ret;
+}
+
+static int ensure_work_dir(void)
+{
+	struct inode *dir = vfs_lookup_path("/iron/work", ramfs_root());
+	int ret;
+
+	if (dir)
+		return S_ISDIR(dir->mode) ? 0 : -ENOTDIR;
+	ret = vfs_mkdir(ramfs_root(), "/iron/work");
+	if (ret < 0 && ret != -EEXIST)
+		return ret;
+	dir = vfs_lookup_path("/iron/work", ramfs_root());
+	return dir && S_ISDIR(dir->mode) ? 0 : -ENOENT;
+}
+
+static int load_repo(struct pkgrepo_config *config, struct inode **metadata)
+{
+	int ret = load_config(config);
+	struct inode *inode;
+
+	if (ret < 0)
+		return ret;
+	inode = vfs_lookup_path(PKGREPO_CACHE_PATH, ramfs_root());
+	if (!inode || !S_ISREG(inode->mode))
+		return -ENOENT;
+	ret = verify_metadata(inode, config);
+	if (ret < 0)
+		return ret;
+	*metadata = inode;
 	return 0;
+}
+
+static int repo_find_entry(struct inode *metadata, const char *name,
+			   const char *version, struct pkgrepo_entry *out)
+{
+	struct pkgrepo_metadata_header header;
+	u64 i;
+	int found = 0;
+	int ret;
+
+	ret = read_exact(metadata, &header, sizeof(header), 0);
+	if (ret < 0)
+		return ret;
+	for (i = 0; i < header.count; i++) {
+		struct pkgrepo_entry entry;
+
+		ret = metadata_entry(metadata, i, &entry);
+		if (ret < 0)
+			return ret;
+		if (strcmp(entry.name, name))
+			continue;
+		if (version && *version && strcmp(entry.version, version))
+			continue;
+		if (!found || version_compare(entry.version, out->version) > 0)
+			*out = entry;
+		found = 1;
+	}
+	return found ? 0 : -ENOENT;
+}
+
+static int repo_fetch_entry(const struct pkgrepo_config *config,
+			    const struct pkgrepo_entry *entry, char *target,
+			    size_t target_size)
+{
+	char url[PKGREPO_URL_MAX + PKGREPO_ENTRY_PATH_MAX];
+	char sha256[65];
+	char name[NAME_MAX + 1];
+	const char *slash = strrchr(entry->path, '/');
+	int ret;
+
+	strcpy(name, slash ? slash + 1 : entry->path);
+	if (strlen(name) < 6 ||
+	    strcmp(name + strlen(name) - 5, ".mexi"))
+		return -EINVAL;
+	snprintf(target, target_size, "/iron/work/repo-%s", name);
+	if (vfs_lookup_path(target, ramfs_root()))
+		(void)vfs_unlink(ramfs_root(), target);
+	ret = build_url(config, entry->path, url, sizeof(url));
+	if (ret < 0)
+		return ret;
+	format_hex(entry->sha256, sizeof(entry->sha256), sha256);
+	ret = pkg_fetch_to(url, sha256, target);
+	if (ret < 0)
+		return ret;
+	return 0;
+}
+
+static int repo_install_package(struct pkgrepo_config *config,
+				struct inode *metadata, const char *name,
+				const char *version, int depth)
+{
+	struct pkgrepo_entry entry;
+	struct mexi_archive_info info;
+	char target[NAME_MAX + 32];
+	u64 i;
+	int ret;
+
+	if (depth > 8)
+		return -EINVAL;
+	ret = repo_find_entry(metadata, name, version, &entry);
+	if (ret < 0) {
+		printk("pkg: %s%s%s not found in repository\n", name,
+		       version ? " " : "", version ? version : "");
+		return ret;
+	}
+	ret = ensure_work_dir();
+	if (ret < 0)
+		return ret;
+	ret = repo_fetch_entry(config, &entry, target, sizeof(target));
+	if (ret < 0) {
+		printk("pkg: cannot fetch %s %s (%d)\n", entry.name,
+		       entry.version, ret);
+		return ret;
+	}
+	ret = mexi_archive_info(target, &info);
+	if (ret < 0) {
+		printk("pkg: cannot read %s metadata (%d)\n", name, ret);
+		(void)vfs_unlink(ramfs_root(), target);
+		return ret;
+	}
+	for (i = 0; i < info.dependency_count; i++) {
+		struct pkgdb db;
+		struct pkgdb_package *installed;
+		int satisfied = 0;
+
+		if (pkgdb_load(&db) == 0) {
+			installed = pkgdb_find(&db, info.dependencies[i].name);
+			if (installed && !strcmp(installed->version,
+						 info.dependencies[i].version))
+				satisfied = 1;
+			pkgdb_free(&db);
+		}
+		if (satisfied)
+			continue;
+		ret = repo_install_package(config, metadata,
+					   info.dependencies[i].name,
+					   info.dependencies[i].version, depth + 1);
+		if (ret < 0) {
+			(void)vfs_unlink(ramfs_root(), target);
+			return ret;
+		}
+	}
+	ret = mexi_install_file(target);
+	(void)vfs_unlink(ramfs_root(), target);
+	return ret;
 }
 
 void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
@@ -364,8 +523,13 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 		printk("pkg: repository is not configured (%d)\n", ret);
 		return;
 	}
-	if (vfs_lookup_path(PKGREPO_METADATA_PATH, ramfs_root()))
-		(void)vfs_unlink(ramfs_root(), PKGREPO_METADATA_PATH);
+	ret = ensure_cfg_dir();
+	if (ret < 0) {
+		printk("pkg: cannot create repository cache directory (%d)\n", ret);
+		return;
+	}
+	if (vfs_lookup_path(PKGREPO_CACHE_PATH, ramfs_root()))
+		(void)vfs_unlink(ramfs_root(), PKGREPO_CACHE_PATH);
 	{
 		char url[PKGREPO_URL_MAX];
 
@@ -374,14 +538,14 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 			printk("pkg: repository URL is too long\n");
 			return;
 		}
-		ret = pkg_fetch_to(url, NULL, PKGREPO_METADATA_PATH);
+		ret = pkg_fetch_to(url, NULL, PKGREPO_CACHE_PATH);
 	}
 	if (ret < 0)
 		return;
-	metadata = vfs_lookup_path(PKGREPO_METADATA_PATH, ramfs_root());
+	metadata = vfs_lookup_path(PKGREPO_CACHE_PATH, ramfs_root());
 	ret = verify_metadata(metadata, &config);
 	if (ret < 0) {
-		(void)vfs_unlink(ramfs_root(), PKGREPO_METADATA_PATH);
+		(void)vfs_unlink(ramfs_root(), PKGREPO_CACHE_PATH);
 		printk("pkg: repository metadata signature rejected (%d)\n", ret);
 		return;
 	}
@@ -400,10 +564,83 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 			printk("pkg: update %s %s failed (%d)\n",
 			       entry.name, entry.version, ret);
 	}
-	(void)vfs_unlink(ramfs_root(), PKGREPO_METADATA_PATH);
 	if (ret < 0)
 		printk("pkg: repository update incomplete (%d)\n", ret);
 	else
 		printk("pkg: repository update complete (%llu entries)\n",
 		       (unsigned long long)count);
+}
+
+void cmd_pkg_repo_search(const char *term)
+{
+	struct pkgrepo_config config;
+	struct pkgrepo_metadata_header header;
+	struct inode *metadata;
+	u64 i;
+	u64 matches = 0;
+	int ret;
+
+	ret = load_repo(&config, &metadata);
+	if (ret < 0) {
+		printk("pkg: repository metadata unavailable (%d); "
+		       "run pkg repo update\n", ret);
+		return;
+	}
+	ret = read_exact(metadata, &header, sizeof(header), 0);
+	if (ret < 0)
+		return;
+	for (i = 0; i < header.count; i++) {
+		struct pkgrepo_entry entry;
+
+		if (metadata_entry(metadata, i, &entry) < 0)
+			break;
+		if (term && *term && !strstr(entry.name, term))
+			continue;
+		printk("  %s %s\n", entry.name, entry.version);
+		matches++;
+	}
+	if (!matches)
+		printk("  no matching packages\n");
+}
+
+int pkg_repo_install(const char *name, const char *version)
+{
+	struct pkgrepo_config config;
+	struct inode *metadata;
+	int ret;
+
+	if (security_current_cred()->uid != 0) {
+		printk("pkg: install requires root\n");
+		return -EPERM;
+	}
+	ret = load_repo(&config, &metadata);
+	if (ret < 0) {
+		printk("pkg: repository metadata unavailable (%d); "
+		       "run pkg repo update\n", ret);
+		return ret;
+	}
+	ret = repo_install_package(&config, metadata, name, version, 0);
+	if (ret < 0)
+		printk("pkg: install %s failed (%d)\n", name, ret);
+	else
+		printk("pkg: install %s complete\n", name);
+	return ret;
+}
+
+int pkg_repo_show_entry(const char *name, const char *version)
+{
+	struct pkgrepo_config config;
+	struct pkgrepo_entry entry;
+	struct inode *metadata;
+	int ret;
+
+	ret = load_repo(&config, &metadata);
+	if (ret < 0)
+		return ret;
+	ret = repo_find_entry(metadata, name, version, &entry);
+	if (ret < 0)
+		return ret;
+	printk("available: %s %s (%s)\n", entry.name, entry.version,
+	       entry.path);
+	return 0;
 }

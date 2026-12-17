@@ -96,17 +96,20 @@ int ext2_alloc_inode(struct ext2_volume *vol, int directory, u32 *ino_out)
 		u32 free_count;
 		u32 bit;
 
-		if (ext2_read_bytes(vol, desc_offset, desc, sizeof(desc)) < 0)
+		if (ext2_read_bytes(vol, desc_offset, desc, sizeof(desc)) < 0) {
 			break;
+		}
 		free_count = ext2_get16(desc + 14);
-		if (!free_count)
+		if (!free_count) {
 			continue;
+		}
 		bitmap_block = ext2_get32(desc + 4);
 		if (!bitmap_block || bitmap_block >= vol->blocks_count ||
 		    ext2_read_bytes(vol,
 				    (u64)bitmap_block * vol->block_size,
-				    bitmap, vol->block_size) < 0)
+				    bitmap, vol->block_size) < 0) {
 			break;
+		}
 		for (bit = 0; bit < vol->inodes_per_group; bit++) {
 			u32 candidate = group * vol->inodes_per_group + bit + 1;
 

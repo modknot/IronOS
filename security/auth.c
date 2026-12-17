@@ -463,10 +463,10 @@ static int write_database(void)
 	cred->caps |= CAP_DAC_OVERRIDE | CAP_CHOWN | CAP_MAC_ADMIN;
 	inode = vfs_lookup_path(AUTH_PATH, ramfs_root());
 	if (!inode) {
-		if (!vfs_lookup_path("/iron/cfg", ramfs_root()) &&
-		    vfs_mkdir(ramfs_root(), "/iron/cfg") < 0) {
-			ret = -ENOENT;
-			goto out;
+		if (!vfs_lookup_path("/iron/cfg", ramfs_root())) {
+			ret = vfs_mkdir(ramfs_root(), "/iron/cfg");
+			if (ret < 0)
+				goto out;
 		}
 		inode = vfs_create_file(ramfs_root(), AUTH_PATH);
 		if (!inode) {

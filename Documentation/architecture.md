@@ -29,8 +29,10 @@ offered as a target. `setup-fat32.c` writes the BPB, both FATs, FSInfo and the
 directory tree by hand; the FAT32 volume is two sectors shorter than the
 partition so the manifest in the ESP's last two sectors cannot be allocated as
 file data. `setup-ext2.c` writes 4 KiB-block ext2 with 32768-block groups and
-512-inode groups, plus a root inode with `.` and `..`. The smallest accepted
-disk is 129 MiB; 128 MiB is rejected before any partition write.
+512-inode groups, plus a root inode with `.` and `..`; its last 2048 sectors
+are excluded from block allocation and carry the two-header WAL v2 mount
+record used by the runtime journal. The smallest accepted disk is 129 MiB;
+128 MiB is rejected before any partition write.
 
 The boot manager reads its manifest from the ESP's last two sectors
 (`LastBlock` and `LastBlock - 1`), so it takes the ESP block device from the
@@ -101,7 +103,10 @@ follows the SATA field order, not the ATA port order.
 `fat32.c` mounts and exposes the volume API. `fat32-io.c` parses the BPB
 (the 32-bit FAT size sits at offset 36, and the FAT16 field at offset 22
 has to be zero), follows chains and writes both FAT copies. `fat32-dir.c`
-handles 8.3 entries and iteration. `fat32-file.c` writes.
+handles directory entries and iteration, `fat32-lfn.c` scans, validates and
+writes VFAT long-name slots, case-insensitive matching, short `~N` aliases
+and the 8.3 fallback, and `fat32-file.c` resolves nested directories and
+implements create, mkdir, unlink, read and write.
 
 The order inside a write is reserve, then link. Reverse it and a failed
 allocation leaves a chain pointing at a cluster nobody owns. Overwrites
@@ -116,10 +121,24 @@ cluster and the 8.3 name; `fs/vfs.c` dispatches to those ops and leaves
 inodes without ops on ramfs. `.` and `..` are resolved by the VFS from the
 parent links, not by the FAT code. A write at a non-zero offset is a
 read-modify-write, `create` installs a zero-length entry, and that is enough
-for `touch` and `echo >` to work. `mkdir` and `rm` under `/disk` still
-fail. `fatput` stays block-level. When the legacy WAL reservation does not
-overlap a journal superblock on the partitioned layout, ext2 and FAT32 writes
-fall back to direct block writes followed by `block_flush`.
+for `touch` and `echo >` to work. `mkdir`, `unlink` and `readdir` under
+`/disk` operate on 8.3 and long names; `fatfs` self-tests the whole chain.
+`fatput` stays block-level. FAT32 and NTFS writes go directly to the block
+device followed by `block_flush`; there is no global WAL.
+
+## ext2 journal
+
+The ext2 volume uses a per-volume undo journal in its last 2048 sectors.
+`fs/persist/wal.c` expects two header sectors at `journal_lba` and
+`journal_lba + 1` with magic `IRONWAL2`, version 2 and CRC32 over the first
+72 bytes; the higher stamp wins a torn header pair. Record areas start at
+`journal_lba + 2` and hold 1023 two-sector entries. `wal_mount()` checks the
+geometry and rolls back any header marked active by restoring each saved old
+sector before clearing the header. `ext2_tx_begin()`/`ext2_tx_end()` wrap
+ext2 metadata and file writes; `ext2_write_bytes()` logs the old sector and
+flushes before writing the target. Volumes too small or without the reserve
+fall back to direct writes. `tests/wal_test.c` runs the host-side rollback,
+commit, abort and torn-header cases on a fake block device.
 
 ## Partitions and NTFS
 
@@ -274,11 +293,16 @@ initial stack frame. `SYS_EXIT` marks the task dead; syscalls return with
 `iretq`. The next `schedule()` reaps the task and releases the address space.
 
 The syscall table is defined in `include/ironos/syscall.h`: exit, write,
-getpid, sleep, time, uptime, mem_alloc, and file open/read/write/close. File
-handles live in the task struct (eight slots); file I/O switches to the kernel
-CR3 around VFS calls and returns negative errno values. The heap lives between
+getpid, sleep, time, uptime, mem_alloc, file open/read/write/close, then
+file seek, unlink, mkdir, stat, readdir and spawn. Four-argument calls pass
+the fourth argument in `r10`; userspace uses `ironos_syscall4()`. File
+handles live in the task struct (sixteen slots); file I/O switches to the
+kernel CR3 around VFS calls and returns negative errno values. `spawn` copies
+the path and up to 16 argv strings into kernel memory, switches to the kernel
+CR3 and starts the program through the ELF loader. The heap lives between
 `USER_STACK_TOP` and `USER_STACK_TOP + 64 pages` and is mapped on demand by
-`SYS_MEM_ALLOC`.
+`SYS_MEM_ALLOC`. `tests/syscall_probe.c` exercises the full table, including
+the parent/child spawn path, from ring 3.
 
 ## Desktop
 

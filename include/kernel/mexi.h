@@ -43,6 +43,18 @@ struct mexi_dependency {
 	char version[32];
 } __attribute__((packed));
 
+#define MEXI_ARCHIVE_DEPS_MAX 16
+
+struct mexi_archive_info {
+	char name[64];
+	char version[32];
+	u32 dependency_count;
+	struct mexi_dependency dependencies[MEXI_ARCHIVE_DEPS_MAX];
+};
+
+int mexi_archive_info(const char *path, struct mexi_archive_info *out);
+int mexi_install_file(const char *path);
+
 struct mexi_header_v2 {
 	u8 magic[8];
 	u32 version;

@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0
+# Install from a FAT boot volume while a second disk is present, boot the
+# installed disk, then drive the guest shell over the serial console.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out="$root/build/ci-install"
+iso_out="$root/build/iso"
+setup="$root/build/uefi/SETUP.EFI"
+disk="$out/target.img"
+www="$out/www"
+
+[ -f "$setup" ] || { echo "install: missing $setup"; exit 1; }
+mkdir -p "$out/bootdir/EFI/BOOT" "$www"
+cp "$setup" "$out/bootdir/EFI/BOOT/BOOTX64.EFI"
+truncate -s 256M "$disk"
+
+fw=""
+for f in /usr/share/qemu/edk2-x86_64-code.fd \
+         /usr/share/OVMF/OVMF_CODE.fd \
+         /usr/share/OVMF/OVMF_CODE_4M.fd; do
+	if [ -f "$f" ]; then
+		fw="$f"
+		break
+	fi
+done
+[ -n "$fw" ] || { echo "install: no UEFI firmware found"; exit 1; }
+
+fw_args() {
+	local vars="$1"
+
+	printf '%s\0' -drive "if=pflash,format=raw,readonly=on,file=$fw"
+	if [ -f /usr/share/OVMF/OVMF_VARS_4M.fd ] && [ "${fw#*4M}" != "$fw" ]; then
+		cp /usr/share/OVMF/OVMF_VARS_4M.fd "$vars"
+		printf '%s\0' -drive "if=pflash,format=raw,file=$vars"
+	fi
+}
+
+wait_for() {
+	local file="$1" pattern="$2" tries="$3"
+
+	for _ in $(seq 1 "$tries"); do
+		if grep -q "$pattern" "$file" 2>/dev/null; then
+			return 0
+		fi
+		sleep 1
+	done
+	return 1
+}
+
+send_monitor_key() {
+	local port="$1" key="$2"
+
+	(
+		exec 3<>"/dev/tcp/127.0.0.1/$port"
+		sleep 0.3
+		printf 'sendkey %s\n' "$key" >&3
+		sleep 0.3
+	)
+}
+
+wait_pid_gone() {
+	local pid="$1"
+
+	kill "$pid" 2>/dev/null || true
+	wait "$pid" 2>/dev/null || true
+}
+
+# --- installer with a FAT boot volume and a separate target disk ---
+install_log="$out/install-serial.log"
+mapfile -d '' pflash < <(fw_args "$out/vars-install.fd")
+qemu-system-x86_64 -machine q35 -m 512M -display none -no-reboot \
+	-serial "file:$install_log" \
+	-monitor "tcp:127.0.0.1:4460,server=on,wait=off" \
+	"${pflash[@]}" \
+	-drive "file=fat:rw:$out/bootdir,format=raw,if=ide,index=0" \
+	-drive "file=$disk,format=raw,if=ide,index=1" &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+
+if ! wait_for "$install_log" "Select target disk" 60; then
+	echo "install: installer did not reach disk prompt"
+	tail -30 "$install_log" || true
+	exit 1
+fi
+if grep -aq "(too small)" "$install_log"; then
+	echo "install: boot volume leaked into the disk list"
+	sed -n '/Disks:/,/Select target disk/p' "$install_log"
+	exit 1
+fi
+send_monitor_key 4460 1
+if ! wait_for "$install_log" "WILL BE ERASED" 15; then
+	echo "install: installer did not ask for confirmation"
+	tail -30 "$install_log" || true
+	exit 1
+fi
+send_monitor_key 4460 y
+if ! wait_for "$install_log" "SETUP completed" 120; then
+	echo "install: installer did not complete"
+	tail -40 "$install_log" || true
+	exit 1
+fi
+wait_pid_gone "$pid"
+trap - EXIT
+if grep -qi "panic\|#PF\|#GP\|SETUP failed\|SETUP: " "$install_log"; then
+	echo "install: fault in installer log"
+	grep -in "panic\|#PF\|#GP\|SETUP failed\|SETUP: " "$install_log" | head -20
+	exit 1
+fi
+echo "install: boot-medium exclusion ok"
+
+# --- build the userspace syscall probe and serve it over HTTP ---
+zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -I"$root/include" \
+	-c -o "$out/sysprobe.o" "$root/tests/syscall_probe.c"
+zig ld.lld -shared --hash-style=sysv -e _start -o "$www/sysprobe.mexi" "$out/sysprobe.o"
+sha=$(sha256sum "$www/sysprobe.mexi" | cut -d' ' -f1)
+busybox httpd -f -p 8010 -h "$www" &
+http_pid=$!
+trap 'kill "$http_pid" "$pid" 2>/dev/null || true' EXIT
+
+# --- boot the installed disk and drive the guest shell ---
+ser_port=4561
+mapfile -d '' pflash < <(fw_args "$out/vars-boot.fd")
+qemu-system-x86_64 -machine q35 -m 512M -cpu qemu64,+rdrand -display none -no-reboot \
+	-serial "tcp:127.0.0.1:$ser_port,server=on,wait=off" \
+	"${pflash[@]}" \
+	-drive "file=$disk,format=raw,if=ide,index=0" \
+	-netdev user,id=n0 -device virtio-net-pci,netdev=n0 &
+pid=$!
+
+sleep 1
+for _ in $(seq 1 50); do
+	if exec 3<>"/dev/tcp/127.0.0.1/$ser_port" 2>/dev/null; then
+		break
+	fi
+	sleep 0.2
+done
+buf=""
+mark=0
+
+pump() {
+	local ch
+
+	while IFS= read -r -t 0.05 -n 1 -u 3 ch; do
+		buf+="$ch"
+	done
+}
+
+wait_since() {
+	local pattern="$1" tries="$2" end=$((SECONDS + tries))
+
+	while [ "$SECONDS" -lt "$end" ]; do
+		pump
+		if [[ "${buf:mark}" == *"$pattern"* ]]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+send_line() {
+	printf '%s\r' "$1" >&3
+}
+
+guest_cmd() {
+	local cmd="$1" pattern="$2" tries="${3:-30}"
+
+	mark=${#buf}
+	send_line "$cmd"
+	if ! wait_since "$pattern" "$tries"; then
+		printf '%s\n' "$buf" > "$out/guest-serial.log"
+		echo "guest: command failed: $cmd (want $pattern)"
+		tail -20 "$out/guest-serial.log" || true
+		exit 1
+	fi
+	echo "guest: ok $cmd"
+}
+
+expect() {
+	local pattern="$1" tries="$2"
+
+	mark=${#buf}
+	if ! wait_since "$pattern" "$tries"; then
+		printf '%s\n' "$buf" > "$out/guest-serial.log"
+		echo "guest: timed out waiting for $pattern"
+		tail -20 "$out/guest-serial.log" || true
+		exit 1
+	fi
+}
+
+expect "first boot: set root password" 180
+send_line ironos123
+expect "confirm root password" 60
+send_line ironos123
+expect "login name:" 120
+send_line root
+expect "password:" 60
+send_line ironos123
+expect "welcome, root" 120
+expect "ironos:/ #" 60
+
+guest_cmd 'mkdir /iron/work' 'ironos:/ #' 20
+guest_cmd 'fatfs' 'fatfs: PASS' 60
+guest_cmd 'persist' 'persist: fat32 mounted, wal ready' 20
+guest_cmd "pkg fetch http://10.0.2.2:8010/sysprobe.mexi $sha" 'downloaded and SHA-256 verified' 90
+guest_cmd 'chmod 0755 /iron/work/sysprobe.mexi' 'ironos:/ #' 20
+guest_cmd 'run /iron/work/sysprobe.mexi' 'sysprobe: PASS' 40
+expect "sysprobe: child ok" 20
+echo "guest: ok sysprobe child"
+guest_cmd 'echo app /iron/work/sysprobe.mexi > /iron/work/m.manifest' 'ironos:/ #' 20
+guest_cmd 'pkg create sysprobe 1.0 /iron/work/m.manifest /iron/work/probe.mexi' \
+	'created package sysprobe 1.0' 40
+guest_cmd 'pkg install /iron/work/probe.mexi' 'installed package sysprobe 1.0' 40
+guest_cmd 'pkg list' 'sysprobe 1.0' 20
+guest_cmd 'pkg info sysprobe' 'package: sysprobe 1.0' 20
+guest_cmd 'pkg remove sysprobe' 'removed package sysprobe' 20
+guest_cmd 'pkg repo add http://10.0.2.2:8010 0000000000000000000000000000000000000000000000000000000000000000' \
+	'repository configured' 20
+guest_cmd 'pkg repo update' 'pkg: download rejected or failed' 40
+guest_cmd 'pkg search' 'repository metadata unavailable' 20
+
+printf '%s\n' "$buf" > "$out/guest-serial.log"
+exec 3<&-
+wait_pid_gone "$pid"
+kill "$http_pid" 2>/dev/null || true
+wait "$http_pid" 2>/dev/null || true
+trap - EXIT
+
+if grep -qi "panic\|#PF\|#GP" "$out/guest-serial.log"; then
+	echo "guest: fault in serial log"
+	exit 1
+fi
+echo "install: guest selftest ok"

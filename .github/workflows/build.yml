@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 ovmf imagemagick xorriso mtools
+            qemu-system-x86 ovmf imagemagick xorriso mtools busybox-static
           rustup target add x86_64-unknown-none x86_64-unknown-uefi
 
       - name: Zig
@@ -48,6 +48,9 @@ jobs:
       - name: Build and boot ISO
         run: bash scripts/ci-iso.sh
 
+      - name: Install with boot volume and guest selftest
+        run: bash scripts/ci-install.sh
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -55,6 +58,8 @@ jobs:
           path: |
             build/iso/serial.log
             build/iso/boot-serial.log
+            build/ci-install/install-serial.log
+            build/ci-install/guest-serial.log
           if-no-files-found: warn
 
       - uses: actions/upload-artifact@v4

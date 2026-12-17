@@ -2,6 +2,7 @@
 #include <kernel/block.h>
 #include <kernel/errno.h>
 #include <kernel/fat32.h>
+#include <kernel/fs.h>
 #include <kernel/partition.h>
 #include <kernel/printk.h>
 #include <kernel/string.h>
@@ -105,51 +106,63 @@ const struct fat32_info *fat32_get_info(void)
 	return &fat32_info;
 }
 
+static int fat32_resolve_dir(const char *path, u32 *cluster_out)
+{
+	u32 current = fat32_info.root_cluster;
+	const char *p = path;
+
+	if (!p)
+		return -EINVAL;
+	while (*p == '/')
+		p++;
+	if (!strncmp(p, "disk/", 5))
+		p += 5;
+	else if (!strcmp(p, "disk"))
+		p += 4;
+
+	while (*p) {
+		const char *start;
+		char component[NAME_MAX + 1];
+		size_t length;
+		u32 cluster;
+		u32 size;
+		u8 attr;
+		int ret;
+
+		while (*p == '/')
+			p++;
+		if (!*p)
+			break;
+		start = p;
+		while (*p && *p != '/')
+			p++;
+		length = (size_t)(p - start);
+		if (length > NAME_MAX)
+			return -ENAMETOOLONG;
+		memcpy(component, start, length);
+		component[length] = '\0';
+		ret = fat32_lookup(current, component, &cluster, &size, &attr);
+		if (ret < 0)
+			return ret;
+		if (!(attr & FAT_ATTR_DIR))
+			return -ENOTDIR;
+		current = cluster;
+	}
+	*cluster_out = current;
+	return 0;
+}
+
 int fat32_list(const char *path,
 	       int (*cb)(const char *name, u64 size, u8 attr, void *arg),
 	       void *arg)
 {
 	u32 cluster;
-	u8 *e;
-	char name[16];
-	int i;
+	int ret;
 
 	if (!fat32_mounted)
 		return -ENODEV;
-
-	while (*path == '/')
-		path++;
-
-	if (*path) {
-		/* Only the root directory is supported; a path is rejected. */
-		printk("fat32: only the root directory is listable\n");
-		return -ENOSYS;
-	}
-
-	cluster = fat32_info.root_cluster;
-
-	while (cluster >= 2 && cluster < FAT_EOC) {
-		for (i = 0; i < (int)fat32_info.sectors_per_cluster; i++) {
-			if (fat32_read_sector(fat32_cluster_to_lba(cluster) + (u32)i) < 0)
-				return -EIO;
-
-			for (int j = 0; j < BLOCK_SECTOR_SIZE / DIR_ENTRY_SIZE; j++) {
-				e = fat32_sector + j * DIR_ENTRY_SIZE;
-
-				if (e[0] == 0)
-					return 0;
-				if (e[0] == 0xe5 || (e[11] & 0x3f) == FAT_ATTR_LFN)
-					continue;
-
-				fat32_decode_name(e, name);
-
-				if (cb && cb(name, fat32_dir_entry_size(e), e[11], arg) < 0)
-					return 0;
-			}
-		}
-
-		cluster = fat32_fat_get(cluster);
-	}
-
-	return 0;
+	ret = fat32_resolve_dir(path, &cluster);
+	if (ret < 0)
+		return ret;
+	return fat32_dir_iterate(cluster, cb, arg);
 }

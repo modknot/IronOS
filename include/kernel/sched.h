@@ -8,7 +8,7 @@
 #define TASK_NAME_LEN 16
 #define TASK_SLICE_TICKS 10
 #define TASK_FLAG_USER 1
-#define TASK_FILE_MAX 8
+#define TASK_FILE_MAX 16
 
 struct inode;
 

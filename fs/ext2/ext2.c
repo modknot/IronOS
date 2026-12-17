@@ -4,24 +4,24 @@
 struct ext2_volume volumes[PART_MAX];
 u32 volume_count;
 
-int ext2_tx_begin(void)
+int ext2_tx_begin(struct ext2_volume *vol)
 {
 	int ret;
 
-	if (!wal_ready())
+	if (!wal_ready(&vol->wal))
 		return 0;
-	ret = wal_begin();
+	ret = wal_begin(&vol->wal);
 	return ret < 0 ? -EIO : ret;
 }
 
-int ext2_tx_end(int transaction, int status)
+int ext2_tx_end(struct ext2_volume *vol, int transaction, int status)
 {
 	if (transaction == 1) {
 		if (status < 0) {
-			(void)wal_abort();
+			(void)wal_abort(&vol->wal);
 			return status;
 		}
-		return wal_commit() < 0 ? -EIO : status;
+		return wal_commit(&vol->wal) < 0 ? -EIO : status;
 	}
 	if (status < 0)
 		return status;
@@ -98,7 +98,8 @@ int ext2_write_bytes(struct ext2_volume *vol, u64 offset,
 		if (block_read(lba, 1, sector) < 0)
 			return -EIO;
 		memcpy(sector + in_sector, in, chunk);
-		if ((wal_ready() ? wal_write_sector(lba, sector) :
+		if ((wal_ready(&vol->wal) ?
+		     wal_write_sector(&vol->wal, lba, sector) :
 		     block_write(lba, 1, sector)) < 0)
 			return -EIO;
 		in += chunk;

@@ -60,7 +60,6 @@ void uefi_kernel_main(void)
 	xhci_init();
 	xhci_irq_setup();
 	block_init();
-	wal_init();
 	part_scan();
 	part_print();
 	fat32_mount();
@@ -69,8 +68,8 @@ void uefi_kernel_main(void)
 	persist_log_init();
 	printk("persist: boot log append=%d\n",
 	       persist_log_write("kernel boot, wal generation %u recovered %u",
-				 (unsigned int)wal_generation(),
-				 (unsigned int)wal_recovered()));
+				 (unsigned int)ext2_wal_generation(),
+				 (unsigned int)ext2_wal_recovered()));
 	ntfs_mount_all();
 	net_init();
 	hda_init();

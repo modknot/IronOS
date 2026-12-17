@@ -27,7 +27,7 @@ static ssize_t ext2_write_node(struct ext2_node *node, const void *buffer,
 	required_blocks = DIV_ROUND_UP((u32)new_size, vol->block_size);
 	if (required_blocks > 12 + vol->block_size / sizeof(u32))
 		return -EFBIG;
-	transaction = ext2_tx_begin();
+	transaction = ext2_tx_begin(vol);
 	if (transaction < 0)
 		return transaction;
 
@@ -165,7 +165,7 @@ static ssize_t ext2_write_node(struct ext2_node *node, const void *buffer,
 finish:
 	if (zero_block)
 		kfree(zero_block);
-	ret = ext2_tx_end(transaction, status);
+	ret = ext2_tx_end(vol, transaction, status);
 	if (ret < 0)
 		return ret;
 	if (ext2_inode_load(vol, node->ino, node, raw) < 0)
@@ -182,7 +182,7 @@ int ext2_truncate(struct inode *inode, u64 size)
 
 	if (size > node->size || size > 0xffffffffULL)
 		return -ENOTSUP;
-	transaction = ext2_tx_begin();
+	transaction = ext2_tx_begin(node->volume);
 	if (transaction < 0)
 		return transaction;
 	if (ext2_read_inode(node->volume, node->ino, raw) < 0) {
@@ -192,7 +192,7 @@ int ext2_truncate(struct inode *inode, u64 size)
 		ext2_put32(raw + 108, 0);
 		ret = ext2_write_inode(node->volume, node->ino, raw);
 	}
-	ret = ext2_tx_end(transaction, ret);
+	ret = ext2_tx_end(node->volume, transaction, ret);
 	if (ret < 0)
 		return ret;
 	node->size = size;
@@ -369,11 +369,11 @@ int ext2_setattr(struct inode *inode, u16 mode, u32 uid, u32 gid)
 	} else if (uid > 0xffff || gid > 0xffff) {
 		return -EINVAL;
 	}
-	transaction = ext2_tx_begin();
+	transaction = ext2_tx_begin(node->volume);
 	if (transaction < 0)
 		return transaction;
 	ret = ext2_write_inode(node->volume, node->ino, raw);
-	ret = ext2_tx_end(transaction, ret);
+	ret = ext2_tx_end(node->volume, transaction, ret);
 	if (ret < 0)
 		return ret;
 	inode->mode = mode;
