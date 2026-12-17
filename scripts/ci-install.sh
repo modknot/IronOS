@@ -137,7 +137,7 @@ for _ in $(seq 1 50); do
 	sleep 0.2
 done
 buf=""
-mark=0
+pos=0
 
 pump() {
 	local ch
@@ -147,12 +147,16 @@ pump() {
 	done
 }
 
-wait_since() {
+wait_pattern() {
 	local pattern="$1" tries="$2" end=$((SECONDS + tries))
+	local rest prefix
 
 	while [ "$SECONDS" -lt "$end" ]; do
 		pump
-		if [[ "${buf:mark}" == *"$pattern"* ]]; then
+		rest="${buf:pos}"
+		if [[ "$rest" == *"$pattern"* ]]; then
+			prefix="${rest%%"$pattern"*}"
+			pos=$((pos + ${#prefix} + ${#pattern}))
 			return 0
 		fi
 	done
@@ -166,9 +170,10 @@ send_line() {
 guest_cmd() {
 	local cmd="$1" pattern="$2" tries="${3:-30}"
 
-	mark=${#buf}
+	pump
+	pos=${#buf}
 	send_line "$cmd"
-	if ! wait_since "$pattern" "$tries"; then
+	if ! wait_pattern "$pattern" "$tries"; then
 		printf '%s\n' "$buf" > "$out/guest-serial.log"
 		echo "guest: command failed: $cmd (want $pattern)"
 		tail -20 "$out/guest-serial.log" || true
@@ -180,8 +185,7 @@ guest_cmd() {
 expect() {
 	local pattern="$1" tries="$2"
 
-	mark=${#buf}
-	if ! wait_since "$pattern" "$tries"; then
+	if ! wait_pattern "$pattern" "$tries"; then
 		printf '%s\n' "$buf" > "$out/guest-serial.log"
 		echo "guest: timed out waiting for $pattern"
 		tail -20 "$out/guest-serial.log" || true
