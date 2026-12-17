@@ -2,6 +2,7 @@
 #include <kernel/block.h>
 #include <kernel/errno.h>
 #include <kernel/fat32.h>
+#include <kernel/partition.h>
 #include <kernel/printk.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
@@ -22,12 +23,24 @@ int fat32_mount(void)
 	u16 fat16_sectors;
 	u32 root_cluster;
 	u64 total_sectors;
+	u64 part_lba = 0;
 	u16 sig;
+	int i;
 
 	if (!block_ready())
 		return -ENODEV;
 
-	if (fat32_read_sector(0) < 0)
+	for (i = 0; i < part_count(); i++) {
+		const struct partition_info *p = part_get(i);
+
+		if (p && p->fs == PART_FS_FAT32) {
+			part_lba = p->start_lba;
+			break;
+		}
+	}
+	fat32_info.part_lba = part_lba;
+
+	if (block_read(part_lba, 1, fat32_sector) < 0)
 		return -EIO;
 
 	b = fat32_sector;

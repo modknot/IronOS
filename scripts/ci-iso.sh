@@ -127,6 +127,11 @@ if ! wait_for "$boot_log" "ext2: mounted partition 2 at /iron" 40; then
 	tail -40 "$boot_log" || true
 	exit 1
 fi
+if ! wait_for "$boot_log" "fat32: mounted at /disk" 10; then
+	echo "iso: installed disk did not mount /disk"
+	tail -40 "$boot_log" || true
+	exit 1
+fi
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
 trap - EXIT

@@ -237,7 +237,8 @@ Download `IronOS.iso` from the latest `iso-*` Release and write it to a USB
 stick or attach it as a CD-ROM. Boot it in UEFI mode. The firmware starts
 `SETUP.EFI`:
 
-1. It lists every writable 512-byte-sector disk (`1:`..`9:`) and waits.
+1. It lists every writable 512-byte-sector disk (`1:`..`9:`) and waits. The
+   disk or medium the installer booted from is excluded from the list.
 2. Type the target disk number. Check the size, then press `Y`.
 3. It writes an MBR with a 64 MiB FAT32 ESP (partition 1) and an ext2 data
    volume occupying the rest of the disk (partition 2).
@@ -245,11 +246,19 @@ stick or attach it as a CD-ROM. Boot it in UEFI mode. The firmware starts
    and the kernel into both A and B slots, and writes the A/B manifest into
    the last two sectors of the ESP.
 5. Remove the installation medium and boot the disk. The boot manager loads
-   slot A, the kernel mounts the ext2 partition at `/iron`, and the first
-   boot asks for a root password.
+   slot A, the kernel mounts the ext2 partition at `/iron` and the FAT32 ESP
+   at `/disk`, and the first boot asks for a root password.
 
-The disk needs at least 129 MiB. The install is destructive: the selected
-disk's partition table and all existing partitions are replaced.
+The disk needs at least 129 MiB; 128 MiB is rejected without touching the
+disk. On disks larger than the 32-bit MBR sector limit, the installer caps
+the ext2 partition at 2 TiB and reports the unused MiB. The install is
+destructive: the selected disk's partition table and all existing partitions
+are replaced.
+
+`BOOTREQ.CFG` and `BOOTOK.BIN` are files in the ESP root. The boot manager
+writes the requested slot; after the desktop starts the kernel writes the
+confirmation marker. A trial slot is committed after a matching marker and
+rolled back to the previous slot after two failed attempts.
 
 ## Booting from a USB stick
 

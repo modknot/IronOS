@@ -48,6 +48,74 @@ static GUID g_block_guid = {
 	0x964e5b21, 0x6459, 0x11d2,
 	{ 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b }
 };
+static GUID g_dp_guid = {
+	0x09576e91, 0x6d3f, 0x11d2,
+	{ 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b }
+};
+
+static EFI_BLOCK_IO_PROTOCOL *g_boot_disk;
+static u32 g_boot_media_id;
+static int g_boot_have_media_id;
+static u8 g_boot_prefix[256];
+static u32 g_boot_prefix_len;
+
+static void init_boot_medium(void)
+{
+	FN_HANDLE_PROTOCOL hp = (FN_HANDLE_PROTOCOL)g_bs->HandleProtocol;
+	EFI_LOADED_IMAGE *li = 0;
+	EFI_DEVICE_PATH *dp = 0;
+	EFI_BLOCK_IO_PROTOCOL *bb = 0;
+	EFI_HANDLE dev;
+	u32 off = 0;
+
+	if (hp(g_image, &g_li_guid, (void **)&li) != 0 || !li ||
+	    !li->DeviceHandle)
+		return;
+	dev = li->DeviceHandle;
+	if (hp(dev, &g_block_guid, (void **)&bb) == 0 && bb && bb->Media) {
+		if (!bb->Media->LogicalPartition)
+			g_boot_disk = bb;
+		if (bb->Media->MediaId) {
+			g_boot_media_id = bb->Media->MediaId;
+			g_boot_have_media_id = 1;
+		}
+	}
+	if (hp(dev, &g_dp_guid, (void **)&dp) != 0 || !dp)
+		return;
+	while (off + 4 <= sizeof(g_boot_prefix)) {
+		EFI_DEVICE_PATH *n = (EFI_DEVICE_PATH *)((u8 *)dp + off);
+		u32 len = (u32)n->Length[0] | ((u32)n->Length[1] << 8);
+
+		if (len < 4 || off + len > sizeof(g_boot_prefix))
+			break;
+		if (n->Type == 0x7f)
+			break;
+		if (n->Type == 0x04)
+			break;
+		off += len;
+	}
+	if (off) {
+		memcpy(g_boot_prefix, dp, off);
+		g_boot_prefix_len = off;
+	}
+}
+
+static int is_boot_medium(EFI_HANDLE handle, EFI_BLOCK_IO_PROTOCOL *b)
+{
+	FN_HANDLE_PROTOCOL hp = (FN_HANDLE_PROTOCOL)g_bs->HandleProtocol;
+	EFI_DEVICE_PATH *dp = 0;
+
+	if (b == g_boot_disk)
+		return 1;
+	if (g_boot_prefix_len &&
+	    hp(handle, &g_dp_guid, (void **)&dp) == 0 && dp &&
+	    memcmp(dp, g_boot_prefix, g_boot_prefix_len) == 0)
+		return 1;
+	if (!g_boot_disk && !g_boot_prefix_len && g_boot_have_media_id &&
+	    b && b->Media && b->Media->MediaId == g_boot_media_id)
+		return 1;
+	return 0;
+}
 
 extern const u8 setup_kernel_start[];
 extern const u8 setup_kernel_end[];
@@ -174,6 +242,7 @@ static int find_disks(EFI_BLOCK_IO_PROTOCOL **disks)
 
 	if (lhb(2, &g_block_guid, 0, &count, &handles) != 0 || !handles)
 		return 0;
+	init_boot_medium();
 	for (i = 0; i < count && n < MAX_DISKS; i++) {
 		EFI_BLOCK_IO_PROTOCOL *b = 0;
 		EFI_BLOCK_IO_MEDIA *md;
@@ -185,6 +254,8 @@ static int find_disks(EFI_BLOCK_IO_PROTOCOL **disks)
 		md = b->Media;
 		if (!md->MediaPresent || md->LogicalPartition ||
 		    md->ReadOnly || md->BlockSize != SETUP_SECTOR_SIZE)
+			continue;
+		if (is_boot_medium(handles[i], b))
 			continue;
 		for (j = 0; j < n; j++)
 			if (disks[j] == b)
@@ -222,8 +293,14 @@ static int install_disk(EFI_BLOCK_IO_PROTOCOL *disk)
 		put_ascii("SETUP: disk too small, need at least 129 MiB\r\n");
 		return 1;
 	}
-	if (ext2_sectors > 0xffffffffULL - ext2_lba)
+	if (ext2_sectors > 0xffffffffULL - ext2_lba) {
+		u64 unused = ext2_sectors - (0xffffffffULL - ext2_lba);
+
+		put_ascii("SETUP: MBR limit reached, ");
+		put_dec(unused >> 11);
+		put_ascii(" MiB beyond 2 TiB will be unused\r\n");
 		ext2_sectors = 0xffffffffULL - ext2_lba;
+	}
 	if (ext2_sectors < SETUP_EXT2_MIN_SECTORS) {
 		put_ascii("SETUP: not enough room for the ext2 volume\r\n");
 		return 1;

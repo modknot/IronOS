@@ -14,6 +14,7 @@ struct fat32_info {
 	u32 root_cluster;
 	u32 total_clusters;
 	u64 total_sectors;
+	u64 part_lba;
 };
 
 int fat32_mount(void);

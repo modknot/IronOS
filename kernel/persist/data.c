@@ -68,23 +68,17 @@ u32 persist_boot_request(char *slot)
 {
 	u32 boot_id = 0;
 	char *p;
-	const struct fat32_info *fi;
-	int raw = 0;
+	int n;
 
 	if (slot)
 		*slot = '-';
 	if (!fat32_ready())
 		return 0;
-	fi = fat32_get_info();
-	if (fi && fi->total_sectors &&
-	    block_read(fi->total_sectors, 1, boot_buf) == 0 &&
-	    !memcmp(boot_buf, "slot=", 5)) {
-		memcpy(text_buf, boot_buf, 512);
-		text_buf[511] = 0;
-		raw = 1;
-	}
-	if (!raw && fat32_read(PERSIST_REQUEST_PATH, text_buf, sizeof(text_buf)) < 0)
+	memset(text_buf, 0, sizeof(text_buf));
+	n = fat32_read(PERSIST_REQUEST_PATH, text_buf, sizeof(text_buf) - 1);
+	if (n <= 0)
 		return 0;
+	text_buf[n] = 0;
 
 	p = text_buf;
 	while (*p) {
@@ -107,8 +101,6 @@ int persist_boot_mark(void)
 	char slot = '-';
 	u32 boot_id;
 	u32 attempt;
-	const struct fat32_info *fi;
-	int raw_ok = 0;
 
 	memset(boot_buf, 0, sizeof(boot_buf));
 	boot_id = persist_boot_request(&slot);
@@ -123,12 +115,9 @@ int persist_boot_mark(void)
 
 	if (!fat32_ready())
 		return -1;
-	fi = fat32_get_info();
-	if (fi && fi->total_sectors)
-		raw_ok = block_write(fi->total_sectors + 1, 1, boot_buf) == 0;
 	if (fat32_write(PERSIST_BOOT_PATH, boot_buf, sizeof(boot_buf)) < 0)
-		return raw_ok ? 0 : -1;
-	return (block_flush() == 0 || raw_ok) ? 0 : -1;
+		return -1;
+	return block_flush() == 0 ? 0 : -1;
 }
 
 int persist_boot_info(char *buf, u32 max)

@@ -9,12 +9,12 @@
 
 int fat32_read_sector(u32 lba)
 {
-	return block_read(lba, 1, fat32_sector);
+	return block_read(fat32_info.part_lba + lba, 1, fat32_sector);
 }
 
 int fat32_write_sector(u32 lba)
 {
-	return wal_write_sector(lba, fat32_sector);
+	return wal_write_sector(fat32_info.part_lba + lba, fat32_sector);
 }
 
 u32 fat32_cluster_to_lba(u32 cluster)

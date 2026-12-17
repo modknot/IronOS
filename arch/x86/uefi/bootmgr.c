@@ -216,25 +216,6 @@ static int write_manifest_raw(struct boot_manifest *m)
 	return r;
 }
 
-static int read_marker_raw(struct boot_marker *out)
-{
-	u8 buf[MAN_SIZE];
-	struct boot_marker *m = (struct boot_marker *)buf;
-	u64 last;
-
-	if (!g_data_block || !g_data_block->Media)
-		return -1;
-	last = g_data_block->Media->LastBlock - 2048;
-	memset(buf, 0, sizeof(buf));
-	if (block_read_one(g_data_block, last, buf) != 0)
-		return -1;
-	if (memcmp(m->magic, BOOT_MAGIC, 8) || m->version != 1 ||
-	    m->crc != marker_crc(m))
-		return -1;
-	memcpy(out, m, sizeof(*out));
-	return 0;
-}
-
 static EFI_FILE_PROTOCOL *open_file(EFI_FILE_PROTOCOL *root, CHAR16 *path,
 				    u64 mode)
 {
@@ -287,8 +268,27 @@ static int write_manifest(EFI_FILE_PROTOCOL *root, struct boot_manifest *m)
 
 static int read_marker(EFI_FILE_PROTOCOL *root, struct boot_marker *out)
 {
-	(void)root;
-	return read_marker_raw(out);
+	u8 buf[MAN_SIZE];
+	struct boot_marker *m = (struct boot_marker *)buf;
+	EFI_FILE_PROTOCOL *file;
+	u64 n = sizeof(buf);
+	EFI_STATUS r;
+
+	if (!root)
+		root = g_esp_root;
+	if (!root)
+		return -1;
+	file = open_file(root, path_ok, 1);
+	if (!file)
+		return -1;
+	memset(buf, 0, sizeof(buf));
+	r = file->Read(file, &n, buf);
+	file->Close(file);
+	if (r != 0 || n < 28 || memcmp(m->magic, BOOT_MAGIC, 8) ||
+	    m->version != 1 || m->crc != marker_crc(m))
+		return -1;
+	memcpy(out, m, sizeof(*out));
+	return 0;
 }
 
 static void default_manifest(struct boot_manifest *m)
@@ -477,19 +477,9 @@ static int write_request(u8 slot, u32 boot_id, u8 attempts)
 	}
 	text[n++] = '\n';
 	text[n] = 0;
-	{
-		u8 raw[512];
-		u64 last;
-
-		if (g_data_block && g_data_block->Media) {
-			last = g_data_block->Media->LastBlock;
-			memset(raw, 0, sizeof(raw));
-			memcpy(raw, text, n);
-			if (last > 2049 && block_write_one(g_data_block, last - 2049, raw) == 0)
-				return 0;
-		}
-	}
-	return write_file(g_data_root, path_req, text, n);
+	if (!g_esp_root)
+		return -1;
+	return write_file(g_esp_root, path_req, text, n);
 }
 
 static u16 path_chars(CHAR16 *s)
@@ -614,9 +604,9 @@ static int confirm_trial(void)
 
 	if (m->confirmed || m->target == m->active)
 		return 0;
-	if (!g_data_root && !g_data_block)
+	if (!g_esp_root)
 		return -1;
-	if (read_marker(g_data_root, &marker) == 0 &&
+	if (read_marker(g_esp_root, &marker) == 0 &&
 	    marker.slot == m->target && marker.boot_id == m->boot_id) {
 		u8 old_active = m->active;
 
@@ -658,8 +648,8 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *s
 	if (read_manifest(g_esp_root, &g_man) < 0)
 		default_manifest(&g_man);
 
-	if (!g_data_root && !g_data_block)
-		put_ascii("boot: data volume not found\r\n");
+	if (!g_esp_root)
+		put_ascii("boot: ESP volume not found\r\n");
 
 	confirm_trial();
 
@@ -667,7 +657,9 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *s
 		g_man.target = g_man.previous;
 		g_man.active = g_man.previous;
 		g_man.confirmed = 1;
+		g_man.attempts = 0;
 		write_manifest(g_esp_root, &g_man);
+		put_ascii("boot: trial failed, rolled back\r\n");
 	}
 
 	target = menu(&g_man);
@@ -685,14 +677,14 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *s
 	if (!g_man.boot_id)
 		g_man.boot_id = g_man.seq + 1000;
 
-	if (g_data_root)
+	if (g_esp_root)
 		write_request(target, g_man.boot_id, g_man.attempts);
 
 	boot_slot(target);
 
 	/* If StartImage returned, the selected slot did not hand off.  Try
 	 * the other slot once before returning to firmware. */
-	if (g_data_root)
+	if (g_esp_root)
 		write_request(target == 'A' ? 'B' : 'A', g_man.boot_id, 1);
 	boot_slot(target == 'A' ? 'B' : 'A');
 	return 1;

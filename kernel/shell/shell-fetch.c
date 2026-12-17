@@ -38,13 +38,13 @@ struct http_download {
 	int has_content_length;
 };
 
-static int parse_port(const char *text, u16 *port)
+static int parse_port(const char *text, const char *end, u16 *port)
 {
 	u32 value = 0;
 
-	if (!*text)
+	if (text >= end)
 		return -EINVAL;
-	while (*text) {
+	while (text < end) {
 		if (*text < '0' || *text > '9')
 			return -EINVAL;
 		value = value * 10 + (u32)(*text++ - '0');
@@ -115,7 +115,7 @@ static int parse_url(const char *url, struct fetch_url *parsed)
 		       (*p >= '0' && *p <= '9') || *p == '.' || *p == '-'))
 			return -EINVAL;
 	}
-	if (colon && parse_port(colon + 1, &port) < 0)
+	if (colon && parse_port(colon + 1, authority_end, &port) < 0)
 		return -EINVAL;
 	parsed->port = port;
 

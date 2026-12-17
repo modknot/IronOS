@@ -21,18 +21,28 @@ itself instead of using the firmware's SimpleFileSystem driver. `setup-disk.c`
 owns 512-byte block I/O and the MBR; the MBR signature is `IROS`. Partition 1
 starts at LBA 2048, is 64 MiB of FAT32 and carries the boot files; partition 2
 starts right after it and fills the remaining 32-bit MBR sector count with
-ext2. `setup-fat32.c` writes the BPB, both FATs, FSInfo and the directory tree
-by hand; the FAT32 volume is two sectors shorter than the partition so the
-manifest in the ESP's last two sectors cannot be allocated as file data.
-`setup-ext2.c` writes 4 KiB-block ext2 with 32768-block groups and 512-inode
-groups, plus a root inode with `.` and `..`.
+ext2. Disks larger than that count keep the excess unused and the installer
+prints how many MiB are beyond the 2 TiB MBR limit. The writable-disk scan
+skips the disk or media the installer booted from (exact BlockIo match, device
+path prefix, then MediaId fallback), so a USB or virtual boot disk is not
+offered as a target. `setup-fat32.c` writes the BPB, both FATs, FSInfo and the
+directory tree by hand; the FAT32 volume is two sectors shorter than the
+partition so the manifest in the ESP's last two sectors cannot be allocated as
+file data. `setup-ext2.c` writes 4 KiB-block ext2 with 32768-block groups and
+512-inode groups, plus a root inode with `.` and `..`. The smallest accepted
+disk is 129 MiB; 128 MiB is rejected before any partition write.
 
 The boot manager reads its manifest from the ESP's last two sectors
 (`LastBlock` and `LastBlock - 1`), so it takes the ESP block device from the
 loaded image handle instead of requiring `IRONMAN.BIN` files on a FAT volume.
-It writes the A/B slot request and trial marker to the data disk's raw tail.
-Slot A and slot B both hold the same kernel on a fresh install; switching
-slots through the boot menu bumps the manifest sequence.
+`BOOTREQ.CFG` and `BOOTOK.BIN` are ordinary files in the ESP root: the boot
+manager writes the slot request before `StartImage`, the kernel writes the
+marker after the desktop is initialised, and the next boot confirms a trial
+slot by matching the marker's slot and boot_id. The manifest lives on the ESP
+regardless of partition offsets; a trial slot that fails to load or confirm
+twice is rolled back to the previous slot with attempts reset. Slot A and
+slot B both hold the same kernel on a fresh install; switching slots through
+the boot menu bumps the manifest sequence.
 
 `setup-payload.S` uses `.incbin` for the two EFI images. Zig caches assembly
 output by source file contents, so changing `BOOTX64.EFI` alone leaves the
@@ -98,14 +108,18 @@ allocation leaves a chain pointing at a cluster nobody owns. Overwrites
 rebuild instead of extending, truncation frees the tail, and both halves of
 the 32-bit cluster field get patched.
 
-`fat32-vfs.c` mounts the root at `/disk`. Inodes carry an
+`fat32-vfs.c` mounts the FAT32 partition at `/disk`; the boot manager and
+kernel locate it by taking the first `FAT32` partition's `start_lba` from the
+partition table and adding that offset to every volume LBA. Inodes carry an
 `struct inode_ops` table plus a private node with the parent directory
 cluster and the 8.3 name; `fs/vfs.c` dispatches to those ops and leaves
 inodes without ops on ramfs. `.` and `..` are resolved by the VFS from the
 parent links, not by the FAT code. A write at a non-zero offset is a
 read-modify-write, `create` installs a zero-length entry, and that is enough
 for `touch` and `echo >` to work. `mkdir` and `rm` under `/disk` still
-fail. `fatput` stays block-level.
+fail. `fatput` stays block-level. When the legacy WAL reservation does not
+overlap a journal superblock on the partitioned layout, ext2 and FAT32 writes
+fall back to direct block writes followed by `block_flush`.
 
 ## Partitions and NTFS
 
