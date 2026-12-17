@@ -97,7 +97,7 @@ cat "$out/v1.raw" "$out/v1.sig" > "$www/repo.meta"
 
 busybox httpd -f -p 8010 -h "$www" &
 http_pid=$!
-trap 'kill "$http_pid" ${pid:-0} 2>/dev/null || true' EXIT
+trap '[ -n "${pid:-}" ] && kill "$pid" 2>/dev/null || true; [ -n "${http_pid:-}" ] && kill "$http_pid" 2>/dev/null || true' EXIT
 
 ser_port=4562
 mapfile -d '' pflash < <(fw_args "$out/vars-boot.fd")

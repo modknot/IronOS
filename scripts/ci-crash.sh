@@ -42,7 +42,7 @@ sha=$(sha256sum "$www/crash.mexi" | cut -d' ' -f1)
 busybox httpd -f -p 8011 -h "$www" &
 http_pid=$!
 pid=""
-trap 'kill "$http_pid" ${pid:-0} 2>/dev/null || true' EXIT
+trap '[ -n "${pid:-}" ] && kill "$pid" 2>/dev/null || true; [ -n "${http_pid:-}" ] && kill "$http_pid" 2>/dev/null || true' EXIT
 
 buf=""
 pos=0
@@ -174,4 +174,7 @@ if [ "$recovered" -ne 1 ]; then
 fi
 
 cat "$out"/boot*.log > "$out/serial.log"
+kill "$http_pid" 2>/dev/null || true
+wait "$http_pid" 2>/dev/null || true
+trap - EXIT
 echo "crash: power-loss regression ok"
