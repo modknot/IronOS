@@ -365,7 +365,6 @@ void task_sleep_ms(u32 ms)
 		irq_restore(flags);
 		/* sti; hlt is atomic with respect to a pending tick. */
 		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
-		flags = irq_save();
 	}
 
 	current->sleep_until = 0;
