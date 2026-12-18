@@ -2,6 +2,7 @@
 #include <asm/cpu.h>
 #include <asm/io.h>
 #include <kernel/console.h>
+#include <kernel/boottime.h>
 #include <kernel/block.h>
 #include <kernel/ext2.h>
 #include <kernel/fs.h>
@@ -42,6 +43,7 @@ void kernel_main(u64 magic, u64 info)
 	char rustbuf[160];
 
 	console_init();
+	boot_time_init();
 
 	printk("\nIronOS 0.2.0\n");
 	printk("kernel: [0x%p, 0x%p) bss: [0x%p, 0x%p)\n",

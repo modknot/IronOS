@@ -180,6 +180,10 @@ expect "welcome, root" 120
 expect "ironos:/ #" 60
 
 guest_cmd "pkg repo add http://10.0.2.2:8010 $pub" 'repository configured' 20
+guest_cmd "pkg repo add http://10.0.2.2:8010/ $pub" 'repository configured (2 configured)' 20
+guest_cmd 'pkg repo list' '2: http://10.0.2.2:8010/' 20
+guest_cmd 'pkg repo update' 'pkg: repository update complete (4 entries)' 90
+guest_cmd 'pkg repo remove 2' 'repository removed' 20
 guest_cmd 'pkg repo update' 'pkg: repository update complete (2 entries)' 90
 guest_cmd 'pkg list' 'depdemo 1.0' 20
 guest_cmd 'pkg list' 'appdemo 1.0' 20

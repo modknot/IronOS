@@ -10,6 +10,7 @@ static const struct inode_ops ext2_ops = {
 	.create = ext2_create,
 	.mkdir = ext2_mkdir,
 	.unlink = ext2_unlink,
+	.rename = ext2_rename,
 	.setattr = ext2_setattr,
 	.set_label = ext2_set_label,
 };

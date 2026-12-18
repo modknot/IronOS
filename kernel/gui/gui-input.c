@@ -129,7 +129,13 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 {
 	int nx;
 	int ny;
+	int oldx = cursor_x;
+	int oldy = cursor_y;
+	int old_hover_app = gui_hover_app;
+	int old_hover_zone = gui_hover_zone;
 	static u8 prev_buttons;
+	u8 old_buttons = prev_buttons;
+	int full_redraw = 0;
 
 	/*
 	 * The compositor paints device pixels now.  PS/2 delta counts are
@@ -253,5 +259,25 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 	}
 
 	prev_buttons = buttons;
-	gui_mark_dirty();
+	if (old_buttons || buttons || (dragging && drag_win))
+		full_redraw = 1;
+	if (gui_hover_app != old_hover_app ||
+	    gui_hover_zone != old_hover_zone)
+		full_redraw = 1;
+	if (cursor_y >= (int)gfx_height() - TASKBAR_H)
+		full_redraw = 1;
+	if (desktop_icon_at(cursor_x, cursor_y) >= 0)
+		full_redraw = 1;
+	{
+		struct window *w = hit(cursor_x, cursor_y);
+
+		if (w && cursor_y < w->y + TITLE_H)
+			full_redraw = 1;
+	}
+	if (cursor_x == oldx && cursor_y == oldy && !full_redraw)
+		return;
+	if (full_redraw)
+		gui_mark_dirty();
+	else
+		gui_mark_cursor_dirty();
 }

@@ -178,6 +178,7 @@ void cmd_touch(struct inode *cwd, int argc, char **argv)
 
 void cmd_rm(struct inode *cwd, int argc, char **argv)
 {
+	struct inode *target;
 	int ret;
 
 	if (argc < 2) {
@@ -185,9 +186,26 @@ void cmd_rm(struct inode *cwd, int argc, char **argv)
 		return;
 	}
 
-	ret = vfs_unlink(cwd, argv[1]);
+	target = vfs_lookup_path(argv[1], cwd);
+	if (target && S_ISDIR(target->mode))
+		ret = vfs_rmdir(cwd, argv[1]);
+	else
+		ret = vfs_unlink(cwd, argv[1]);
 	if (ret < 0)
 		printk("rm: %s: %s\n", argv[1], strerror(ret));
+}
+
+void cmd_rmdir(struct inode *cwd, int argc, char **argv)
+{
+	int ret;
+
+	if (argc < 2) {
+		printk("usage: rmdir <dir>\n");
+		return;
+	}
+	ret = vfs_rmdir(cwd, argv[1]);
+	if (ret < 0)
+		printk("rmdir: %s: %s\n", argv[1], strerror(ret));
 }
 
 void cmd_stat(struct inode *cwd, int argc, char **argv)
@@ -573,6 +591,46 @@ void cmd_fatfs(void)
 	if (vfs_unlink(shell_cwd, "/disk/FSTEST/A.TXT") < 0)
 		ret = -4;
 
+	file = vfs_create_file(shell_cwd, "/disk/FSTEST/R.TXT");
+	if (!file || vfs_write(file, "rename", 6, 0) != 6)
+		ret = -16;
+	if (vfs_rename(shell_cwd, "/disk/FSTEST/R.TXT",
+		       "/disk/FSTEST/Renamed File.txt") < 0)
+		ret = -17;
+	if (vfs_lookup_path("/disk/FSTEST/R.TXT", shell_cwd))
+		ret = -18;
+	file = vfs_lookup_path("/disk/FSTEST/Renamed File.txt", shell_cwd);
+	if (!file) {
+		ret = -19;
+	} else {
+		memset(buf, 0, sizeof(buf));
+		if (vfs_read(file, buf, sizeof(buf), 0) != 6 ||
+		    memcmp(buf, "rename", 6))
+			ret = -19;
+	}
+	if (vfs_rename(shell_cwd, "/disk/FSTEST/Renamed File.txt",
+		       "/disk/FSTEST/Long Folder Name/R2.TXT") < 0)
+		ret = -20;
+	if (!vfs_lookup_path("/disk/FSTEST/Long Folder Name/R2.TXT",
+			     shell_cwd))
+		ret = -21;
+	if (vfs_rename(shell_cwd, "/disk/FSTEST/SUB",
+		       "/disk/FSTEST/Long Folder Name/SUB2") < 0)
+		ret = -22;
+	if (!vfs_lookup_path("/disk/FSTEST/Long Folder Name/SUB2",
+			     shell_cwd))
+		ret = -23;
+	if (vfs_lookup_path("/disk/FSTEST/SUB", shell_cwd))
+		ret = -24;
+	if (vfs_rename(shell_cwd, "/disk/FSTEST/Long Folder Name/SUB2",
+		       "/disk/FSTEST/SUB") < 0)
+		ret = -25;
+	if (vfs_rename(shell_cwd, "/disk/FSTEST/Long Folder Name/R2.TXT",
+		       "/disk/FSTEST/R2.TXT") < 0)
+		ret = -26;
+	if (vfs_unlink(shell_cwd, "/disk/FSTEST/R2.TXT") < 0)
+		ret = -27;
+
 	file = vfs_create_file(shell_cwd,
 			       "/disk/FSTEST/Long Folder Name/Deep File.txt");
 	if (!file || vfs_write(file, text, 5, 0) != 5)
@@ -605,17 +663,17 @@ void cmd_fatfs(void)
 	if (vfs_unlink(shell_cwd,
 		       "/disk/FSTEST/Long Folder Name/Deep File.txt") < 0)
 		ret = -13;
-	if (vfs_unlink(shell_cwd, "/disk/FSTEST/Long Folder Name") < 0)
+	if (vfs_rmdir(shell_cwd, "/disk/FSTEST/Long Folder Name") < 0)
 		ret = -14;
 	if (vfs_lookup_path("/disk/FSTEST/Long Folder Name", shell_cwd))
 		ret = -15;
 
-	if (vfs_unlink(shell_cwd, "/disk/FSTEST/SUB") < 0)
+	if (vfs_rmdir(shell_cwd, "/disk/FSTEST/SUB") < 0)
 		ret = -5;
-	if (vfs_unlink(shell_cwd, "/disk/FSTEST") < 0)
+	if (vfs_rmdir(shell_cwd, "/disk/FSTEST") < 0)
 		ret = -6;
 
-	printk("fatfs: %s (mkdir/lfn/subdir/write/read/unlink)\n",
+	printk("fatfs: %s (mkdir/lfn/subdir/write/read/rename/unlink/rmdir)\n",
 	       ret ? "FAIL" : "PASS");
 	if (ret)
 		printk("fatfs: failed step %d\n", -ret);

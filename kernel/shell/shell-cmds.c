@@ -2,6 +2,7 @@
 #include <asm/io.h>
 #include <kernel/block.h>
 #include <kernel/boottime.h>
+#include <kernel/errno.h>
 #include <kernel/ext2.h>
 #include <kernel/fat32.h>
 #include <kernel/gui.h>
@@ -294,6 +295,72 @@ void cmd_help(void)
 	printk("  reboot          reboot the machine\n");
 	printk("  poweroff        power off the machine\n");
 }
+
+void cmd_kill(int argc, char **argv)
+{
+	u32 pid = 0;
+	u32 sig = 15;
+	int ret;
+	int i = 1;
+
+	if (argc < 2) {
+		printk("usage: kill [-9] <pid>\n");
+		return;
+	}
+	if (!strcmp(argv[1], "-9")) {
+		sig = 9;
+		i = 2;
+	} else if (!strcmp(argv[1], "-2") || !strcmp(argv[1], "-INT")) {
+		sig = 2;
+		i = 2;
+	} else if (!strcmp(argv[1], "-15") || !strcmp(argv[1], "-TERM")) {
+		sig = 15;
+		i = 2;
+	}
+	if (i >= argc || !shell_parse_uint(argv[i], &pid)) {
+		printk("kill: invalid pid\n");
+		return;
+	}
+	ret = task_signal(pid, sig);
+	if (ret < 0)
+		printk("kill: %s (%d)\n", strerror(ret), ret);
+}
+
+void cmd_sleep(int argc, char **argv)
+{
+	u32 seconds;
+
+	if (argc < 2 || !shell_parse_uint(argv[1], &seconds) ||
+	    seconds > 3600) {
+		printk("usage: sleep <seconds>\n");
+		return;
+	}
+	task_sleep_ms(seconds * 1000);
+}
+
+void cmd_guiperf(int argc, char **argv)
+{
+	struct gui_perf_stats st;
+
+	(void)argc;
+	(void)argv;
+	gui_perf_read(&st);
+	printk("gui perf: full=%llu region=%llu cursor=%llu\n",
+	       (unsigned long long)st.full_frames,
+	       (unsigned long long)st.region_frames,
+	       (unsigned long long)st.cursor_frames);
+	printk("gui perf: last full=%llu us region=%llu us avg full=%llu us region=%llu us\n",
+	       (unsigned long long)st.last_full_us,
+	       (unsigned long long)st.last_region_us,
+	       (unsigned long long)(st.full_frames ?
+			st.full_us_total / st.full_frames : 0),
+	       (unsigned long long)(st.region_frames ?
+			st.region_us_total / st.region_frames : 0));
+}
+
+void cmd_sleep(int argc, char **argv);
+void cmd_kill(int argc, char **argv);
+void cmd_guiperf(int argc, char **argv);
 
 void cmd_ps(void)
 {

@@ -88,6 +88,24 @@ static int package_dir(const char *path)
 	return vfs_chmod(dir, 0755);
 }
 
+static int script_suffix(const char *name)
+{
+	static const char *const suffixes[] = {
+		".sh", ".bat", ".cmd", ".ps1", ".py", ".js", ".pl", ".rb",
+	};
+	size_t length = strlen(name);
+	size_t i;
+
+	for (i = 0; i < sizeof(suffixes) / sizeof(suffixes[0]); i++) {
+		size_t suffix_length = strlen(suffixes[i]);
+
+		if (length > suffix_length &&
+		    !strcmp(name + length - suffix_length, suffixes[i]))
+			return 1;
+	}
+	return 0;
+}
+
 static int read_exact(struct inode *source, void *buffer, size_t size,
 		      u64 offset)
 {
@@ -417,7 +435,8 @@ static int parse_archive(struct inode *source, struct mexi_package *package)
 		     file->record.reserved) ||
 		    field_copy(name, sizeof(name), file->record.name,
 			       sizeof(file->record.name)) < 0 ||
-		    !package_component_valid(name) || !file->record.size ||
+		    !package_component_valid(name) || script_suffix(name) ||
+		    !file->record.size ||
 		    (file->record.kind != MEXI_FILE_APP &&
 		     file->record.kind != MEXI_FILE_LIB))
 			goto invalid;
@@ -437,6 +456,14 @@ static int parse_archive(struct inode *source, struct mexi_package *package)
 			    "/iron/apps/" : "/iron/libs/";
 		snprintf(file->path, sizeof(file->path), "%s%s",
 			 directory, name);
+		{
+			u64 j;
+
+			for (j = 0; j < i; j++) {
+				if (!strcmp(package->files[j].path, file->path))
+					goto invalid;
+			}
+		}
 		pos = next;
 	}
 	if (pos != package->payload_size)

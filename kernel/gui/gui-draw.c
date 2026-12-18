@@ -74,9 +74,12 @@ void draw_window(const struct window *w)
 	int close_anim;
 	u32 title_top;
 	u32 frame;
+	int ocx0, ocy0, ocx1, ocy1;
 
 	if (!w->visible || !w->paint)
 		return;
+
+	gfx_clip_bounds(&ocx0, &ocy0, &ocx1, &ocy1);
 
 	frame = (w == top_win) ? gui_theme_active_stroke() : COL_BORDER;
 
@@ -149,9 +152,26 @@ void draw_window(const struct window *w)
 				       COL_TEXT, FONT_PX_TITLE);
 	draw_close_button(w);
 
-	gfx_set_clip(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
-	w->paint(w);
-	gfx_reset_clip();
+	{
+		int x0 = w->x + 1;
+		int y0 = w->y + TITLE_H;
+		int x1 = w->x + w->w - 1;
+		int y1 = w->y + w->h - 1;
+
+		if (x0 < ocx0)
+			x0 = ocx0;
+		if (y0 < ocy0)
+			y0 = ocy0;
+		if (x1 > ocx1)
+			x1 = ocx1;
+		if (y1 > ocy1)
+			y1 = ocy1;
+		if (x1 > x0 && y1 > y0) {
+			gfx_set_clip_bounds(x0, y0, x1, y1);
+			w->paint(w);
+		}
+		gfx_set_clip_bounds(ocx0, ocy0, ocx1, ocy1);
+	}
 
 	/* Re-assert the curved silhouette after opaque content painting. */
 	gui_round_rect_outline(w->x, w->y, w->w, w->h, WIN_RADIUS, frame, 1);

@@ -20,7 +20,10 @@ u32 gfx_height(void);
 
 void gfx_clear(u32 rgb);
 void gfx_set_clip(int x, int y, int w, int h);
+void gfx_set_clip_bounds(int x0, int y0, int x1, int y1);
+void gfx_clip_bounds(int *x0, int *y0, int *x1, int *y1);
 void gfx_reset_clip(void);
+u32 *gfx_back_buffer(void);
 
 void gfx_pixel(int x, int y, u32 rgb);
 void gfx_blend_pixel(int x, int y, u32 rgb, u8 alpha);
@@ -61,5 +64,6 @@ void gfx_text_mono_transparent(int x, int y, const char *s, u32 fg);
 int gfx_text_width_mono(const char *s);
 
 void gfx_present(void);
+void gfx_present_rect(int x, int y, int w, int h);
 
 #endif /* _IRONOS_GFX_H */

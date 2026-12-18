@@ -10,13 +10,17 @@
 #define TASK_SLICE_TICKS 10
 #define TASK_FLAG_USER 1
 #define TASK_FLAG_WAITABLE 2
+#define TASK_FLAG_SIGNALED 4
 #define TASK_PARENT_NONE 0xffffffffu
 #define TASK_FILE_MAX 16
 
 struct inode;
+struct pipe;
 
 struct task_file {
 	struct inode *inode;
+	struct pipe *pipe;
+	u8 pipe_write;
 	u32 flags;
 	u64 pos;
 };
@@ -75,6 +79,8 @@ void task_sleep_ms(u32 ms);
 void task_exit(void);
 void task_exit_code(u32 code);
 long task_wait_child(u32 pid, u32 *code);
+long task_try_wait_child(u32 pid, u32 *code);
+int task_signal(u32 pid, u32 sig);
 
 struct task *task_current(void);
 struct task *task_first(void);

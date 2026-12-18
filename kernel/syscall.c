@@ -9,7 +9,9 @@
 #include <asm/ptrace.h>
 #include <kernel/errno.h>
 #include <kernel/fs.h>
+#include <kernel/pipe.h>
 #include <kernel/printk.h>
+#include <kernel/shell.h>
 #include <kernel/proc.h>
 #include <kernel/rtc.h>
 #include <kernel/sched.h>
@@ -46,8 +48,18 @@ struct user_stat_block {
 	u64 ino;
 };
 
+struct user_proc_block {
+	u32 pid;
+	u32 parent_pid;
+	u32 state;
+	u32 flags;
+	char name[TASK_NAME_LEN];
+};
+
 _Static_assert(sizeof(struct user_stat_block) == 32,
 	       "stat layout must match include/ironos/syscall.h");
+_Static_assert(sizeof(struct user_proc_block) == 32,
+	       "proc layout must match include/ironos/syscall.h");
 
 extern u64 kernel_cr3_save;
 u64 rust_vmm_translate(u64 space, u64 virt);
@@ -206,9 +218,20 @@ static struct task_file *file_handle(struct task *task, u64 handle)
 {
 	if (handle >= TASK_FILE_MAX)
 		return 0;
-	if (!task->files[handle].inode)
+	if (!task->files[handle].inode && !task->files[handle].pipe)
 		return 0;
 	return &task->files[handle];
+}
+
+static void task_file_clear(struct task_file *file)
+{
+	if (file->pipe)
+		pipe_close(file->pipe, file->pipe_write);
+	file->inode = 0;
+	file->pipe = 0;
+	file->pipe_write = 0;
+	file->flags = 0;
+	file->pos = 0;
 }
 
 static long sys_file_open(struct task *task, u64 addr, u64 flags)
@@ -270,7 +293,7 @@ static long sys_file_open(struct task *task, u64 addr, u64 flags)
 	}
 
 	for (i = 0; i < TASK_FILE_MAX; i++) {
-		if (!task->files[i].inode) {
+		if (!task->files[i].inode && !task->files[i].pipe) {
 			slot = &task->files[i];
 			break;
 		}
@@ -280,6 +303,8 @@ static long sys_file_open(struct task *task, u64 addr, u64 flags)
 		goto out;
 	}
 	slot->inode = inode;
+	slot->pipe = 0;
+	slot->pipe_write = 0;
 	slot->flags = (u32)flags;
 	slot->pos = 0;
 	ret = i;
@@ -300,6 +325,29 @@ static long sys_file_read(struct task *task, u64 handle, u64 addr, u64 len)
 		return -EIO;
 	if (!file || !(file->flags & OPEN_READ))
 		return -EBADF;
+	if (file->pipe) {
+		if (file->pipe_write)
+			return -EBADF;
+		while (done < len) {
+			u64 chunk = len - done;
+			long n;
+
+			if (chunk > USER_IO_MAX)
+				chunk = USER_IO_MAX;
+			if (!user_range_mapped(cr3, addr + done, chunk))
+				return done ? (long)done : -EFAULT;
+			n = pipe_read(file->pipe, kbuf, (u32)chunk);
+			if (n < 0)
+				return done ? (long)done : n;
+			if (!n)
+				break;
+			memcpy((void *)(uintptr_t)(addr + done), kbuf, (size_t)n);
+			done += (u64)n;
+			if ((u64)n < chunk)
+				break;
+		}
+		return (long)done;
+	}
 	while (done < len) {
 		u64 chunk = len - done;
 		long n;
@@ -336,6 +384,28 @@ static long sys_file_write(struct task *task, u64 handle, u64 addr, u64 len)
 		return -EIO;
 	if (!file || !(file->flags & OPEN_WRITE))
 		return -EBADF;
+	if (file->pipe) {
+		if (!file->pipe_write)
+			return -EBADF;
+		while (done < len) {
+			u64 chunk = len - done;
+			long n;
+
+			if (chunk > USER_IO_MAX)
+				chunk = USER_IO_MAX;
+			if (!user_range_mapped(cr3, addr + done, chunk))
+				return done ? (long)done : -EFAULT;
+			memcpy(kbuf, (const void *)(uintptr_t)(addr + done),
+			       (size_t)chunk);
+			n = pipe_write(file->pipe, kbuf, (u32)chunk);
+			if (n < 0)
+				return done ? (long)done : n;
+			if (!n)
+				return done ? (long)done : -EIO;
+			done += (u64)n;
+		}
+		return (long)done;
+	}
 	while (done < len) {
 		u64 chunk = len - done;
 		long n;
@@ -368,14 +438,12 @@ static long sys_file_close(struct task *task, u64 handle)
 
 	if (!file)
 		return -EBADF;
-	file->inode = 0;
-	file->flags = 0;
-	file->pos = 0;
+	task_file_clear(file);
 	return 0;
 }
 
-static long sys_file_seek(struct task *task, u64 handle, s64 offset,
-			  u64 whence)
+static s64 sys_file_seek(struct task *task, u64 handle, s64 offset,
+			 u64 whence)
 {
 	struct task_file *file = file_handle(task, handle);
 	s64 base;
@@ -383,6 +451,8 @@ static long sys_file_seek(struct task *task, u64 handle, s64 offset,
 
 	if (!file)
 		return -EBADF;
+	if (file->pipe)
+		return -ESPIPE;
 	switch (whence) {
 	case 0:
 		base = 0;
@@ -585,6 +655,176 @@ static long sys_rename(struct task *task, u64 old_addr, u64 new_addr)
 	return ret;
 }
 
+static long sys_rmdir(struct task *task, u64 addr)
+{
+	char path[PATH_MAX];
+	u64 cr3 = read_cr3();
+	int ret;
+
+	ret = copy_normalized_path(task, addr, path, sizeof(path));
+	if (ret < 0)
+		return ret;
+	write_cr3(kernel_cr3_save);
+	ret = vfs_rmdir(ramfs_root(), path);
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_pipe(struct task *task, u64 addr)
+{
+	int fds[2];
+	int slots[2] = { -1, -1 };
+	u64 cr3 = read_cr3();
+	struct pipe *p;
+	int i;
+	int j;
+
+	if (!user_range_mapped(cr3, addr, sizeof(fds)))
+		return -EFAULT;
+	for (i = 0, j = 0; i < TASK_FILE_MAX && j < 2; i++) {
+		if (!task->files[i].inode && !task->files[i].pipe)
+			slots[j++] = i;
+	}
+	if (j < 2)
+		return -ENOSPC;
+	p = pipe_create();
+	if (!p)
+		return -ENOMEM;
+	task->files[slots[0]].inode = 0;
+	task->files[slots[0]].pipe = p;
+	task->files[slots[0]].pipe_write = 0;
+	task->files[slots[0]].flags = OPEN_READ;
+	task->files[slots[0]].pos = 0;
+	task->files[slots[1]].inode = 0;
+	task->files[slots[1]].pipe = p;
+	task->files[slots[1]].pipe_write = 1;
+	task->files[slots[1]].flags = OPEN_WRITE;
+	task->files[slots[1]].pos = 0;
+	fds[0] = slots[0];
+	fds[1] = slots[1];
+	memcpy((void *)(uintptr_t)addr, fds, sizeof(fds));
+	return 0;
+}
+
+static long sys_dup2(struct task *task, u64 oldfd, u64 newfd)
+{
+	struct task_file *oldf;
+	struct task_file *newf;
+
+	if (oldfd >= TASK_FILE_MAX || newfd >= TASK_FILE_MAX)
+		return -EBADF;
+	oldf = file_handle(task, oldfd);
+	if (!oldf)
+		return -EBADF;
+	if (oldfd == newfd)
+		return (long)newfd;
+	newf = &task->files[newfd];
+	if (newf->inode || newf->pipe)
+		task_file_clear(newf);
+	*newf = *oldf;
+	if (newf->pipe)
+		pipe_dup(newf->pipe, newf->pipe_write);
+	return (long)newfd;
+}
+
+static s64 sys_mmap(u64 addr, u64 length, u64 prot, u64 flags)
+{
+	u64 result;
+
+	if (addr)
+		return -ENOTSUP;
+	if (prot & ~(u64)7)
+		return -EINVAL;
+	if (!(flags & 1))
+		return -ENOTSUP;
+	if (flags & ~(u64)3)
+		return -EINVAL;
+	result = user_mem_map(length, (u32)prot);
+	return (s64)result;
+}
+
+static long sys_procs(struct task *task, u64 addr, u64 max)
+{
+	struct user_proc_block blocks[32];
+	struct task *t;
+	u64 cr3 = read_cr3();
+	size_t count = 0;
+	size_t i;
+
+	(void)task;
+	if (max > 32)
+		max = 32;
+	if (!max)
+		return 0;
+	if (!user_range_mapped(cr3, addr,
+			       max * sizeof(struct user_proc_block)))
+		return -EFAULT;
+	for (t = task_first(); t && count < max; t = task_next(t)) {
+		memset(&blocks[count], 0, sizeof(blocks[count]));
+		blocks[count].pid = t->pid;
+		blocks[count].parent_pid = t->parent_pid;
+		blocks[count].state = t->state;
+		blocks[count].flags = t->flags;
+		memcpy(blocks[count].name, t->name, TASK_NAME_LEN);
+		blocks[count].name[TASK_NAME_LEN - 1] = '\0';
+		count++;
+	}
+	if (count)
+		memcpy((void *)(uintptr_t)addr, blocks,
+		       count * sizeof(struct user_proc_block));
+	return (long)count;
+}
+
+static long sys_kill(struct task *task, u64 pid, u64 sig)
+{
+	struct task *t;
+	int ret = -ESRCH;
+
+	if (sig > 31)
+		return -EINVAL;
+	for (t = task_first(); t; t = task_next(t)) {
+		if (t->pid != pid)
+			continue;
+		if (task->cred.uid != 0 && task->cred.uid != t->cred.uid)
+			return -EPERM;
+		ret = task_signal((u32)pid, (u32)sig);
+		break;
+	}
+	return ret;
+}
+
+static long sys_console_read(struct task *task, u64 addr, u64 length)
+{
+	char kbuf[248];
+	u64 cr3 = read_cr3();
+	int n;
+	size_t copy;
+
+	if (!length)
+		return 0;
+	if (!user_range_mapped(cr3, addr, 1))
+		return -EFAULT;
+	if (length > sizeof(kbuf))
+		length = sizeof(kbuf);
+	for (;;) {
+		if (task->flags & TASK_FLAG_SIGNALED)
+			return -EINTR;
+		n = shell_fg_read(task->pid, kbuf, (size_t)length);
+		if (n > 0)
+			break;
+		if (n < 0)
+			return -EPERM;
+		task_sleep_ms(5);
+	}
+	copy = (size_t)n;
+	if (copy > length)
+		copy = (size_t)length;
+	if (!user_range_mapped(cr3, addr, copy))
+		return -EFAULT;
+	memcpy((void *)(uintptr_t)addr, kbuf, copy);
+	return (long)copy;
+}
+
 static long sys_redirect(struct task *task, u64 path_addr, u64 flags)
 {
 	char path[PATH_MAX];
@@ -690,7 +930,7 @@ static long sys_spawn(struct task *task, u64 path_addr, u64 argv_addr)
 	return ret;
 }
 
-void do_syscall(struct pt_regs *regs)
+static void do_syscall_inner(struct pt_regs *regs)
 {
 	struct task *task = task_current();
 
@@ -856,8 +1096,47 @@ void do_syscall(struct pt_regs *regs)
 		regs->rax = (u64)sys_redirect(task, regs->rdi, regs->rsi);
 		return;
 
+	case SYS_RMDIR:
+		regs->rax = (u64)sys_rmdir(task, regs->rdi);
+		return;
+
+	case SYS_PIPE:
+		regs->rax = (u64)sys_pipe(task, regs->rdi);
+		return;
+
+	case SYS_DUP2:
+		regs->rax = (u64)sys_dup2(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_MMAP:
+		regs->rax = (u64)sys_mmap(regs->rdi, regs->rsi,
+					 regs->rdx, regs->r10);
+		return;
+
+	case SYS_PROCS:
+		regs->rax = (u64)sys_procs(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_KILL:
+		regs->rax = (u64)sys_kill(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_CONSOLE_READ:
+		regs->rax = (u64)sys_console_read(task, regs->rdi, regs->rsi);
+		return;
+
 	default:
 		regs->rax = (u64)-1;
 		return;
 	}
+}
+
+void do_syscall(struct pt_regs *regs)
+{
+	struct task *task;
+
+	do_syscall_inner(regs);
+	task = task_current();
+	if (task && (task->flags & TASK_FLAG_SIGNALED))
+		task_exit_code(task->exit_code);
 }

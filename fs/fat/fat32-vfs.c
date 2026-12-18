@@ -218,6 +218,19 @@ static int fat32_vfs_unlink(struct inode *dir, const char *name)
 	return fat32_unlink_entry(node->cluster, name);
 }
 
+static int fat32_vfs_rename(struct inode *old_dir, const char *old_name,
+			    struct inode *new_dir, const char *new_name)
+{
+	struct fat32_node *old_node = old_dir->private;
+	struct fat32_node *new_node = new_dir->private;
+
+	if (!old_node || !new_node || !S_ISDIR(old_dir->mode) ||
+	    !S_ISDIR(new_dir->mode))
+		return -EINVAL;
+	return fat32_rename_entry(old_node->cluster, old_name,
+				  new_node->cluster, new_name);
+}
+
 static const struct inode_ops fat32_ops = {
 	.lookup = fat32_vfs_lookup,
 	.readdir = fat32_vfs_readdir,
@@ -227,6 +240,7 @@ static const struct inode_ops fat32_ops = {
 	.create = fat32_vfs_create,
 	.mkdir = fat32_vfs_mkdir,
 	.unlink = fat32_vfs_unlink,
+	.rename = fat32_vfs_rename,
 };
 
 static struct inode *fat32_make_inode(u32 cluster, u32 size, u8 attr,

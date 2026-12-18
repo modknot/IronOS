@@ -7,14 +7,21 @@
 #define PKGREPO_CONFIG_PATH "/iron/cfg/ironos-repo.bin"
 #define PKGREPO_METADATA_PATH "/iron/work/ironos-repo.meta"
 #define PKGREPO_CACHE_PATH "/iron/cfg/ironos-repo.meta"
+#define PKGREPO_CACHE_ALT_PATH "/iron/cfg/ironos-repo-%u.meta"
 #define PKGREPO_URL_MAX 512
 #define PKGREPO_ENTRY_PATH_MAX 384
+#define PKGREPO_MAX_REPOS 4
+
+struct pkgrepo_slot {
+	char base_url[PKGREPO_URL_MAX];
+	u8 public_key[32];
+} __attribute__((packed));
 
 struct pkgrepo_config {
 	u8 magic[8];
 	u32 version;
-	char base_url[PKGREPO_URL_MAX];
-	u8 public_key[32];
+	u32 count;
+	struct pkgrepo_slot slots[PKGREPO_MAX_REPOS];
 } __attribute__((packed));
 
 struct pkgrepo_entry {

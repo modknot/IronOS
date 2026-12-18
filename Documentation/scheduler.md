@@ -18,6 +18,30 @@ Task kernel stacks come from `task_stack_pool[8][65536]` in BSS. User page
 tables identity-map the first 1 GiB and map one code page plus one stack page
 at `0x0000008000000000`. They do not map the framebuffer.
 
+## Job control and signals
+
+`task_signal(pid, sig)` finds a live task, sets `TASK_FLAG_SIGNALED` and
+`exit_code = 128 + sig`, and for a sleeping task clears `sleep_until` and
+requeues it immediately. If the target is current, `need_resched` is set.
+`schedule()` marks a signaled task dead instead of switching back to it, and
+the syscall return path checks `TASK_FLAG_SIGNALED` so an interrupted
+`CONSOLE_READ` or pipe wait returns to user mode only long enough to exit with
+code 130 for signal 2.
+
+`user_exec_waited()` sets `TASK_FLAG_WAITABLE` and the parent pid; the shell
+stores the new pid in `shell_fg_pid`, routes input bytes to
+`shell_fg_input` one newline-terminated line at a time, and polls
+`task_try_wait_child()` from the shell loop. That helper takes a dead child's
+exit code from the task list or reports 0 while the child is still alive;
+the shell then prints `run: <name> exited with code <n>` and restores its
+prompt. Ctrl+C calls `shell_interrupt_foreground()`, which prints `^C` and
+signals the foreground pid with 2. `run <program> &` skips the wait and prints
+the new pid instead.
+
+Pipe I/O blocks by sleeping in a short retry loop (`task_sleep_ms(2)` in the
+reader/writer path), checks `TASK_FLAG_SIGNALED` on every pass, and returns
+EOF when the writer count reaches zero or `-EPIPE` when the reader count does.
+
 ## Verified
 
 2026-12-05, UEFI QEMU, normal GUI boot path, serial console:

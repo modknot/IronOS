@@ -27,6 +27,13 @@
 #define IRONOS_SYS_RENAME 19
 #define IRONOS_SYS_WAIT 20
 #define IRONOS_SYS_REDIRECT 21
+#define IRONOS_SYS_RMDIR 22
+#define IRONOS_SYS_PIPE 23
+#define IRONOS_SYS_DUP2 24
+#define IRONOS_SYS_MMAP 25
+#define IRONOS_SYS_PROCS 26
+#define IRONOS_SYS_KILL 27
+#define IRONOS_SYS_CONSOLE_READ 28
 
 #define IRONOS_OPEN_READ 1
 #define IRONOS_OPEN_WRITE 2
@@ -36,6 +43,20 @@
 #define IRONOS_SEEK_SET 0
 #define IRONOS_SEEK_CUR 1
 #define IRONOS_SEEK_END 2
+
+#define IRONOS_PROT_READ 1
+#define IRONOS_PROT_WRITE 2
+#define IRONOS_PROT_EXEC 4
+#define IRONOS_MAP_ANONYMOUS 1
+#define IRONOS_MAP_PRIVATE 2
+
+struct ironos_proc_info {
+	uint32_t pid;
+	uint32_t parent_pid;
+	uint32_t state;
+	uint32_t flags;
+	char name[16];
+};
 
 struct ironos_stat {
 	uint64_t size;
@@ -223,6 +244,47 @@ static inline long ironos_wait(long pid, unsigned int *code)
 static inline long ironos_redirect(const char *path, unsigned int flags)
 {
 	return ironos_syscall2(IRONOS_SYS_REDIRECT, (uintptr_t)path, flags);
+}
+
+static inline long ironos_rmdir(const char *path)
+{
+	return ironos_syscall2(IRONOS_SYS_RMDIR, (uintptr_t)path, 0);
+}
+
+static inline long ironos_pipe(int fds[2])
+{
+	return ironos_syscall2(IRONOS_SYS_PIPE, (uintptr_t)fds, 0);
+}
+
+static inline long ironos_dup2(long oldfd, long newfd)
+{
+	return ironos_syscall2(IRONOS_SYS_DUP2, (uintptr_t)oldfd,
+			       (uintptr_t)newfd);
+}
+
+static inline void *ironos_mmap(void *addr, size_t length, int prot, int flags)
+{
+	long result = ironos_syscall4(IRONOS_SYS_MMAP, (uintptr_t)addr, length,
+				      (uintptr_t)prot, (uintptr_t)flags);
+
+	return result < 0 ? (void *)0 : (void *)(uintptr_t)result;
+}
+
+static inline long ironos_console_read(char *buffer, size_t length)
+{
+	return ironos_syscall2(IRONOS_SYS_CONSOLE_READ, (uintptr_t)buffer,
+			       length);
+}
+
+static inline long ironos_procs(struct ironos_proc_info *out, size_t max)
+{
+	return ironos_syscall2(IRONOS_SYS_PROCS, (uintptr_t)out, max);
+}
+
+static inline long ironos_kill(long pid, int signal)
+{
+	return ironos_syscall2(IRONOS_SYS_KILL, (uintptr_t)pid,
+			       (uintptr_t)signal);
 }
 
 static inline __attribute__((noreturn)) void ironos_exit_code(int code)

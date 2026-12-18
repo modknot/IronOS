@@ -56,6 +56,10 @@ static void do_exception(struct pt_regs *regs)
 		printk("user: pid %u terminated by %s at 0x%llx\n",
 		       task_current()->pid, name,
 		       (unsigned long long)regs->rip);
+		if (regs->vector == 14)
+			printk("user: cr2=0x%llx error=0x%llx\n",
+			       (unsigned long long)read_cr2(),
+			       (unsigned long long)regs->error);
 		task_exit();
 		return;
 	}

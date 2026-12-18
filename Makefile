@@ -62,6 +62,7 @@ obj-y := \
 	kernel/shell/shell-util.o \
 	kernel/sched/sched.o \
 	kernel/sched/sched-demo.o \
+	kernel/pipe.o \
 	kernel/syscall.o \
 	kernel/proc/user.o \
 	kernel/proc/elf.o \
@@ -218,6 +219,7 @@ UEFI_C_SRCS := \
 	kernel/shell/shell-util.c \
 	kernel/sched/sched.c \
 	kernel/sched/sched-demo.c \
+	kernel/pipe.c \
 	kernel/syscall.c \
 	kernel/proc/user.c \
 	kernel/proc/elf.c \

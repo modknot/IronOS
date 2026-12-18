@@ -79,10 +79,14 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		put_text("\n");
 		ironos_exit_code(7);
 	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "sleeper")) {
+		ironos_sleep(10000);
+		ironos_exit_code(9);
+	}
 	put_text("sysprobe: begin\n");
 
 	(void)ironos_unlink(PROBE_FILE);
-	(void)ironos_unlink(PROBE_DIR);
+	(void)ironos_rmdir(PROBE_DIR);
 	REQUIRE(ironos_mkdir(PROBE_DIR) == 0, 1);
 	REQUIRE(ironos_mkdir(PROBE_DIR) < 0, 2);
 
@@ -153,8 +157,10 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	REQUIRE(ironos_chdir("sub") == 0, 42);
 	REQUIRE(ironos_stat("rel.txt", &info) == 0, 43);
 	REQUIRE(ironos_chdir("..") == 0, 44);
+	REQUIRE(ironos_rmdir("sub") < 0, 77);
 	REQUIRE(ironos_unlink("sub/rel.txt") == 0, 45);
-	REQUIRE(ironos_unlink("sub") == 0, 46);
+	REQUIRE(ironos_unlink("sub") < 0, 78);
+	REQUIRE(ironos_rmdir("sub") == 0, 79);
 	REQUIRE(ironos_chdir("..") == 0, 47);
 	REQUIRE(ironos_getcwd(name, sizeof(name)) == 11, 48);
 	REQUIRE(texts_equal(name, "/iron/work"), 49);
@@ -194,8 +200,12 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 
 	REQUIRE(ironos_unlink(PROBE_FILE) == 0, 70);
 	REQUIRE(ironos_stat(PROBE_FILE, &info) < 0, 71);
-	REQUIRE(ironos_unlink(PROBE_DIR) == 0, 72);
-	REQUIRE(ironos_stat(PROBE_DIR, &info) < 0, 73);
+	REQUIRE(ironos_unlink(PROBE_DIR) < 0, 72);
+	REQUIRE(ironos_rename(PROBE_DIR, PROBE_DIR "-moved") == 0, 80);
+	REQUIRE(ironos_stat(PROBE_DIR, &info) < 0, 81);
+	REQUIRE(ironos_stat(PROBE_DIR "-moved", &info) == 0, 82);
+	REQUIRE(ironos_rmdir(PROBE_DIR "-moved") == 0, 83);
+	REQUIRE(ironos_stat(PROBE_DIR "-moved", &info) < 0, 84);
 
 	{
 		char *argv[3];
@@ -216,6 +226,81 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		put_text("sysprobe: wait code ");
 		put_number((long)code);
 		put_text("\n");
+	}
+
+	{
+		unsigned int code = 0;
+		long child;
+		char *kill_argv[3];
+
+		kill_argv[0] = start->execfn;
+		kill_argv[1] = "sleeper";
+		kill_argv[2] = 0;
+		child = ironos_spawn(start->execfn, kill_argv);
+		REQUIRE(child > 0, 85);
+		REQUIRE(ironos_kill(child, 0) == 0, 86);
+		REQUIRE(ironos_kill(child, 2) == 0, 87);
+		REQUIRE(ironos_wait(child, &code) == child, 88);
+		REQUIRE(code == 130, 89);
+		put_text("sysprobe: killed code ");
+		put_number((long)code);
+		put_text("\n");
+	}
+
+	{
+		int fds[2];
+		char pbuf[8];
+		long dup;
+
+		REQUIRE(ironos_pipe(fds) == 0, 90);
+		REQUIRE(fds[0] >= 0 && fds[1] >= 0 && fds[0] != fds[1], 91);
+		REQUIRE(ironos_file_write(fds[1], "pipe", 4) == 4, 92);
+		REQUIRE(ironos_file_read(fds[0], pbuf, 4) == 4, 93);
+		REQUIRE(pbuf[0] == 'p' && pbuf[3] == 'e', 94);
+		REQUIRE(ironos_file_seek(fds[0], 0, IRONOS_SEEK_SET) < 0, 95);
+		dup = ironos_dup2(fds[0], 12);
+		REQUIRE(dup == 12, 96);
+		REQUIRE(ironos_file_close(fds[0]) == 0, 97);
+		REQUIRE(ironos_file_write(fds[1], "dup", 3) == 3, 98);
+		REQUIRE(ironos_file_read(12, pbuf, 3) == 3, 99);
+		REQUIRE(pbuf[0] == 'd' && pbuf[2] == 'p', 100);
+		REQUIRE(ironos_file_close(fds[1]) == 0, 101);
+		REQUIRE(ironos_file_read(12, pbuf, 4) == 0, 102);
+		REQUIRE(ironos_file_close(12) == 0, 103);
+	}
+
+	{
+		char *mem;
+
+		mem = ironos_mmap(0, 8192, IRONOS_PROT_READ | IRONOS_PROT_WRITE,
+				  IRONOS_MAP_ANONYMOUS | IRONOS_MAP_PRIVATE);
+		REQUIRE(mem != 0, 104);
+		mem[0] = 'x';
+		mem[8191] = 'y';
+		REQUIRE(mem[0] == 'x' && mem[8191] == 'y', 105);
+		REQUIRE(ironos_mmap((void *)0x1000, 4096,
+				    IRONOS_PROT_READ | IRONOS_PROT_WRITE,
+				    IRONOS_MAP_ANONYMOUS |
+				    IRONOS_MAP_PRIVATE) == 0, 106);
+		REQUIRE(ironos_mmap(0, 0, IRONOS_PROT_READ,
+				    IRONOS_MAP_ANONYMOUS) == 0, 107);
+	}
+
+	{
+		struct ironos_proc_info list[16];
+		long count = ironos_procs(list, 16);
+		long self = ironos_getpid();
+		int found = 0;
+		int j;
+
+		REQUIRE(count > 0, 108);
+		for (j = 0; j < count; j++) {
+			if ((long)list[j].pid == self) {
+				found = 1;
+				REQUIRE((list[j].flags & 1) != 0, 109);
+			}
+		}
+		REQUIRE(found, 110);
 	}
 
 	put_text("sysprobe: PASS\n");

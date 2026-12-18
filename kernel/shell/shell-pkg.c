@@ -209,7 +209,7 @@ static int package_remove(const char *name)
 			 "/iron/apps/" : "/iron/libs/",
 			 package->files[i].name);
 		ret = vfs_unlink(ramfs_root(), path);
-		if (ret < 0) {
+		if (ret < 0 && ret != -ENOENT) {
 			pkgdb_free(&db);
 			return ret;
 		}
@@ -303,6 +303,15 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 			       argv[2]);
 		return;
 	}
+	if (argc == 2 && !strcmp(argv[1], "policy")) {
+		printk("package policy:\n");
+		printk("  formats: only app and lib records; no scripts or hooks\n");
+		printk("  paths: single file names, no directories or dot entries\n");
+		printk("  modes: apps 0755, libraries 0644, label public_content_t\n");
+		printk("  privilege: install/remove/repo changes require root\n");
+		printk("  integrity: CRC32 payload, Ed25519 metadata, SHA-256 fetch\n");
+		return;
+	}
 	if (argc == 2 && !strcmp(argv[1], "list")) {
 		printk("installed packages:\n");
 		package_list_database();
@@ -328,7 +337,9 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 		       "pkg list | pkg install <archive|name> [version] | "
 		       "pkg fetch <http-url> <sha256> | "
 		       "pkg search [text] | pkg info <name> | pkg upgrade | "
+		       "pkg policy | "
 		       "pkg repo add <http-url> <ed25519-public-key> | "
+		       "pkg repo list | pkg repo remove <url|index> | "
 		       "pkg repo update | "
 		       "pkg remove <name> | "
 		       "pkg remove <app|lib> <name>\n");
@@ -339,12 +350,25 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 		return;
 	}
 	snprintf(path, sizeof(path), "/iron/%s/%s",
-		 !strcmp(argv[2], "app") ? "apps" : "libs", argv[3]);
+			 !strcmp(argv[2], "app") ? "apps" : "libs", argv[3]);
 	ret = vfs_unlink(ramfs_root(), path);
-	if (ret < 0)
+	if (ret < 0 && ret != -ENOENT) {
 		printk("pkg: cannot remove %s (%d)\n", path, ret);
-	else
-		printk("removed %s\n", path);
+		return;
+	}
+	{
+		struct pkgdb db;
+		u32 kind = !strcmp(argv[2], "app") ? MEXI_FILE_APP :
+			    MEXI_FILE_LIB;
+
+		if (pkgdb_load(&db) == 0) {
+			if (pkgdb_remove_file(&db, kind, argv[3]) == 0 &&
+			    pkgdb_save(&db) < 0)
+				printk("pkg: package database update failed\n");
+			pkgdb_free(&db);
+		}
+	}
+	printk("removed %s\n", path);
 }
 
 void cmd_run(int argc, char **argv)
@@ -354,10 +378,15 @@ void cmd_run(int argc, char **argv)
 	size_t length;
 	size_t i;
 	int has_slash = 0;
+	int background = 0;
 	int ret;
 
+	if (argc >= 3 && !strcmp(argv[argc - 1], "&")) {
+		background = 1;
+		argc--;
+	}
 	if (argc < 2) {
-		printk("usage: run <program> [args...]\n");
+		printk("usage: run <program> [args...] [&]\n");
 		return;
 	}
 	for (i = 0; argv[1][i]; i++) {
@@ -385,14 +414,23 @@ void cmd_run(int argc, char **argv)
 	{
 		struct task *self = task_current();
 		u32 parent = self ? self->pid : TASK_PARENT_NONE;
-		u32 code = 0;
 
+		if (background) {
+			ret = user_exec(path, argc - 1, argv + 1);
+			if (ret < 0)
+				printk("run: cannot start %s (%d)\n", path, ret);
+			else
+				printk("run: %s started in background (pid %d)\n",
+				       argv[1], ret);
+			return;
+		}
+		shell_job_prepare();
 		ret = user_exec_waited(path, argc - 1, argv + 1, parent);
 		if (ret < 0) {
+			shell_job_cancel();
 			printk("run: cannot start %s (%d)\n", path, ret);
 			return;
 		}
-		if (task_wait_child((u32)ret, &code) > 0)
-			printk("run: %s exited with code %u\n", argv[1], code);
+		shell_job_start((u32)ret, argv[1]);
 	}
 }

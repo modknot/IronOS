@@ -3,9 +3,13 @@
 #include <kernel/console.h>
 #include <kernel/gfx.h>
 #include <kernel/gui.h>
+#include <kernel/mm.h>
+#include <kernel/string.h>
+#include <kernel/timer.h>
 #include <kernel/types.h>
 
 #include "gui.h"
+#include "gui-cursor-mask.h"
 
 struct window term_win;
 struct window files_win;
@@ -25,32 +29,88 @@ struct app_entry gui_apps[APP_COUNT] = {
 
 struct window *top_win;
 
+static u32 *desktop_cache;
+static u32 *scene_cache;
+static int cache_ready;
+static int desktop_cache_dirty = 1;
+static int cached_hover_app = -1;
+static int cached_hover_zone;
+static int cached_hover_anim = -1;
+static int rendered_cursor_x = -1;
+static int rendered_cursor_y = -1;
+static struct gui_perf_stats perf;
+
 static void layout(void);
 
-void gui_launch_app(int app)
+static int cursor_rect_margin(void)
 {
-	if (app < 0 || app >= APP_COUNT)
-		return;
-
-	gui_window_opened(app);
-	gui_apps[app].win->visible = 1;
-	gui_apps[app].win->app = app;
-	top_win = gui_apps[app].win;
+	return 4;
 }
 
-void gui_wm_init(void)
+static u64 now_us(void)
 {
-	console_register_dirty(gui_mark_dirty);
-	console_register_fb(0, 0);
-	console_disable_vga();
-
-	layout();
-	wallpaper_init();
-
-	gui_mark_dirty();
+	return timer_tsc_now() * 1000ULL / timer_tsc_per_ms();
 }
 
-void gui_redraw(void)
+static void copy_rows(u32 *dst, const u32 *src, int x, int y, int w, int h)
+{
+	int width = (int)gfx_width();
+	int yy;
+
+	for (yy = 0; yy < h; yy++)
+		memcpy(dst + (u64)(y + yy) * width + x,
+		       src + (u64)(y + yy) * width + x,
+		       (u64)w * sizeof(u32));
+}
+
+static void clamp_rect(int *x, int *y, int *w, int *h)
+{
+	int sw = (int)gfx_width();
+	int sh = (int)gfx_height();
+
+	if (*x < 0) {
+		*w += *x;
+		*x = 0;
+	}
+	if (*y < 0) {
+		*h += *y;
+		*y = 0;
+	}
+	if (*x + *w > sw)
+		*w = sw - *x;
+	if (*y + *h > sh)
+		*h = sh - *y;
+	if (*w < 0)
+		*w = 0;
+	if (*h < 0)
+		*h = 0;
+}
+
+static int alloc_caches(void)
+{
+	u64 bytes = (u64)gfx_width() * gfx_height() * sizeof(u32);
+	u32 pages = (u32)((bytes + PAGE_SIZE - 1) >> PAGE_SHIFT);
+	u64 desktop_phys;
+	u64 scene_phys;
+
+	if (cache_ready)
+		return 0;
+	if (!gfx_backed())
+		return -1;
+	desktop_phys = alloc_pages(pages);
+	scene_phys = alloc_pages(pages);
+	if (!desktop_phys || !scene_phys)
+		return -1;
+	desktop_cache = (u32 *)(uintptr_t)desktop_phys;
+	scene_cache = (u32 *)(uintptr_t)scene_phys;
+	cache_ready = 1;
+	desktop_cache_dirty = 1;
+	rendered_cursor_x = -1;
+	rendered_cursor_y = -1;
+	return 0;
+}
+
+static void paint_desktop_layers(void)
 {
 	struct window *wins[APP_COUNT];
 	int i;
@@ -61,10 +121,6 @@ void gui_redraw(void)
 	draw_wallpaper();
 	draw_desktop_icons();
 
-	/*
-	 * Paint in stacking order: the active window last, otherwise a
-	 * dragged window would be covered by the fixed draw order.
-	 */
 	for (i = 0; i < APP_COUNT; i++) {
 		if (wins[i] != top_win)
 			draw_window(wins[i]);
@@ -75,9 +131,215 @@ void gui_redraw(void)
 	draw_taskbar();
 	if (gui_start_visible())
 		draw_start_menu();
+}
 
+static void rebuild_desktop_cache(void)
+{
+	int w = (int)gfx_width();
+	int h = (int)gfx_height();
+
+	gfx_set_clip(0, 0, w, h);
+	draw_wallpaper();
+	draw_desktop_icons();
+	desktop_cache_dirty = 0;
+	cached_hover_app = gui_hover_app;
+	cached_hover_zone = gui_hover_zone;
+	cached_hover_anim = gui_hover_progress();
+}
+
+static int hover_cache_changed(void)
+{
+	return cached_hover_app != gui_hover_app ||
+	       cached_hover_zone != gui_hover_zone ||
+	       cached_hover_anim != gui_hover_progress();
+}
+
+void gui_desktop_invalidate(void)
+{
+	desktop_cache_dirty = 1;
+}
+
+void gui_wm_init(void)
+{
+	console_register_dirty(gui_mark_terminal_dirty);
+	console_register_fb(0, 0);
+	console_disable_vga();
+
+	layout();
+	wallpaper_init();
+	alloc_caches();
+
+	gui_mark_dirty();
+}
+
+void gui_redraw(void)
+{
+	u64 start = now_us();
+	u64 elapsed;
+
+	gfx_set_clip(0, 0, (int)gfx_width(), (int)gfx_height());
+	if (alloc_caches() == 0) {
+		if (desktop_cache_dirty || hover_cache_changed())
+			rebuild_desktop_cache();
+		copy_rows(gfx_back_buffer(), desktop_cache, 0, 0,
+			  (int)gfx_width(), (int)gfx_height());
+		paint_desktop_layers();
+		copy_rows(scene_cache, gfx_back_buffer(), 0, 0,
+			  (int)gfx_width(), (int)gfx_height());
+		draw_cursor();
+		gfx_present();
+		rendered_cursor_x = cursor_x;
+		rendered_cursor_y = cursor_y;
+	} else {
+		paint_desktop_layers();
+		draw_cursor();
+		gfx_present();
+		rendered_cursor_x = cursor_x;
+		rendered_cursor_y = cursor_y;
+	}
+
+	elapsed = now_us() - start;
+	perf.full_frames++;
+	perf.full_us_total += elapsed;
+	perf.last_full_us = elapsed;
+}
+
+void gui_redraw_region(int x, int y, int w, int h)
+{
+	int old_x0;
+	int old_y0;
+	int old_w;
+	int old_h;
+	int m = cursor_rect_margin();
+	u64 start;
+	u64 elapsed;
+	int ocx0, ocy0, ocx1, ocy1;
+	int cx0, cy0, cx1, cy1;
+
+	if (!cache_ready || desktop_cache_dirty || hover_cache_changed()) {
+		gui_redraw();
+		return;
+	}
+
+	start = now_us();
+	clamp_rect(&x, &y, &w, &h);
+	if (w <= 0 || h <= 0)
+		return;
+
+	/* Remove the previous cursor from the back buffer first. */
+	if (rendered_cursor_x >= 0) {
+		old_x0 = rendered_cursor_x - m;
+		old_y0 = rendered_cursor_y - m;
+		old_w = CURSOR_MASK_SIZE + m * 2;
+		old_h = CURSOR_MASK_SIZE + m * 2;
+		clamp_rect(&old_x0, &old_y0, &old_w, &old_h);
+		if (old_w > 0 && old_h > 0)
+			copy_rows(gfx_back_buffer(), scene_cache, old_x0, old_y0,
+				  old_w, old_h);
+	}
+
+	copy_rows(gfx_back_buffer(), desktop_cache, x, y, w, h);
+
+	gfx_clip_bounds(&ocx0, &ocy0, &ocx1, &ocy1);
+	cx0 = x > ocx0 ? x : ocx0;
+	cy0 = y > ocy0 ? y : ocy0;
+	cx1 = x + w < ocx1 ? x + w : ocx1;
+	cy1 = y + h < ocy1 ? y + h : ocy1;
+	gfx_set_clip_bounds(cx0, cy0, cx1, cy1);
+	{
+		struct window *wins[APP_COUNT];
+		int i;
+
+		for (i = 0; i < APP_COUNT; i++)
+			wins[i] = gui_apps[i].win;
+		for (i = 0; i < APP_COUNT; i++) {
+			if (wins[i] != top_win)
+				draw_window(wins[i]);
+		}
+		if (top_win)
+			draw_window(top_win);
+		draw_taskbar();
+		if (gui_start_visible())
+			draw_start_menu();
+	}
+	gfx_set_clip_bounds(ocx0, ocy0, ocx1, ocy1);
+
+	copy_rows(scene_cache, gfx_back_buffer(), x, y, w, h);
 	draw_cursor();
-	gfx_present();
+
+	gfx_present_rect(x, y, w, h);
+	if (rendered_cursor_x >= 0) {
+		old_x0 = rendered_cursor_x - m;
+		old_y0 = rendered_cursor_y - m;
+		gfx_present_rect(old_x0, old_y0, CURSOR_MASK_SIZE + m * 2,
+				 CURSOR_MASK_SIZE + m * 2);
+	}
+	if (rendered_cursor_x != cursor_x || rendered_cursor_y != cursor_y)
+		gfx_present_rect(cursor_x - m, cursor_y - m,
+				 CURSOR_MASK_SIZE + m * 2,
+				 CURSOR_MASK_SIZE + m * 2);
+	rendered_cursor_x = cursor_x;
+	rendered_cursor_y = cursor_y;
+
+	elapsed = now_us() - start;
+	perf.region_frames++;
+	perf.region_us_total += elapsed;
+	perf.last_region_us = elapsed;
+}
+
+void gui_redraw_cursor(void)
+{
+	int m = cursor_rect_margin();
+	int ox;
+	int oy;
+	int ow = CURSOR_MASK_SIZE + m * 2;
+	int oh = CURSOR_MASK_SIZE + m * 2;
+
+	if (!cache_ready || desktop_cache_dirty || rendered_cursor_x < 0) {
+		gui_redraw();
+		return;
+	}
+	if (rendered_cursor_x == cursor_x && rendered_cursor_y == cursor_y)
+		return;
+
+	ox = rendered_cursor_x - m;
+	oy = rendered_cursor_y - m;
+	clamp_rect(&ox, &oy, &ow, &oh);
+	if (ow > 0 && oh > 0) {
+		copy_rows(gfx_back_buffer(), scene_cache, ox, oy, ow, oh);
+		gfx_present_rect(ox, oy, ow, oh);
+	}
+	ox = cursor_x - m;
+	oy = cursor_y - m;
+	ow = CURSOR_MASK_SIZE + m * 2;
+	oh = CURSOR_MASK_SIZE + m * 2;
+	clamp_rect(&ox, &oy, &ow, &oh);
+	if (ow > 0 && oh > 0) {
+		copy_rows(gfx_back_buffer(), scene_cache, ox, oy, ow, oh);
+		draw_cursor();
+		gfx_present_rect(ox, oy, ow, oh);
+	}
+	rendered_cursor_x = cursor_x;
+	rendered_cursor_y = cursor_y;
+	perf.cursor_frames++;
+}
+
+void gui_perf_read(struct gui_perf_stats *out)
+{
+	if (!out)
+		return;
+	*out = perf;
+}
+
+void gui_launch_app(int app)
+{
+	if (app < 0 || app >= APP_COUNT)
+		return;
+
+	gui_window_opened(app);
+	gui_apps[app].win->visible = 1;
+	gui_apps[app].win->app = app;
+	top_win = gui_apps[app].win;
 }
 
 static void layout(void)
@@ -154,5 +416,6 @@ static void layout(void)
 void gui_relayout(void)
 {
 	layout();
+	gui_desktop_invalidate();
 	gui_mark_dirty();
 }

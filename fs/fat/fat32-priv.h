@@ -44,6 +44,8 @@ int fat32_resolve_parent(const char *path, u32 *dir_cluster,
 			 char *leaf, size_t leaf_size);
 int fat32_mkdir_entry(u32 dir_cluster, const char *name);
 int fat32_unlink_entry(u32 dir_cluster, const char *name);
+int fat32_rename_entry(u32 old_dir, const char *old_name,
+		       u32 new_dir, const char *new_name);
 int fat32_find_entry(const char *path, u32 *entry_lba, u32 *entry_off,
 		     u32 *first_cluster, u32 *size, u8 *attr);
 u32 fat32_find_free_dir_slot_in(u32 dir_cluster, u32 *lba_out, u32 *off_out);

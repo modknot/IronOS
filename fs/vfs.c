@@ -191,7 +191,21 @@ struct inode *vfs_create_file(struct inode *cwd, const char *path)
 	return ramfs_create(parent, name, S_IFREG | 0644);
 }
 
-int vfs_unlink(struct inode *cwd, const char *path)
+static int sticky_denied(struct inode *parent, struct inode *target)
+{
+	struct security_cred *cred;
+
+	if (!(parent->mode & S_ISVTX))
+		return 0;
+	cred = security_current_cred();
+	if (!cred)
+		return 1;
+	if (security_has_cap(CAP_FOWNER))
+		return 0;
+	return cred->uid != parent->uid && cred->uid != target->uid;
+}
+
+static int vfs_remove(struct inode *cwd, const char *path, int want_dir)
 {
 	char parent_path[PATH_MAX];
 	char name[NAME_MAX + 1];
@@ -202,6 +216,8 @@ int vfs_unlink(struct inode *cwd, const char *path)
 	ret = split_parent(path, parent_path, name);
 	if (ret < 0)
 		return ret;
+	if (!name[0] || !strcmp(name, ".") || !strcmp(name, ".."))
+		return -EINVAL;
 
 	parent = vfs_lookup_path(parent_path, cwd);
 	if (!parent)
@@ -213,32 +229,41 @@ int vfs_unlink(struct inode *cwd, const char *path)
 		return ret;
 
 	if (parent->ops) {
-		if (parent->ops->unlink)
-			target = dir_lookup(parent, name);
-		else
+		if (!parent->ops->unlink)
 			return -ENOSYS;
+		target = dir_lookup(parent, name);
 	} else {
 		target = ramfs_lookup(parent, name);
 	}
 	if (!target)
 		return -ENOENT;
-	if (parent->mode & S_ISVTX) {
-		struct security_cred *cred = security_current_cred();
+	if (want_dir ? !S_ISDIR(target->mode) : S_ISDIR(target->mode))
+		return want_dir ? -ENOTDIR : -EISDIR;
+	if (sticky_denied(parent, target))
+		return -EPERM;
 
-		if (!cred)
-			return -EPERM;
-		if (!security_has_cap(CAP_FOWNER) &&
-		    cred->uid != parent->uid && cred->uid != target->uid)
-			return -EPERM;
-	}
-
-	if (parent->ops) {
-		if (parent->ops->unlink)
-			return parent->ops->unlink(parent, name);
-		return -ENOSYS;
-	}
-
+	if (parent->ops)
+		return parent->ops->unlink(parent, name);
 	return ramfs_unlink(parent, name);
+}
+
+int vfs_unlink(struct inode *cwd, const char *path)
+{
+	return vfs_remove(cwd, path, 0);
+}
+
+int vfs_rmdir(struct inode *cwd, const char *path)
+{
+	return vfs_remove(cwd, path, 1);
+}
+
+static int same_inode(struct inode *a, struct inode *b)
+{
+	if (a == b)
+		return 1;
+	if (!a || !b || !a->ops || a->ops != b->ops)
+		return 0;
+	return a->ino == b->ino;
 }
 
 int vfs_rename(struct inode *cwd, const char *oldpath, const char *newpath)
@@ -250,6 +275,7 @@ int vfs_rename(struct inode *cwd, const char *oldpath, const char *newpath)
 	struct inode *old_parent;
 	struct inode *new_parent;
 	struct inode *target;
+	struct inode *existing;
 	struct inode *walk;
 	struct dentry *entry;
 	struct dentry *prev = NULL;
@@ -261,7 +287,9 @@ int vfs_rename(struct inode *cwd, const char *oldpath, const char *newpath)
 	ret = split_parent(newpath, new_parent_path, new_name);
 	if (ret < 0)
 		return ret;
-	if (!old_name[0] || !new_name[0])
+	if (!old_name[0] || !new_name[0] ||
+	    !strcmp(old_name, ".") || !strcmp(old_name, "..") ||
+	    !strcmp(new_name, ".") || !strcmp(new_name, ".."))
 		return -EINVAL;
 
 	old_parent = vfs_lookup_path(old_parent_path, cwd);
@@ -278,8 +306,30 @@ int vfs_rename(struct inode *cwd, const char *oldpath, const char *newpath)
 	ret = security_inode_permission(new_parent, MAY_WRITE | MAY_EXEC);
 	if (ret < 0)
 		return ret;
-	if (old_parent->ops || new_parent->ops)
-		return -ENOSYS;
+
+	target = dir_lookup(old_parent, old_name);
+	if (!target)
+		return -ENOENT;
+	if (sticky_denied(old_parent, target))
+		return -EPERM;
+	existing = dir_lookup(new_parent, new_name);
+	if (existing)
+		return -EEXIST;
+	if (S_ISDIR(target->mode)) {
+		for (walk = new_parent; walk; walk = walk->parent) {
+			if (same_inode(walk, target))
+				return -EINVAL;
+		}
+	}
+
+	if (old_parent->ops != new_parent->ops)
+		return -EXDEV;
+	if (old_parent->ops) {
+		if (!old_parent->ops->rename)
+			return -ENOSYS;
+		return old_parent->ops->rename(old_parent, old_name,
+					       new_parent, new_name);
+	}
 
 	for (entry = old_parent->children; entry; entry = entry->next) {
 		if (!strcmp(entry->name, old_name))
@@ -288,15 +338,6 @@ int vfs_rename(struct inode *cwd, const char *oldpath, const char *newpath)
 	}
 	if (!entry)
 		return -ENOENT;
-	target = entry->inode;
-	if (dir_lookup(new_parent, new_name))
-		return -EEXIST;
-	if (S_ISDIR(target->mode)) {
-		for (walk = new_parent; walk; walk = walk->parent) {
-			if (walk == target)
-				return -EINVAL;
-		}
-	}
 
 	if (prev)
 		prev->next = entry->next;
@@ -475,6 +516,16 @@ const char *strerror(int err)
 		return "operation not permitted";
 	case ENOENT:
 		return "no such file or directory";
+	case ESRCH:
+		return "no such process";
+	case EINTR:
+		return "interrupted system call";
+	case EXDEV:
+		return "cross-device rename";
+	case ESPIPE:
+		return "illegal seek on pipe";
+	case EPIPE:
+		return "broken pipe";
 	case EIO:
 		return "i/o error";
 	case EBADF:

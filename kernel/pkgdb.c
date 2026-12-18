@@ -420,6 +420,40 @@ int pkgdb_dependencies_satisfied(const struct pkgdb *db,
 	return 1;
 }
 
+int pkgdb_remove_file(struct pkgdb *db, u32 kind, const char *name)
+{
+	u64 i;
+	u64 j;
+
+	for (i = 0; i < db->count; i++) {
+		struct pkgdb_package *package = &db->packages[i];
+
+		for (j = 0; j < package->file_count; j++) {
+			if (package->files[j].kind != kind ||
+			    strcmp(package->files[j].name, name))
+				continue;
+			if (package->file_count == 1 &&
+			    pkgdb_package_used(db, package->name))
+				return -EBUSY;
+			if (j + 1 < package->file_count)
+				memmove(&package->files[j],
+					&package->files[j + 1],
+					(size_t)(package->file_count - j - 1) *
+					sizeof(*package->files));
+			package->file_count--;
+			if (!package->file_count) {
+				char package_name[PKGDB_NAME_MAX];
+
+				memcpy(package_name, package->name,
+				       sizeof(package_name));
+				return pkgdb_remove(db, package_name);
+			}
+			return 0;
+		}
+	}
+	return -ENOENT;
+}
+
 int pkgdb_package_used(const struct pkgdb *db, const char *name)
 {
 	u64 i;

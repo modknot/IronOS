@@ -3,6 +3,7 @@
 #include <asm/irq.h>
 #include <kernel/sched.h>
 #include <kernel/printk.h>
+#include <kernel/timer.h>
 #include <kernel/types.h>
 
 #define PIT_CHANNEL0 0x40
@@ -12,6 +13,31 @@
 #define HZ 1000
 
 volatile u64 jiffies;
+static u64 tsc_per_ms_value;
+
+u64 timer_tsc_now(void)
+{
+	u32 lo;
+	u32 hi;
+
+	__asm__ __volatile__("lfence; rdtsc" : "=a"(lo), "=d"(hi) :: "memory");
+	return ((u64)hi << 32) | lo;
+}
+
+u64 timer_tsc_per_ms(void)
+{
+	if (!tsc_per_ms_value) {
+		u64 start = timer_tsc_now();
+		u64 elapsed;
+
+		timer_delay_ms(5);
+		elapsed = timer_tsc_now() - start;
+		tsc_per_ms_value = elapsed / 5;
+		if (!tsc_per_ms_value)
+			tsc_per_ms_value = 1;
+	}
+	return tsc_per_ms_value;
+}
 
 static void timer_interrupt(void)
 {

@@ -159,6 +159,31 @@ void gfx_set_clip(int x, int y, int w, int h)
 	clip_y1 = y + h;
 }
 
+void gfx_set_clip_bounds(int x0, int y0, int x1, int y1)
+{
+	clip_x0 = x0;
+	clip_y0 = y0;
+	clip_x1 = x1;
+	clip_y1 = y1;
+}
+
+void gfx_clip_bounds(int *x0, int *y0, int *x1, int *y1)
+{
+	if (x0)
+		*x0 = clip_x0;
+	if (y0)
+		*y0 = clip_y0;
+	if (x1)
+		*x1 = clip_x1;
+	if (y1)
+		*y1 = clip_y1;
+}
+
+u32 *gfx_back_buffer(void)
+{
+	return back;
+}
+
 void gfx_reset_clip(void)
 {
 	clip_x0 = 0;
@@ -746,5 +771,32 @@ void gfx_present(void)
 		u64 src = (u64)y * fb_w;
 
 		memcpy(front + dst, back + src, (u64)out_w * sizeof(u32));
+	}
+}
+
+void gfx_present_rect(int x, int y, int w, int h)
+{
+	int x0 = x;
+	int y0 = y;
+	int x1 = x + w;
+	int y1 = y + h;
+	int yy;
+
+	if (!ready || back == front)
+		return;
+	if (x0 < 0)
+		x0 = 0;
+	if (y0 < 0)
+		y0 = 0;
+	if (x1 > (int)out_w)
+		x1 = (int)out_w;
+	if (y1 > (int)out_h)
+		y1 = (int)out_h;
+	if (x1 <= x0 || y1 <= y0)
+		return;
+	for (yy = y0; yy < y1; yy++) {
+		memcpy(front + (u64)yy * fb_stride + x0,
+		       back + (u64)yy * fb_w + x0,
+		       (u64)(x1 - x0) * sizeof(u32));
 	}
 }

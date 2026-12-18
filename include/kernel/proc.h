@@ -21,5 +21,6 @@ int user_exec(const char *path, int argc, char **argv);
 int user_exec_waited(const char *path, int argc, char **argv,
 		     u32 parent_pid);
 u64 user_mem_alloc(u64 size);
+u64 user_mem_map(u64 length, u32 prot);
 
 #endif /* _IRONOS_PROC_H */

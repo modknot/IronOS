@@ -131,6 +131,9 @@ failure, then records package ownership in `/iron/cfg/ironos-packages.bin`.
 `pkg list` reads that database; `pkg remove <name>` removes a package and its
 files, `pkg remove <app|lib> <name>` removes a single file, and removing a
 package that another installed package still depends on fails with `EBUSY`.
+`pkg policy` prints the archive rules: only `app` and `lib` records, no
+scripts or hooks, single file names without directories or dot entries, apps
+`0755`, libraries `0644`, label `public_content_t`.
 `pkg install <name> [version]` installs from the signed repository index and
 resolves missing exact-version dependencies recursively; `pkg search [text]`,
 `pkg info <name>` and `pkg upgrade` read or refresh that index. Upgrades that
@@ -152,21 +155,28 @@ pkg create demo 1.0 /iron/work/demo.manifest /iron/work/demo.mexi
 pkg install /iron/work/demo.mexi
 ```
 
-Repositories use Ed25519-signed metadata. `pkg repo add` stores one base URL
-and public key in `/iron/cfg/ironos-repo.bin`; `pkg repo update` downloads
+Repositories use Ed25519-signed metadata. `/iron/cfg/ironos-repo.bin` stores
+up to four repository slots (`IPREPO02`); `pkg repo add` inserts or replaces a
+slot by base URL, `pkg repo list` prints each slot with its cache state, and
+`pkg repo remove <url|index>` deletes a slot and shifts the remaining cached
+metadata entries into place. `pkg repo update` walks every slot, downloads
 `repo.meta`, verifies the signature over the metadata with
-`iron_ed25519_verify`, caches it at `/iron/cfg/ironos-repo.meta`, then fetches
-and installs every listed `.mexi` whose version is newer than the installed
-one (each download is checked against the SHA-256 in the signed metadata).
-Updates go through the same dependency-aware installer, so metadata entry
-order does not matter; a corrupt or conflict-rejected upgrade leaves the
-installed version and its files in place. `pkg repo update` also accepts the
-base URL with or without a trailing slash, and a failed refresh removes the
-unverified cache.
+`iron_ed25519_verify`, caches it under `/iron/cfg/`, then fetches and installs
+every listed `.mexi` whose version is newer than the installed one (each
+download is checked against the SHA-256 in the signed metadata). A failed or
+rejected slot is reported and removed from the cache while other slots
+continue; `pkg search` and `pkg install <name>` choose the best version across
+all cached slots. Updates go through the same dependency-aware installer, so
+metadata entry order does not matter; a corrupt or conflict-rejected upgrade
+leaves the installed version and its files in place. `pkg repo add` stores the
+URL text as entered, so a trailing slash is a distinct slot; `pkg repo remove`
+matches the exact stored URL or the 1-based index shown by `pkg repo list`.
 
 ```
 pkg repo add http://mirror.example/ironos <ed25519-public-key-hex>
+pkg repo list
 pkg repo update
+pkg repo remove 1
 ```
 
 Packages can also be fetched over HTTP by providing the SHA-256 digest through an
@@ -191,8 +201,9 @@ is `IRONOS_SYS_EXIT` (0, exit code in `rdi`), `WRITE` (1), `GETPID` (2),
 `SLEEP` (3), `TIME` (4), `UPTIME` (5), `MEM_ALLOC` (6), `FILE_OPEN` (7),
 `FILE_READ` (8), `FILE_WRITE` (9), `FILE_CLOSE` (10), `FILE_SEEK` (11),
 `UNLINK` (12), `MKDIR` (13), `STAT` (14), `READDIR` (15), `SPAWN` (16),
-`CHDIR` (17), `GETCWD` (18), `RENAME` (19, ramfs only), `WAIT` (20) and
-`REDIRECT` (21). Calls 4-21 return a negative errno number on failure;
+`CHDIR` (17), `GETCWD` (18), `RENAME` (19), `WAIT` (20), `REDIRECT` (21),
+`RMDIR` (22), `PIPE` (23), `DUP2` (24), `MMAP` (25), `PROCS` (26), `KILL` (27)
+and `CONSOLE_READ` (28). Calls 4-28 return a negative errno number on failure;
 `FILE_*` handles are per-task and at most sixteen can be open, and file data
 crosses the syscall boundary in 4096-byte chunks. Path arguments may be
 relative to the task's cwd (`.`, `..` and repeated slashes are normalised).
@@ -202,10 +213,20 @@ file, and `REDIRECT(NULL, 0)` restores the console. `FILE_SEEK` accepts
 `SEEK_SET`, `SEEK_CUR` and `SEEK_END`; `STAT` fills a 32-byte
 `struct ironos_stat`; `READDIR` returns one directory entry name per call by
 index; `SPAWN` copies the path and up to 16 argv strings into kernel memory
-and starts the program through the ELF loader. `MEM_ALLOC` carves pages from a
-fixed 64-page user heap above the stack and is released with the process. A
-small no-libc application can be built with a Zig toolchain emitting
-freestanding x86-64 ELF objects:
+and starts the program through the ELF loader. `RENAME` and `RMDIR` dispatch
+through VFS ops and work on ramfs, ext2 and FAT32. `MEM_ALLOC` and `MMAP`
+share one 64-page user heap above the stack; `MMAP` maps anonymous private
+pages on demand and the process releases them on exit. `PIPE` returns a connected read/write pair with a
+1024-byte ring buffer; reads and writes block while full or empty, and a
+closed writer gives EOF or `EPIPE`. `DUP2` duplicates a handle over another
+number, while `PROCS` fills an array of `struct ironos_proc_info` and `KILL`
+sends signal 0..31 to a task (signal 0 checks existence); non-root tasks may
+only signal tasks with the same uid. A delivered signal sets exit code
+`128 + signal` and wakes a sleeping task. `CONSOLE_READ` blocks for one
+newline-terminated foreground input line and returns `-EINTR` when the job is
+interrupted. A small no-libc
+application can be built with a Zig toolchain emitting freestanding x86-64
+ELF objects:
 
 ```
 zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib \
@@ -231,17 +252,36 @@ remaining words as argv[0..]. ELF files are no longer rejected based on a fixed
 byte size; available memory, mapped-page capacity, and supported ELF features
 still constrain executable loading.
 
+`user/runtime/ironos_rt.c` wraps the syscalls for freestanding ring-3 programs,
+and `user/apps/` holds three bundled applications. `scripts/ci-apps.sh` builds
+them with `zig cc`/`ld.lld` and packs `ironos-apps-1.0.mexi`:
+
+- `edit.apc <file>`: line editor with `p`, `a`, `i`, `r`, `d`, `w`, `q`/`q!`.
+- `files.apc [path]`: directory browser and file commands `ls`, `cd`, `pwd`,
+  `mkdir`, `touch`, `cat`, `rm`, `rmdir`, `mv`, `q`.
+- `procs.apc [-w [-n N]]`: process table from `SYS_PROCS`; `-w` repeats once
+  per second until Ctrl+C or `N` rounds.
+
+`run <program> [args...] &` starts a program without waiting and prints its
+pid; `kill [-2|-9|-15] <pid>` signals a task and `sleep <seconds>` pauses the
+shell. A foreground program reads newline-terminated lines through
+`CONSOLE_READ`; Ctrl+C prints `^C`, signals the job with signal 2, and the
+shell reports `run: <name> exited with code 130`. The shell keeps the prompt
+hidden until the foreground job exits and redraws it afterwards.
+
 ## CI
 
 `.github/workflows/build.yml` runs the host tests (`make test`: Ed25519, WAL,
 ext2/ramfs/auth/pkgdb) and then builds and boots the image on every push. It
 needs no local QEMU, EDK2 firmware or toolchain:
 
-- **uefi** — `make uefi`, uploads `BOOTX64.EFI` and `SETUP.EFI`, then rebuilds
-  with `-DIRONOS_CI_AUTOTERM` (terminal opens on boot), boots the staged ESP
-  under OVMF, captures a screenshot, injects every shifted symbol and the
-  numeric keypad through the QEMU monitor, and requires the exact echo on COM1.
-  Any panic/#PF/#GP fails the run.
+- **uefi** — `make uefi` and `scripts/ci-apps.sh`, uploads `BOOTX64.EFI`,
+  `SETUP.EFI`, `edit.apc`, `files.apc`, `procs.apc` and
+  `ironos-apps-1.0.mexi`, then rebuilds with `-DIRONOS_CI_AUTOTERM` (terminal
+  opens on boot), boots the staged ESP under OVMF, captures a screenshot,
+  injects every shifted symbol and the numeric keypad through the QEMU
+  monitor, and requires the exact echo on COM1. Any panic/#PF/#GP fails the
+  run.
 - **iso** — builds `IronOS.iso` whose EFI boot file is `SETUP.EFI`, boots it
   under OVMF with a blank disk, confirms the install over the QEMU monitor,
   then boots the installed disk alone and requires `/iron` and `/disk` to
@@ -250,20 +290,27 @@ needs no local QEMU, EDK2 firmware or toolchain:
   disk attached, requires the boot volume to be excluded from the disk list
   and installs to the remaining disk, then boots it and drives the serial
   shell through `hw`, `boottime`, FAT32 self-tests, the userspace syscall probe
-  (including wait/exit code, chdir/getcwd, rename and redirect), package
-  create/install/list/info/remove and a rejected repository configuration.
+  (including wait/exit code, chdir/getcwd, rename, redirect, pipe/dup2, mmap,
+  procs, kill and console read), package create/install/list/info/remove,
+  `pkg policy`, offline install of `/disk/ironos-apps-1.0.mexi`, interactive
+  runs of `run edit.apc`, `run files.apc` (`mkdir`, `touch`, `mv`, `rm`,
+  `rmdir`), `run procs.apc -w` interrupted by Ctrl+C (exit 130), single-file
+  and package removal, and repository add/list/update/search/remove with a
+  failed metadata refresh and unavailable search cache.
 - **signed repository** — builds dependency-bearing MEXI packages with
   `tools/mexi-pack.c`, signs metadata with OpenSSL Ed25519, and drives a QEMU
   guest through signed metadata install, dependency recursion, upgrade,
-  downgrade rejection, dependency-removal `EBUSY`, corrupt-upgrade rollback and
-  reverse dependency conflicts.
+  downgrade rejection, dependency-removal `EBUSY`, corrupt-upgrade rollback,
+  reverse dependency conflicts, and two configured repository slots whose
+  metadata merges to four entries and drops to two after removing the second
+  slot.
 - **power loss** — runs `tests/crash_writer.c` in QEMU, SIGKILLs the VM while
   it writes ext2 (WAL) and FAT32, reboots three times and requires clean FAT32
   self-tests plus at least one non-zero WAL rollback.
-- **publish-iso** — every push to `main` publishes `IronOS.iso` and
-  `IronOS-bundle-<run number>.zip` as Release `iso-<run number>`, and removes
-  obsolete `IronOS-c.zip` assets. Installer/guest serial logs are kept as CI
-  artefacts.
+- **publish-iso** — every push to `main` publishes `IronOS.iso`,
+  `IronOS-bundle-<run number>.zip` and `ironos-apps-1.0.mexi` as Release
+  `iso-<run number>`, and removes obsolete `IronOS-c.zip` assets.
+  Installer/guest serial logs are kept as CI artefacts.
 - **release** — on a `v*` tag, publishes `IronOS-<tag>.zip` with the EFI
   images, the ISO, the screenshot and `LICENSE`.
 
@@ -388,16 +435,20 @@ FATs in `fat32-io.c`, 8.3 entries in `fat32-dir.c`, long file names and alias
 handling in `fat32-lfn.c`, read/write/chain rebuild in `fat32-file.c`. A write
 reserves the new cluster and links it afterwards, so a power cut leaves one
 lost cluster instead of a loop. `fat32-vfs.c` mounts it at `/disk`; `ls`, `cat`,
-`cd`, `stat`, `touch`, `echo >`, `mkdir`, `rm`, long names and nested
-directories work through the VFS and `fatfs` runs a self-test over all of
-them.
+`cd`, `stat`, `touch`, `echo >`, `mkdir`, `rmdir`, `rename`, `rm`, long names
+and nested directories work through the VFS, and `fatfs` runs a self-test over
+all of them. FAT32 rename removes the old short and long-name slots, writes
+new entries in the target directory, and updates `..` when a directory moves to
+another parent.
 
 The ext2 volume at `/iron` keeps an undo journal in its last 2048 sectors:
 `fs/persist/wal.c` validates the dual header on mount, rolls back an active
 record (old sector data plus flush) and clears it, and every ext2 metadata or
 file write goes through that journal before the target sector is written.
-FAT32 and NTFS writes use direct block writes followed by `block_flush`; there
-is no global WAL.
+`ext2_rename()` runs in one transaction, moves the directory entry and updates
+the moved directory's `..` entry when its parent changes. FAT32 and NTFS
+writes use direct block writes followed by `block_flush`; there is no global
+WAL.
 
 `part.c` reads the MBR (extended chain included) or a GPT, then each
 partition's VBR. NTFS mounts read-only, boot partition as `/c`, data
@@ -558,7 +609,12 @@ rebuild it.
 The compositor repaints at 125 Hz (8 ms gate). Native-size wallpaper is copied
 with `gfx_blit_fast()`; scaled paths use 16.16 fixed-point steps instead of two
 integer divisions per pixel, and scanout uses row `memcpy` rather than a
-per-pixel loop.
+per-pixel loop. Unchanged regions stay in the scene cache; typing, the minute
+clock and cursor motion repaint only their dirty rectangles, and
+`draw_window()` intersects each window's paint clip with the damaged region.
+Theme, language, wallpaper and accent changes invalidate the cached desktop.
+`guiperf` prints full, region and cursor frame counts plus last/average
+durations in microseconds.
 
 ```
 qemu-system-x86_64 -machine q35 -m 256M -display gtk,grab-on-hover=on \
@@ -590,7 +646,7 @@ this configuration with `TEST.TXT` and `WALL.BMP` on the FAT32 image.
 ls    cd     cat    echo >   stat   free   uptime
 date  vmm    slab   disk     fatls  fatcat fatput
 net   ping   dns    tcp      udp    hda    beep
-boottime  hw  pkg  run  user  poweroff
+boottime  hw  pkg  run  user  kill  sleep  guiperf  poweroff
 ```
 
 Paths, directories, `..` and redirection all go through the VFS.
@@ -613,7 +669,7 @@ drivers/net/     virtio-net and RTL8168 front end/pci/ring
 net/             net core, ARP, DHCP, IPv4/ICMP, fragments, routes, UDP, TCP, DNS
 drivers/usb/     xHCI core, rings, HID keyboard and mouse, IRQ
 drivers/block/   AHCI host and command layer, partition scanner
-user/            ring 3 demo program
+user/            ring 3 runtime, demo program and bundled .apc applications
 lib/             freestanding string and formatting
 rust/kernel/     page and slab allocator, VMM, global allocator, string
 include/         public kernel headers

@@ -110,6 +110,11 @@ if grep -qi "panic\|#PF\|#GP\|SETUP failed\|SETUP: " "$install_log"; then
 fi
 echo "install: boot-medium exclusion ok"
 
+# Put the bundled app package on the installed FAT32 ESP (/disk) for offline install.
+apps_pkg="$root/build/apps/ironos-apps-1.0.mexi"
+[ -f "$apps_pkg" ] || { echo "install: missing $apps_pkg"; exit 1; }
+mcopy -i "$disk@@$((2048 * 512))" "$apps_pkg" ::/ironos-apps-1.0.mexi
+
 # --- build the userspace syscall probe and serve it over HTTP ---
 zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -I"$root/include" \
 	-c -o "$out/sysprobe.o" "$root/tests/syscall_probe.c"
@@ -223,10 +228,82 @@ guest_cmd 'pkg install /iron/work/probe.mexi' 'installed package sysprobe 1.0' 4
 guest_cmd 'pkg list' 'sysprobe 1.0' 20
 guest_cmd 'pkg info sysprobe' 'package: sysprobe 1.0' 20
 guest_cmd 'pkg remove sysprobe' 'removed package sysprobe' 20
+guest_cmd 'guiperf' 'gui perf: full=' 20
+guest_cmd 'pkg policy' 'no scripts or hooks' 20
+guest_cmd 'pkg install /disk/ironos-apps-1.0.mexi' 'installed package ironos-apps 1.0' 60
+guest_cmd 'pkg list' 'ironos-apps 1.0' 20
+
+send_line 'run edit.apc /iron/work/note.txt'
+expect "edit> " 30
+send_line 'a hello ironos'
+expect "edit> " 20
+send_line 'a second line'
+expect "edit> " 20
+send_line 'w'
+expect "edit: wrote" 20
+expect "edit> " 20
+send_line 'q'
+expect "edit: bye" 20
+expect "ironos:/ #" 30
+guest_cmd 'cat /iron/work/note.txt' 'hello ironos' 20
+
+send_line 'run files.apc /iron/work'
+expect "files> " 30
+send_line 'mkdir fmdir'
+expect "files> " 20
+send_line 'ls'
+expect "fmdir/" 20
+expect "files> " 20
+send_line 'cd fmdir'
+expect "files> " 20
+send_line 'pwd'
+expect "/iron/work/fmdir" 20
+expect "files> " 20
+send_line 'touch a.txt'
+expect "files: touched" 20
+expect "files> " 20
+send_line 'mv a.txt b.txt'
+expect "files: renamed" 20
+expect "files> " 20
+send_line 'rm b.txt'
+expect "files: removed" 20
+expect "files> " 20
+send_line 'cd ..'
+expect "files> " 20
+send_line 'rmdir fmdir'
+expect "files: removed directory" 20
+expect "files> " 20
+send_line 'q'
+expect "files: bye" 20
+expect "ironos:/ #" 30
+
+guest_cmd 'run procs.apc' 'procs: ' 30
+if [[ "$buf" != *"procs.apc"* ]]; then
+	echo "guest: procs output missing procs.apc"
+	printf '%s\n' "$buf" > "$out/guest-serial.log"
+	exit 1
+fi
+guest_cmd 'run procs.apc -w' 'procs: ' 30
+printf '\003' >&3
+expect "^C" 20
+expect "run: procs.apc exited with code 130" 20
+expect "ironos:/ #" 30
+guest_cmd 'run procs.apc &' 'started in background (pid' 20
+expect "ironos:/ #" 20
+guest_cmd 'sleep 1' 'ironos:/ #' 20
+guest_cmd 'kill 999' 'kill: ' 20
+
+guest_cmd 'rm /iron/apps/edit.apc' 'ironos:/ #' 20
+guest_cmd 'pkg remove app files.apc' 'removed /iron/apps/files.apc' 20
+guest_cmd 'pkg remove ironos-apps' 'removed package ironos-apps' 60
+guest_cmd 'pkg list' 'no packages' 20
 guest_cmd 'pkg repo add http://10.0.2.2:8010 0000000000000000000000000000000000000000000000000000000000000000' \
 	'repository configured' 20
+guest_cmd 'pkg repo list' '10.0.2.2:8010' 20
 guest_cmd 'pkg repo update' 'pkg: download rejected or failed' 40
 guest_cmd 'pkg search' 'repository metadata unavailable' 20
+guest_cmd 'pkg repo remove 1' 'repository removed' 20
+guest_cmd 'pkg repo list' 'not configured' 20
 
 printf '%s\n' "$buf" > "$out/guest-serial.log"
 exec 3<&-

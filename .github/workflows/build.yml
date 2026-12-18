@@ -36,6 +36,19 @@ jobs:
       - name: Build
         run: make uefi
 
+      - name: Build bundled user apps
+        run: bash scripts/ci-apps.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ironos-apps
+          path: |
+            build/apps/edit.apc
+            build/apps/files.apc
+            build/apps/procs.apc
+            build/apps/ironos-apps-1.0.mexi
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v4
         with:
           name: ironos-uefi
@@ -114,6 +127,11 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
+          name: ironos-apps
+          path: dist/apps
+
+      - uses: actions/download-artifact@v4
+        with:
           name: ironos-test
           path: dist/test
         continue-on-error: true
@@ -126,11 +144,13 @@ jobs:
           cp dist/uefi/SETUP.EFI bundle/SETUP.EFI
           cp dist/uefi/BOOTMGR.EFI bundle/BOOTMGR.EFI
           cp dist/test/desktop.png bundle/desktop.png 2>/dev/null || true
+          cp dist/apps/ironos-apps-1.0.mexi bundle/ironos-apps-1.0.mexi
           cp LICENSE bundle/LICENSE 2>/dev/null || true
           printf '%s\n' \
             "IronOS release bundle." \
             "" \
             "IronOS.iso               bootable UEFI ISO with installer and desktop" \
+            "ironos-apps-1.0.mexi     offline package with edit.apc, files.apc, procs.apc" \
             "EFI/BOOT/BOOTX64.EFI     kernel booted from a FAT32 partition or stick" \
             "BOOTMGR.EFI              installed-disk boot manager" \
             "SETUP.EFI                installer / setup payload" \
@@ -147,10 +167,10 @@ jobs:
           tag="iso-${GITHUB_RUN_NUMBER}"
           bundle="IronOS-bundle-${GITHUB_RUN_NUMBER}.zip"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/IronOS.iso "$bundle" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$tag" dist/IronOS.iso "$bundle" dist/apps/ironos-apps-1.0.mexi --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$tag" --latest --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" dist/IronOS.iso "$bundle" \
+            gh release create "$tag" dist/IronOS.iso "$bundle" dist/apps/ironos-apps-1.0.mexi \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
               --title "IronOS ISO ${GITHUB_RUN_NUMBER}" \

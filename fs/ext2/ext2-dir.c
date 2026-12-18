@@ -453,6 +453,167 @@ release_target:
 	return ret;
 }
 
+static int ext2_update_dotdot(struct ext2_volume *vol, u32 dir_ino,
+			      u32 parent_ino)
+{
+	struct ext2_node current;
+	u8 raw[EXT2_INODE_BYTES_MAX];
+	u8 *block;
+	u32 position = 0;
+	int ret = -ENOENT;
+
+	if (ext2_inode_load(vol, dir_ino, &current, raw) < 0)
+		return -EIO;
+	block = kmalloc(vol->block_size);
+	if (!block)
+		return -ENOMEM;
+	while (position < current.size) {
+		u32 physical;
+		u32 block_bytes = current.size - position;
+		u32 offset;
+
+		if (block_bytes > vol->block_size)
+			block_bytes = vol->block_size;
+		if (ext2_map_block(&current, position / vol->block_size,
+				   &physical) < 0 || !physical ||
+		    ext2_read_bytes(vol, (u64)physical * vol->block_size,
+				    block, vol->block_size) < 0) {
+			ret = -EIO;
+			break;
+		}
+		for (offset = 0; offset + 8 <= block_bytes;) {
+			u32 child_ino = ext2_get32(block + offset);
+			u16 record_len = ext2_get16(block + offset + 4);
+			u8 name_len = block[offset + 6];
+
+			if (record_len < 8 || record_len > block_bytes - offset ||
+			    name_len > record_len - 8) {
+				ret = -EIO;
+				goto out;
+			}
+			if (child_ino && name_len == 2 &&
+			    block[offset + 8] == '.' &&
+			    block[offset + 9] == '.') {
+				ext2_put32(block + offset, parent_ino);
+				ret = ext2_write_bytes(vol,
+						       (u64)physical *
+						       vol->block_size,
+						       block, vol->block_size);
+				goto out;
+			}
+			offset += record_len;
+		}
+		position += block_bytes;
+	}
+out:
+	kfree(block);
+	return ret;
+}
+
+int ext2_rename(struct inode *old_dir, const char *old_name,
+		struct inode *new_dir, const char *new_name)
+{
+	struct ext2_node *old_parent = old_dir->private;
+	struct ext2_node *new_parent = new_dir->private;
+	struct inode *target = NULL;
+	struct inode *existing = NULL;
+	struct ext2_node *node;
+	struct ext2_volume *vol;
+	u8 parent_raw[EXT2_INODE_BYTES_MAX];
+	u8 super[1024];
+	u32 first_ino;
+	int is_directory;
+	int transaction;
+	int ret;
+
+	if (!old_parent || !new_parent ||
+	    old_parent->volume != new_parent->volume)
+		return -EXDEV;
+	if (!old_name || !*old_name || !new_name || !*new_name ||
+	    strchr(old_name, '/') || strchr(new_name, '/') ||
+	    !strcmp(old_name, ".") || !strcmp(old_name, "..") ||
+	    !strcmp(new_name, ".") || !strcmp(new_name, ".."))
+		return -EINVAL;
+	vol = old_parent->volume;
+	target = ext2_lookup(old_dir, old_name);
+	if (!target)
+		return -ENOENT;
+	node = target->private;
+	is_directory = S_ISDIR(target->mode);
+	if (ext2_read_bytes(vol, 1024, super, sizeof(super)) < 0) {
+		ret = -EIO;
+		goto out_release;
+	}
+	first_ino = ext2_get32(super + 84);
+	if (!first_ino)
+		first_ino = 11;
+	if (node->ino == old_parent->ino || node->ino < first_ino) {
+		ret = -EPERM;
+		goto out_release;
+	}
+	existing = ext2_lookup(new_dir, new_name);
+	if (existing) {
+		ret = -EEXIST;
+		goto out_release;
+	}
+	transaction = ext2_tx_begin(vol);
+	if (transaction < 0) {
+		ret = transaction;
+		goto out_release;
+	}
+	ret = ext2_remove_dir_entry(old_parent, old_name);
+	if (ret < 0)
+		goto failed;
+	ret = ext2_add_dir_entry(new_parent, new_name, node->ino,
+				 is_directory ? 2 : 1);
+	if (ret < 0)
+		goto failed;
+	if (is_directory && old_parent->ino != new_parent->ino) {
+		ret = ext2_update_dotdot(vol, node->ino, new_parent->ino);
+		if (ret < 0)
+			goto failed;
+		if (ext2_read_inode(vol, old_parent->ino, parent_raw) < 0) {
+			ret = -EIO;
+			goto failed;
+		}
+		if (!ext2_get16(parent_raw + 26)) {
+			ret = -EIO;
+			goto failed;
+		}
+		ext2_put16(parent_raw + 26,
+			   (u16)(ext2_get16(parent_raw + 26) - 1));
+		if (ext2_write_inode(vol, old_parent->ino, parent_raw) < 0) {
+			ret = -EIO;
+			goto failed;
+		}
+		if (ext2_read_inode(vol, new_parent->ino, parent_raw) < 0) {
+			ret = -EIO;
+			goto failed;
+		}
+		ext2_put16(parent_raw + 26,
+			   (u16)(ext2_get16(parent_raw + 26) + 1));
+		if (ext2_write_inode(vol, new_parent->ino, parent_raw) < 0) {
+			ret = -EIO;
+			goto failed;
+		}
+	} else if (!is_directory && old_parent->ino == new_parent->ino) {
+		/* Nothing else changes for a plain same-directory rename. */
+	}
+	ret = ext2_tx_end(vol, transaction, 0);
+	goto out_release;
+
+failed:
+	(void)ext2_tx_end(vol, transaction, ret);
+out_release:
+	if (target && target->private)
+		kfree(target->private);
+	kfree(target);
+	if (existing && existing->private)
+		kfree(existing->private);
+	kfree(existing);
+	return ret;
+}
+
 int ext2_set_label(struct inode *inode, const char *label)
 {
 	struct ext2_node *node = inode->private;

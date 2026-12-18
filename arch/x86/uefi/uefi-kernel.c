@@ -41,6 +41,7 @@ void uefi_kernel_main(void)
 {
 	char rustbuf[160];
 
+	boot_time_init();
 	printk("\nIronOS 0.2.0 (UEFI)\n");
 	printk("firmware is gone, kernel is running\n");
 

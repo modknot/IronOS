@@ -10,6 +10,7 @@
 #include <kernel/proc.h>
 #include <kernel/printk.h>
 #include <kernel/rtc.h>
+#include <kernel/sched.h>
 #include <kernel/security.h>
 #include <kernel/shell.h>
 #include <kernel/string.h>
@@ -38,6 +39,95 @@ enum shell_auth_state {
 };
 
 static enum shell_auth_state shell_auth_state = SHELL_AUTH_BLOCKED;
+static u32 shell_fg_pid;
+static int shell_fg_arming;
+static char shell_fg_name[TASK_NAME_LEN + 8];
+static char shell_fg_input[SHELL_LINE_MAX];
+static size_t shell_fg_input_len;
+static int shell_fg_input_ready;
+
+static void shell_print_prompt(void);
+
+void shell_job_prepare(void)
+{
+	shell_fg_arming = 1;
+}
+
+void shell_job_cancel(void)
+{
+	shell_fg_arming = 0;
+}
+
+void shell_job_start(u32 pid, const char *name)
+{
+	shell_fg_arming = 0;
+	if (shell_fg_pid != pid) {
+		shell_fg_pid = pid;
+		shell_fg_input_len = 0;
+		shell_fg_input_ready = 0;
+		shell_fg_input[0] = '\0';
+	}
+	strncpy(shell_fg_name, name ? name : "program",
+		sizeof(shell_fg_name) - 1);
+	shell_fg_name[sizeof(shell_fg_name) - 1] = '\0';
+}
+
+int shell_fg_read(u32 pid, char *buf, size_t size)
+{
+	size_t count;
+
+	if (!shell_fg_pid && shell_fg_arming) {
+		shell_fg_pid = pid;
+		shell_fg_arming = 0;
+	}
+	if (!shell_fg_pid || pid != shell_fg_pid)
+		return -1;
+	if (!shell_fg_input_ready)
+		return 0;
+	count = shell_fg_input_len;
+	if (count > size)
+		count = size;
+	if (count)
+		memcpy(buf, shell_fg_input, count);
+	shell_fg_input_len = 0;
+	shell_fg_input_ready = 0;
+	shell_fg_input[0] = '\0';
+	return (int)count;
+}
+
+int shell_job_active(void)
+{
+	return shell_fg_pid != 0;
+}
+
+void shell_interrupt_foreground(void)
+{
+	if (!shell_fg_pid) {
+		printk("^C\n");
+		return;
+	}
+	printk("^C\n");
+	task_signal(shell_fg_pid, 2);
+}
+
+void shell_job_tick(void)
+{
+	u32 code = 0;
+	long r;
+
+	if (!shell_fg_pid)
+		return;
+	r = task_try_wait_child(shell_fg_pid, &code);
+	if (r == 0)
+		return;
+	if (r > 0)
+		printk("run: %s exited with code %u\n", shell_fg_name, code);
+	shell_fg_pid = 0;
+	shell_fg_name[0] = '\0';
+	shell_fg_input_len = 0;
+	shell_fg_input_ready = 0;
+	shell_print_prompt();
+}
 static char auth_name[AUTH_NAME_MAX + 1];
 static char auth_target[AUTH_NAME_MAX + 1];
 static char auth_pending_user[AUTH_NAME_MAX + 1];
@@ -296,6 +386,14 @@ static void run_command(int argc, char **argv)
 		cmd_touch(shell_cwd, argc, argv);
 	else if (!strcmp(argv[0], "rm"))
 		cmd_rm(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "rmdir"))
+		cmd_rmdir(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "kill"))
+		cmd_kill(argc, argv);
+	else if (!strcmp(argv[0], "sleep"))
+		cmd_sleep(argc, argv);
+	else if (!strcmp(argv[0], "guiperf"))
+		cmd_guiperf(argc, argv);
 	else if (!strcmp(argv[0], "install"))
 		cmd_install(shell_cwd, argc, argv);
 	else if (!strcmp(argv[0], "pkg"))
@@ -651,13 +749,38 @@ void shell_begin(void)
  */
 void shell_feed_char(char c)
 {
+	if (c == 3) {
+		shell_interrupt_foreground();
+		return;
+	}
+	if (shell_fg_pid) {
+		if (c == '\r' || c == '\n') {
+			printk("\n");
+			if (!shell_fg_input_ready) {
+				if (shell_fg_input_len + 1 < sizeof(shell_fg_input))
+					shell_fg_input[shell_fg_input_len++] = '\n';
+				shell_fg_input_ready = 1;
+			}
+		} else if (c == '\b' || c == 127) {
+			if (!shell_fg_input_ready && shell_fg_input_len) {
+				shell_fg_input_len--;
+				printk("\b \b");
+			}
+		} else if (c >= 32 && c < 127 && !shell_fg_input_ready &&
+			   shell_fg_input_len + 2 < sizeof(shell_fg_input)) {
+			shell_fg_input[shell_fg_input_len++] = c;
+			printk("%c", c);
+		}
+		return;
+	}
 	if (c == '\r' || c == '\n') {
 		printk("\n");
 		shell_input[shell_input_len] = '\0';
 		shell_process_line(shell_input);
 		shell_input_len = 0;
 		memset(shell_input, 0, sizeof(shell_input));
-		shell_print_prompt();
+		if (!shell_fg_pid)
+			shell_print_prompt();
 		return;
 	}
 

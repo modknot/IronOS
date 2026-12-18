@@ -1056,3 +1056,43 @@ u64 user_mem_alloc(u64 size)
 	image->heap_end = end;
 	return start;
 }
+
+u64 user_mem_map(u64 length, u32 prot)
+{
+	struct task *task = task_current();
+	struct exec_image *image;
+	u64 start;
+	u64 end;
+	u64 page;
+	u32 flags = 0;
+
+	if (!task || task->release != exec_image_release)
+		return (u64)-ENOSYS;
+	image = task->user_data;
+	if (!image)
+		return (u64)-ENOSYS;
+	if (!length || length > (u64)USER_HEAP_PAGES * 0x1000ULL)
+		return (u64)-EINVAL;
+
+	if (!image->heap_end)
+		image->heap_end = USER_HEAP_BASE;
+	start = (image->heap_end + PAGE_SIZE - 1) & PAGE_MASK;
+	if (start < image->heap_end || start >= USER_HEAP_END ||
+	    length > USER_HEAP_END - start)
+		return (u64)-ENOMEM;
+	end = (start + length + PAGE_SIZE - 1) & PAGE_MASK;
+	if (end < start || end > USER_HEAP_END)
+		return (u64)-ENOMEM;
+	if (prot & 2)
+		flags |= VMM_WRITE;
+	if (prot & 4)
+		flags |= VMM_EXEC;
+	for (page = start; page < end; page += PAGE_SIZE) {
+		if (rust_vmm_translate(image->space, page))
+			continue;
+		if (image_map_page(image, page, flags) < 0)
+			return (u64)-ENOMEM;
+	}
+	image->heap_end = end;
+	return start;
+}

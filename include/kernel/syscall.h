@@ -37,6 +37,13 @@
 #define SYS_RENAME 19
 #define SYS_WAIT 20
 #define SYS_REDIRECT 21
+#define SYS_RMDIR 22
+#define SYS_PIPE 23
+#define SYS_DUP2 24
+#define SYS_MMAP 25
+#define SYS_PROCS 26
+#define SYS_KILL 27
+#define SYS_CONSOLE_READ 28
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

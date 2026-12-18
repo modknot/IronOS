@@ -121,10 +121,13 @@ cluster and the 8.3 name; `fs/vfs.c` dispatches to those ops and leaves
 inodes without ops on ramfs. `.` and `..` are resolved by the VFS from the
 parent links, not by the FAT code. A write at a non-zero offset is a
 read-modify-write, `create` installs a zero-length entry, and that is enough
-for `touch` and `echo >` to work. `mkdir`, `unlink` and `readdir` under
-`/disk` operate on 8.3 and long names; `fatfs` self-tests the whole chain.
-`fatput` stays block-level. FAT32 and NTFS writes go directly to the block
-device followed by `block_flush`; there is no global WAL.
+for `touch` and `echo >` to work. `mkdir`, `rmdir`, `unlink`, `rename` and
+`readdir` under `/disk` operate on 8.3 and long names; `fatfs` self-tests the
+whole chain. `fat32_rename_entry()` removes the old short and long-name slots,
+writes the new entry in the target directory and rewrites a moved directory's
+`..` cluster; VFS checks permissions, sticky bits, an existing target and directory
+ancestry before calling it. `fatput` stays block-level. FAT32 and NTFS writes go directly to the
+block device followed by `block_flush`; there is no global WAL.
 
 ## ext2 journal
 
@@ -137,7 +140,10 @@ geometry and rolls back any header marked active by restoring each saved old
 sector before clearing the header. `ext2_tx_begin()`/`ext2_tx_end()` wrap
 ext2 metadata and file writes; `ext2_write_bytes()` logs the old sector and
 flushes before writing the target. Volumes too small or without the reserve
-fall back to direct writes. `tests/wal_test.c` runs the host-side rollback,
+fall back to direct writes. `ext2_rename()` starts one transaction, rewrites
+the old and new directory blocks, and updates `..` when a directory moves to a
+different parent; a failure aborts the transaction and keeps the old entry.
+`tests/wal_test.c` runs the host-side rollback,
 commit, abort and torn-header cases on a fake block device.
 
 ## Partitions and NTFS
@@ -296,19 +302,40 @@ space.
 
 The syscall table is defined in `include/ironos/syscall.h`: exit (with code),
 write, getpid, sleep, time, uptime, mem_alloc, file open/read/write/close,
-file seek, unlink, mkdir, stat, readdir, spawn, chdir, getcwd, rename, wait
-and redirect. Four-argument calls pass the fourth argument in `r10`;
-userspace uses `ironos_syscall4()`. Paths resolve relative to the task cwd and
-are lexically normalised before VFS lookup; `rename` currently covers ramfs
-only. File handles live in the task struct (sixteen slots); file I/O switches
-to the kernel CR3 around VFS calls and returns negative errno values. `spawn`
-copies the path and up to 16 argv strings into kernel memory, switches to the
-kernel CR3 and starts the program through the ELF loader as a waitable child.
-`redirect` attaches a file inode to the task so later `write` calls append to
-it instead of the console. The heap lives between `USER_STACK_TOP` and
-`USER_STACK_TOP + 64 pages` and is mapped on demand by `SYS_MEM_ALLOC`.
-`tests/syscall_probe.c` exercises the full table, including wait/exit code,
-relative paths, rename, redirect and the parent/child spawn path, from ring 3.
+file seek, unlink, mkdir, stat, readdir, spawn, chdir, getcwd, rename, wait,
+redirect, rmdir, pipe, dup2, mmap, procs, kill and console_read (0-28).
+Four-argument calls pass the fourth argument in `r10`; userspace uses
+`ironos_syscall4()`. Paths resolve relative to the task cwd and are lexically
+normalised before VFS lookup; `rename` and `rmdir` dispatch through VFS ops and
+work on ramfs, ext2 and FAT32. File handles live in the task struct (sixteen
+slots); file I/O switches to the kernel CR3 around VFS calls and returns
+negative errno values. `spawn` copies the path and up to 16 argv strings into
+kernel memory, switches to the kernel CR3 and starts the program through the
+ELF loader as a waitable child. `redirect` attaches a file inode to the task so
+later `write` calls append to it instead of the console. The heap lives between
+`USER_STACK_TOP` and `USER_STACK_TOP + 64 pages`; `MEM_ALLOC` and `MMAP` both
+advance the same per-image cursor and map pages on demand. `PIPE` allocates a
+1024-byte ring with reader/writer counts, blocking reads and writes and EOF or
+`EPIPE` after the matching end closes; `DUP2` copies a handle and bumps the pipe
+end count. `PROCS` copies up to 32 task records, `KILL` sets
+`TASK_FLAG_SIGNALED` with exit code `128 + signal` and wakes a sleeping task,
+and `CONSOLE_READ` waits for a line from the shell's foreground input buffer
+and returns `-EINTR` when interrupted. `tests/syscall_probe.c` exercises the
+full table, including wait/exit code, relative paths, rename, rmdir,
+pipe/dup2, mmap, procs, kill and the parent/child spawn path, from ring 3.
+
+The shell routes keyboard and serial bytes to the active foreground job when
+one exists: characters are buffered until newline, Ctrl+C prints `^C` and calls
+`task_signal(fg_pid, 2)`, and the shell reaps the job with
+`task_try_wait_child()` before printing the exit status and restoring its
+prompt. `run <program> [args...] &` skips the wait and reports the new pid;
+`kill` and `sleep` are shell commands over the same signal and sleep paths.
+
+The freestanding user runtime in `user/runtime/ironos_rt.c` wraps the syscall
+ABI for `user/apps/edit.c`, `files.c` and `procs.c`. `scripts/ci-apps.sh`
+compiles them with `zig cc`, links each as a `ET_DYN` `.apc`, packs them with
+`tools/mexi-pack.c` into `ironos-apps-1.0.mexi`, and CI installs that archive
+from `/disk` before running the apps interactively.
 
 ## Desktop
 
@@ -346,6 +373,14 @@ scaling. `gui_scale_px()` applies a DPI tier (100%, or 125% at 1600x900 and
 up) to geometry, bars, spacing, tiles and hit testing, so 125% is a reflow
 and not a nearest-neighbour stretch.
 
+`gui-wm.c` keeps desktop and scene caches; terminal, clock and cursor dirty
+bits repaint only their rectangles and present through `gfx_present_rect()`.
+`draw_window()` intersects the window content clip with the active damage
+clip, so partial repaints cannot overwrite the rest of a window. Theme,
+language, wallpaper and accent changes call `gui_desktop_invalidate()` to
+rebuild the cached desktop. `gui_perf_read()` backs the shell `guiperf`
+command with full/region/cursor frame counts and microsecond timings.
+
 The font path is real TTF, not bitmaps. `font-ttf.c` parses
 `head/hhea/maxp/hmtx/loca/glyf/cmap` (cmap format 4, segment count not
 bounded), `font-raster.c` flattens quadratic outlines and accumulates 8x8
@@ -375,7 +410,11 @@ enumerates a boot mouse on its own slot into the same path. Keys go through
 ## Shell
 
 The shell reads COM1 when there's data and the keyboard ring otherwise.
-Tokens, `echo` with redirection, and a built-in table for the rest.
+Tokens, `echo` with redirection, and a built-in table for the rest. While a
+foreground program runs, input lines accumulate in `shell_fg_input` and are
+delivered through `SYS_CONSOLE_READ`; Ctrl+C signals the job and the shell
+reports its exit code before restoring the prompt. `run ... &` starts a
+background task and prints its pid.
 
 ## Source layout
 
@@ -395,6 +434,6 @@ fs/              vfs, ramfs, fat, ntfs
 drivers/         tty, serial, rtc, char, usb, block, net, audio
 net/             core, addr, arp, dhcp, ipv4, udp, tcp, dns
 rust/kernel/     allocator, slab, vmm, global allocator, string
-user/            ring 3 demo
+user/            ring 3 runtime, demo and bundled .apc applications
 lib/             freestanding string and formatting
 ```

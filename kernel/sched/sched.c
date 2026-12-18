@@ -2,6 +2,7 @@
 
 #include <asm/io.h>
 #include <kernel/mm.h>
+#include <kernel/pipe.h>
 #include <kernel/printk.h>
 #include <kernel/sched.h>
 #include <kernel/security.h>
@@ -305,6 +306,62 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 	return t;
 }
 
+static void orphan_children(u32 pid)
+{
+	struct task *t;
+
+	for (t = all_head; t; t = t->all_next) {
+		if (t->parent_pid == pid && (t->flags & TASK_FLAG_WAITABLE)) {
+			t->flags &= ~TASK_FLAG_WAITABLE;
+			t->parent_pid = TASK_PARENT_NONE;
+		}
+	}
+}
+
+static void mark_dead(struct task *t, u32 code)
+{
+	orphan_children(t->pid);
+	task_files_close(t);
+	t->exit_code = code;
+	t->state = TASK_DEAD;
+}
+
+static int take_dead_child(u32 pid, u32 *code)
+{
+	struct task *t;
+
+	for (t = all_head; t; t = t->all_next) {
+		if (t->parent_pid != current->pid ||
+		    !(t->flags & TASK_FLAG_WAITABLE))
+			continue;
+		if (pid != 0 && pid != 0xffffffffu && t->pid != pid)
+			continue;
+		if (t->state == TASK_DEAD) {
+			u32 child_pid = t->pid;
+
+			if (code)
+				*code = t->exit_code;
+			t->flags &= ~TASK_FLAG_WAITABLE;
+			t->parent_pid = TASK_PARENT_NONE;
+			return (int)child_pid;
+		}
+	}
+	return 0;
+}
+
+static int has_child(u32 pid)
+{
+	struct task *t;
+
+	for (t = all_head; t; t = t->all_next) {
+		if (t->parent_pid == current->pid &&
+		    (t->flags & TASK_FLAG_WAITABLE) &&
+		    (pid == 0 || pid == 0xffffffffu || t->pid == pid))
+			return 1;
+	}
+	return 0;
+}
+
 void schedule(void)
 {
 	struct task *prev = current;
@@ -314,7 +371,15 @@ void schedule(void)
 	flags = irq_save();
 	task_reap(prev);
 
+	if (prev->state == TASK_RUNNING &&
+	    (prev->flags & TASK_FLAG_SIGNALED))
+		mark_dead(prev, prev->exit_code);
+
 	next = dequeue();
+	while (next && (next->flags & TASK_FLAG_SIGNALED)) {
+		mark_dead(next, next->exit_code);
+		next = dequeue();
+	}
 	if (!next) {
 		/* Nothing runnable: keep the current task on the CPU. */
 		if (prev->state == TASK_RUNNING)
@@ -382,15 +447,7 @@ void task_exit_code(u32 code)
 	struct task *t;
 
 	flags = irq_save();
-	for (t = all_head; t; t = t->all_next) {
-		if (t->parent_pid == current->pid &&
-		    (t->flags & TASK_FLAG_WAITABLE)) {
-			t->flags &= ~TASK_FLAG_WAITABLE;
-			t->parent_pid = TASK_PARENT_NONE;
-		}
-	}
-	current->exit_code = code;
-	current->state = TASK_DEAD;
+	mark_dead(current, code);
 	schedule();
 	irq_restore(flags);
 
@@ -403,32 +460,67 @@ long task_wait_child(u32 pid, u32 *code)
 {
 	for (;;) {
 		unsigned long flags = irq_save();
-		struct task *t;
-		int found = 0;
+		int r;
+		int found;
 
-		for (t = all_head; t; t = t->all_next) {
-			if (t->parent_pid != current->pid ||
-			    !(t->flags & TASK_FLAG_WAITABLE))
-				continue;
-			if (pid != 0 && pid != 0xffffffffu && t->pid != pid)
-				continue;
-			found = 1;
-			if (t->state == TASK_DEAD) {
-				u32 child_pid = t->pid;
-
-				if (code)
-					*code = t->exit_code;
-				t->flags &= ~TASK_FLAG_WAITABLE;
-				t->parent_pid = TASK_PARENT_NONE;
-				irq_restore(flags);
-				return (long)child_pid;
-			}
-		}
+		r = take_dead_child(pid, code);
+		found = r > 0 || has_child(pid);
 		irq_restore(flags);
+		if (r > 0)
+			return r;
 		if (!found)
 			return -10;	/* ECHILD */
 		task_sleep_ms(10);
 	}
+}
+
+long task_try_wait_child(u32 pid, u32 *code)
+{
+	unsigned long flags = irq_save();
+	int r;
+	int found;
+
+	r = take_dead_child(pid, code);
+	if (r > 0) {
+		irq_restore(flags);
+		return r;
+	}
+	found = has_child(pid);
+	irq_restore(flags);
+	return found ? 0 : -10;
+}
+
+int task_signal(u32 pid, u32 sig)
+{
+	unsigned long flags = irq_save();
+	struct task *t;
+	int ret = -3;	/* ESRCH */
+
+	for (t = all_head; t; t = t->all_next) {
+		if (t->pid != pid)
+			continue;
+		if (sig == 0) {
+			ret = 0;
+			break;
+		}
+		if (t->state == TASK_DEAD) {
+			ret = -3;
+			break;
+		}
+		t->flags |= TASK_FLAG_SIGNALED;
+		t->exit_code = 128 + sig;
+		if (t->state == TASK_SLEEPING) {
+			t->sleep_until = 0;
+			t->state = TASK_READY;
+			enqueue(t);
+		}
+		if (t == current)
+			need_resched = 1;
+		ret = 0;
+		break;
+	}
+	irq_restore(flags);
+	return ret;
 }
 
 struct task *task_current(void)
@@ -452,6 +544,8 @@ void sched_tick(void)
 	int woken;
 
 	if (t && t->state == TASK_RUNNING) {
+		if (t->flags & TASK_FLAG_SIGNALED)
+			need_resched = 1;
 		if (t->ticks)
 			t->ticks--;
 		if (!t->ticks)

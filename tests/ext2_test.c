@@ -421,9 +421,62 @@ int main(void)
 	assert(vfs_unlink(ramfs_root(), "/iron/users/alice/big") == 0);
 	assert(vfs_unlink(ramfs_root(), "/iron/work/alice-file") == 0);
 	assert(vfs_lookup_path("/iron/work/alice-file", ramfs_root()) == NULL);
-	assert(vfs_unlink(ramfs_root(), "/iron/users/alice/docs") == 0);
+	assert(vfs_rmdir(ramfs_root(), "/iron/users/alice/docs") == 0);
 	assert(auth_login("root", "root-test-password", &credentials) == 0);
 	*security_current_cred() = credentials;
+	{
+		struct inode *dir;
+		struct inode *file;
+		struct inode *loaded;
+
+		assert(vfs_mkdir(ramfs_root(), "/iron/users/alice/rdir") == 0);
+		file = vfs_create_file(ramfs_root(),
+				       "/iron/users/alice/rdir/f.txt");
+		assert(file);
+		assert(vfs_write(file, "rename-data", 11, 0) == 11);
+		assert(vfs_unlink(ramfs_root(),
+				  "/iron/users/alice/rdir") == -EISDIR);
+		assert(vfs_rmdir(ramfs_root(),
+				 "/iron/users/alice/rdir") == -ENOTEMPTY);
+		assert(vfs_rmdir(ramfs_root(),
+				 "/iron/users/alice/rdir/f.txt") == -ENOTDIR);
+		assert(vfs_rename(ramfs_root(),
+				  "/iron/users/alice/rdir/f.txt",
+				  "/iron/users/alice/rdir/g.txt") == 0);
+		loaded = vfs_lookup_path("/iron/users/alice/rdir/g.txt",
+					 ramfs_root());
+		assert(loaded && loaded->size == 11);
+		assert(vfs_lookup_path("/iron/users/alice/rdir/f.txt",
+				       ramfs_root()) == NULL);
+		assert(vfs_create_file(ramfs_root(),
+				       "/iron/users/alice/other.txt") != NULL);
+		assert(vfs_rename(ramfs_root(),
+				  "/iron/users/alice/rdir/g.txt",
+				  "/iron/users/alice/other.txt") == -EEXIST);
+		assert(vfs_rmdir(ramfs_root(),
+				 "/iron/users/alice/rdir") == -ENOTEMPTY);
+		assert(vfs_rename(ramfs_root(),
+				  "/iron/users/alice/rdir",
+				  "/iron/users/alice/rdir2") == 0);
+		dir = vfs_lookup_path("/iron/users/alice/rdir2",
+				      ramfs_root());
+		assert(dir && S_ISDIR(dir->mode));
+		loaded = vfs_lookup_path("/iron/users/alice/rdir2/g.txt",
+					 ramfs_root());
+		assert(loaded && loaded->size == 11 && loaded->parent &&
+		       loaded->parent->ino == dir->ino);
+		assert(vfs_rename(ramfs_root(),
+				  "/iron/users/alice/rdir2",
+				  "/iron/users/alice/rdir2/nested") == -EINVAL);
+		assert(vfs_unlink(ramfs_root(),
+				  "/iron/users/alice/rdir2/g.txt") == 0);
+		assert(vfs_rmdir(ramfs_root(),
+				 "/iron/users/alice/rdir2") == 0);
+		assert(vfs_lookup_path("/iron/users/alice/rdir2",
+				       ramfs_root()) == NULL);
+		assert(vfs_unlink(ramfs_root(),
+				  "/iron/users/alice/other.txt") == 0);
+	}
 	policy_inode = vfs_create_file(ramfs_root(), "/iron/cfg/ironos.policy");
 	assert(policy_inode);
 	assert(vfs_write(policy_inode, policy_text, sizeof(policy_text) - 1, 0) ==

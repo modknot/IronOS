@@ -94,6 +94,8 @@ int ext2_truncate(struct inode *inode, u64 size);
 struct inode *ext2_create(struct inode *dir, const char *name);
 struct inode *ext2_mkdir(struct inode *dir, const char *name);
 int ext2_unlink(struct inode *dir, const char *name);
+int ext2_rename(struct inode *old_dir, const char *old_name,
+		struct inode *new_dir, const char *new_name);
 struct inode *ext2_make_inode(struct ext2_volume *vol, u32 ino,
 			      struct inode *parent);
 int ext2_open_volume(struct ext2_volume *vol,

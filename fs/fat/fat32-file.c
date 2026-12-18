@@ -201,6 +201,7 @@ int fat32_write(const char *path, const void *buf, u32 len)
 static void fat32_make_dot_entry(u8 *e, const char *name, u32 cluster)
 {
 	memset(e, 0, DIR_ENTRY_SIZE);
+	memset(e, ' ', 11);
 	e[0] = '.';
 	if (name[1] == '.')
 		e[1] = '.';
@@ -344,6 +345,93 @@ int fat32_unlink_entry(u32 dir_cluster, const char *name)
 	if (fat32_write_sector(lba) < 0)
 		return -EIO;
 
+	return block_flush();
+}
+
+int fat32_rename_entry(u32 old_dir, const char *old_name,
+		       u32 new_dir, const char *new_name)
+{
+	struct fat32_dir_slot lfn_slots[FAT_LFN_MAX_ENTRIES];
+	u32 old_lba;
+	u32 old_off;
+	u32 old_cluster;
+	u32 old_size;
+	u8 old_attr;
+	u32 new_lba;
+	u32 new_off;
+	u32 new_cluster;
+	u32 new_size;
+	u8 new_attr;
+	int lfn_count = 0;
+	u8 *e;
+	int err;
+	int i;
+
+	if (!fat32_mounted)
+		return -ENODEV;
+	if (old_dir < 2 || new_dir < 2 || !old_name || !*old_name ||
+	    !new_name || !*new_name)
+		return -EINVAL;
+	if (!fat32_lfn_valid_name(new_name))
+		return -EINVAL;
+
+	err = fat32_find_entry_info(old_dir, old_name, &old_lba, &old_off,
+				    &old_cluster, &old_size, &old_attr,
+				    lfn_slots, &lfn_count);
+	if (err < 0)
+		return err;
+
+	if (fat32_find_entry_info(new_dir, new_name, &new_lba, &new_off,
+				  &new_cluster, &new_size, &new_attr,
+				  NULL, NULL) == 0) {
+		if (old_dir != new_dir || old_lba != new_lba ||
+		    old_off != new_off)
+			return -EEXIST;
+	}
+
+	if ((old_attr & FAT_ATTR_DIR) && old_dir != new_dir) {
+		int found_dotdot = 0;
+
+		if (old_cluster < 2)
+			return -EIO;
+		if (fat32_read_sector(fat32_cluster_to_lba(old_cluster)) < 0)
+			return -EIO;
+		for (i = 0; i < BLOCK_SECTOR_SIZE / DIR_ENTRY_SIZE; i++) {
+			e = fat32_sector + i * DIR_ENTRY_SIZE;
+
+			if (e[0] == 0)
+				break;
+			if (e[0] == '.' && e[1] == '.' &&
+			    (e[2] == ' ' || e[2] == 0)) {
+				fat32_set_dir_entry_cluster(e, new_dir);
+				found_dotdot = 1;
+				break;
+			}
+		}
+		if (!found_dotdot ||
+		    fat32_write_sector(fat32_cluster_to_lba(old_cluster)) < 0)
+			return -EIO;
+	}
+
+	for (i = 0; i < lfn_count; i++) {
+		if (fat32_read_sector(lfn_slots[i].lba) < 0)
+			return -EIO;
+		e = fat32_sector + lfn_slots[i].off * DIR_ENTRY_SIZE;
+		e[0] = 0xe5;
+		if (fat32_write_sector(lfn_slots[i].lba) < 0)
+			return -EIO;
+	}
+	if (fat32_read_sector(old_lba) < 0)
+		return -EIO;
+	e = fat32_sector + old_off * DIR_ENTRY_SIZE;
+	e[0] = 0xe5;
+	if (fat32_write_sector(old_lba) < 0)
+		return -EIO;
+
+	err = fat32_write_dir_entries(new_dir, new_name, old_attr,
+				      old_cluster, old_size);
+	if (err < 0)
+		return err;
 	return block_flush();
 }
 

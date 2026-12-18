@@ -39,6 +39,7 @@ int gui_language_zh(void)
 void gui_set_language(int zh)
 {
 	language_zh = zh ? 1 : 0;
+	gui_desktop_invalidate();
 	gui_mark_dirty();
 }
 
@@ -77,6 +78,7 @@ void gui_set_theme(int dark)
 			gui_apps[i].win->title_bg = COL_TITLE;
 	}
 	wallpaper_rebuild();
+	gui_desktop_invalidate();
 	gui_mark_dirty();
 }
 
@@ -106,6 +108,7 @@ void gui_set_wallpaper(int aurora)
 {
 	wallpaper_aurora = aurora ? 1 : 0;
 	wallpaper_rebuild();
+	gui_desktop_invalidate();
 	gui_mark_dirty();
 }
 
@@ -140,6 +143,7 @@ void gui_set_ui_scale(int percent)
 void gui_cycle_accent(void)
 {
 	accent = (accent + 1) % ACCENT_COUNT;
+	gui_desktop_invalidate();
 	gui_mark_dirty();
 }
 
@@ -148,6 +152,7 @@ void gui_set_accent(int index)
 	if (index < 0 || index >= ACCENT_COUNT)
 		return;
 	accent = index;
+	gui_desktop_invalidate();
 	gui_mark_dirty();
 }
 

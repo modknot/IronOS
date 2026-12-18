@@ -37,6 +37,7 @@ int pkgdb_load(struct pkgdb *db);
 int pkgdb_save(const struct pkgdb *db);
 struct pkgdb_package *pkgdb_find(struct pkgdb *db, const char *name);
 int pkgdb_remove(struct pkgdb *db, const char *name);
+int pkgdb_remove_file(struct pkgdb *db, u32 kind, const char *name);
 int pkgdb_add(struct pkgdb *db, const struct pkgdb_package *package);
 int pkgdb_dependencies_satisfied(const struct pkgdb *db,
 				 const struct pkgdb_package *package);

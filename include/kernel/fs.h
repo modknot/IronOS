@@ -37,6 +37,8 @@ struct inode_ops {
 	struct inode *(*create)(struct inode *dir, const char *name);
 	struct inode *(*mkdir)(struct inode *dir, const char *name);
 	int (*unlink)(struct inode *dir, const char *name);
+	int (*rename)(struct inode *old_dir, const char *old_name,
+		      struct inode *new_dir, const char *new_name);
 	int (*setattr)(struct inode *inode, u16 mode, u32 uid, u32 gid);
 	int (*set_label)(struct inode *inode, const char *label);
 };
@@ -79,6 +81,7 @@ int vfs_mount_dir(const char *name, struct inode *dir);
 int vfs_mkdir(struct inode *cwd, const char *path);
 struct inode *vfs_create_file(struct inode *cwd, const char *path);
 int vfs_unlink(struct inode *cwd, const char *path);
+int vfs_rmdir(struct inode *cwd, const char *path);
 int vfs_rename(struct inode *cwd, const char *oldpath, const char *newpath);
 ssize_t vfs_read(struct inode *inode, void *buf, size_t count, u64 pos);
 ssize_t vfs_write(struct inode *inode, const void *buf, size_t count, u64 pos);
