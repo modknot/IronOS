@@ -305,7 +305,49 @@ void draw_app_icon(int app, int x, int y, int size)
 			}
 		}
 		break;
-	case 6: /* Power */
+	case 6: /* Editor */
+		icon_tile(x, y, size, 0x1f3b5c, 0x122238);
+		{
+			int px = x + size / 4;
+			int py = y + size / 5;
+			int pw = size / 2;
+			int ph = size * 3 / 5;
+			int line = size / 20;
+
+			gfx_fill(px, py, pw, ph, 0xf4f7fb);
+			for (int i = 0; i < 4; i++)
+				gfx_fill(px + size / 12, py + size / 8 + i * size / 7,
+					 pw - size / 6, line, 0x4a6fa5);
+		}
+		break;
+	case 7: /* Viewer */
+		icon_tile(x, y, size, 0x1c4a3a, 0x0f2a21);
+		{
+			int px = x + size / 5;
+			int py = y + size / 4;
+			int pw = size * 3 / 5;
+			int ph = size / 2;
+
+			gfx_fill(px, py, pw, ph, 0x9fd8ff);
+			gfx_fill(px, py + ph * 2 / 3, pw, ph / 3, 0x3f8f5a);
+			gfx_fill(px + pw / 5, py + ph / 5, size / 8, size / 8, 0xffe27a);
+		}
+		break;
+	case 8: /* Packages */
+		icon_tile(x, y, size, 0x4a2a5e, 0x281533);
+		{
+			int px = x + size / 4;
+			int py = y + size / 3;
+			int pw = size / 2;
+			int ph = size * 2 / 5;
+
+			gfx_fill(px, py, pw, ph, 0xd8c4ff);
+			gfx_fill(px, py, pw, size / 12, 0x7d55b8);
+			gfx_fill(px + pw / 2 - size / 24, py + size / 8,
+				 size / 12, ph - size / 8, 0x7d55b8);
+		}
+		break;
+	case 9: /* Power */
 		icon_tile(x, y, size, 0x5a2028, 0x381219);
 		{
 			int cr = size * 28 / 100;
@@ -332,8 +374,10 @@ void draw_desktop_icons(void)
 	int i;
 
 	for (i = 0; i < APP_COUNT; i++) {
-		int ty = ICON_Y + i * ICON_TILE_H;
-		int tx = ICON_X;
+		int col = i / 6;
+		int row = i % 6;
+		int ty = ICON_Y + row * ICON_TILE_H;
+		int tx = ICON_X + col * (ICON_TILE_W + gui_scale_px(8));
 		const char *label = gui_app_name(i);
 		int tw = gfx_text_width_size(label, FONT_PX_CAPTION);
 		int lx = tx + (ICON_TILE_W - tw) / 2;

@@ -58,6 +58,12 @@ const char *gui_app_name(int app)
 		return gui_l("Network", "网络");
 	case 5:
 		return gui_l("Settings", "设置");
+	case 6:
+		return gui_l("Editor", "编辑器");
+	case 7:
+		return gui_l("Viewer", "图片");
+	case 8:
+		return gui_l("Packages", "软件包");
 	default:
 		return gui_l("Power", "电源");
 	}

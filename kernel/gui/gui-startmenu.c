@@ -19,11 +19,11 @@ void draw_start_menu(void)
 	int i;
 	static const char *desc_en[APP_COUNT + 1] = {
 		"Console", "Files", "System info", "Clock", "Network", "All settings",
-		"Shut down"
+		"Text editor", "Image viewer", "Package manager", "Shut down"
 	};
 	static const char *desc_zh[APP_COUNT + 1] = {
 		"命令行", "文件管理", "系统信息", "时钟", "网络", "所有设置",
-		"关机"
+		"文本编辑器", "图片查看器", "软件包管理", "关机"
 	};
 
 	if (anim <= 0)

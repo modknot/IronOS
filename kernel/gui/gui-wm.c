@@ -17,6 +17,9 @@ struct window sys_win;
 struct window clk_win;
 struct window net_win;
 struct window set_win;
+struct window edit_win;
+struct window view_win;
+struct window pkg_win;
 
 struct app_entry gui_apps[APP_COUNT] = {
 	{ "Terminal", &term_win },
@@ -25,6 +28,9 @@ struct app_entry gui_apps[APP_COUNT] = {
 	{ "Clock", &clk_win },
 	{ "Network", &net_win },
 	{ "Settings", &set_win },
+	{ "Editor", &edit_win },
+	{ "Viewer", &view_win },
+	{ "Packages", &pkg_win },
 };
 
 struct window *top_win;
@@ -166,6 +172,8 @@ void gui_wm_init(void)
 	console_disable_vga();
 
 	layout();
+	gui_files_init();
+	gui_pkg_init();
 	wallpaper_init();
 	alloc_caches();
 
@@ -348,7 +356,7 @@ static void layout(void)
 	int w = (int)gfx_width();
 	int h = (int)gfx_height();
 
-	term_win.x = ICON_X + ICON_TILE_W + gui_scale_px(12);
+	term_win.x = ICON_X + 2 * ICON_TILE_W + gui_scale_px(16);
 	term_win.y = m;
 	term_win.w = (w - term_win.x - m) * 68 / 100;
 	term_win.h = h - TASKBAR_H - m * 2;
@@ -411,6 +419,33 @@ static void layout(void)
 	set_win.title_bg = COL_TITLE;
 	set_win.paint = paint_settings;
 	set_win.app = APP_SETTINGS;
+
+	edit_win.x = files_win.x + gui_scale_px(70);
+	edit_win.y = m + gui_scale_px(80);
+	edit_win.w = gui_scale_px(680);
+	edit_win.h = gui_scale_px(460);
+	edit_win.title = "Editor";
+	edit_win.title_bg = COL_TITLE;
+	edit_win.paint = paint_editor;
+	edit_win.app = APP_EDITOR;
+
+	view_win.x = net_win.x + gui_scale_px(60);
+	view_win.y = m + gui_scale_px(90);
+	view_win.w = gui_scale_px(600);
+	view_win.h = gui_scale_px(460);
+	view_win.title = "Viewer";
+	view_win.title_bg = COL_TITLE;
+	view_win.paint = paint_viewer;
+	view_win.app = APP_VIEWER;
+
+	pkg_win.x = files_win.x + gui_scale_px(100);
+	pkg_win.y = m + gui_scale_px(100);
+	pkg_win.w = gui_scale_px(620);
+	pkg_win.h = gui_scale_px(440);
+	pkg_win.title = "Packages";
+	pkg_win.title_bg = COL_TITLE;
+	pkg_win.paint = paint_packages;
+	pkg_win.app = APP_PACKAGES;
 }
 
 void gui_relayout(void)

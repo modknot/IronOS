@@ -93,9 +93,12 @@ static int desktop_icon_at(int x, int y)
 	int i;
 
 	for (i = 0; i < APP_COUNT; i++) {
-		int iy = ICON_Y + i * ICON_TILE_H;
+		int col = i / 6;
+		int row = i % 6;
+		int iy = ICON_Y + row * ICON_TILE_H;
+		int ix = ICON_X + col * (ICON_TILE_W + gui_scale_px(8));
 
-		if (x >= ICON_X && x < ICON_X + ICON_TILE_W &&
+		if (x >= ix && x < ix + ICON_TILE_W &&
 		    y >= iy && y < iy + ICON_TILE_H)
 			return i;
 	}
@@ -220,6 +223,18 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 				} else if (w->app == APP_SETTINGS &&
 					   gui_settings_click(cursor_x, cursor_y)) {
 					/* Settings control consumed the click. */
+				} else if (w->app == APP_FILES &&
+					   gui_files_click(cursor_x, cursor_y)) {
+					/* File manager action consumed the click. */
+				} else if (w->app == APP_EDITOR &&
+					   gui_editor_click(cursor_x, cursor_y)) {
+					/* Editor toolbar consumed the click. */
+				} else if (w->app == APP_VIEWER &&
+					   gui_viewer_click(cursor_x, cursor_y)) {
+					/* Viewer consumed the click. */
+				} else if (w->app == APP_PACKAGES &&
+					   gui_pkg_click(cursor_x, cursor_y)) {
+					/* Package manager consumed the click. */
 				} else if (cursor_y < w->y + TITLE_H) {
 					dragging = 1;
 					drag_win = w;

@@ -36,7 +36,7 @@ int gui_scale_px(int value);
 
 /* Start menu geometry. */
 #define START_W		(gui_scale_px(560))
-#define START_H		(gui_scale_px(480))
+#define START_H		(gui_scale_px(600))
 #define START_X		(gui_scale_px(8))
 #define START_GAP	(gui_scale_px(8))
 #define START_TILE_W	(gui_scale_px(160))
@@ -46,13 +46,16 @@ int gui_scale_px(int value);
 #define START_TILES_X	(gui_scale_px(24))
 #define START_TILES_Y	(gui_scale_px(92))
 
-#define APP_COUNT 6
+#define APP_COUNT 9
 #define APP_TERMINAL	0
 #define APP_FILES	1
 #define APP_SYSTEM	2
 #define APP_CLOCK	3
 #define APP_NETWORK	4
 #define APP_SETTINGS	5
+#define APP_EDITOR	6
+#define APP_VIEWER	7
+#define APP_PACKAGES	8
 
 /* Fluent 2 geometry tokens: controls use 6, overlays 12, cards 10. */
 #define RADIUS_SM       (gui_scale_px(FLUENT_RADIUS_CONTROL))
@@ -139,6 +142,9 @@ extern struct window sys_win;
 extern struct window clk_win;
 extern struct window net_win;
 extern struct window set_win;
+extern struct window edit_win;
+extern struct window view_win;
+extern struct window pkg_win;
 
 extern struct app_entry gui_apps[APP_COUNT];
 extern int gui_start_open;
@@ -221,5 +227,19 @@ void paint_clock(const struct window *w);
 void paint_files(const struct window *w);
 void paint_network(const struct window *w);
 void paint_settings(const struct window *w);
+void paint_editor(const struct window *w);
+void paint_viewer(const struct window *w);
+void paint_packages(const struct window *w);
+
+struct inode;
+int gui_files_click(int x, int y);
+void gui_files_init(void);
+int gui_editor_open(struct inode *file);
+int gui_editor_click(int x, int y);
+int gui_editor_key(char c);
+int gui_viewer_open(struct inode *file);
+int gui_viewer_click(int x, int y);
+int gui_pkg_click(int x, int y);
+void gui_pkg_init(void);
 
 #endif /* _IRONOS_GUI_INTERNAL_H */

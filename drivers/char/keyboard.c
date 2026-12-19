@@ -56,6 +56,7 @@ static volatile unsigned int kbd_tail;
 static int shift_down;
 static int caps_lock;
 static int num_lock = 1;
+extern int gui_keyboard_filter(char c) __attribute__((weak));
 static int e0_prefix;
 static int e1_skip;
 
@@ -63,6 +64,8 @@ static void keyboard_push(char c)
 {
 	unsigned int next = (kbd_head + 1) % KBD_BUFFER_SIZE;
 
+	if (gui_keyboard_filter && gui_keyboard_filter(c))
+		return;
 	if (next == kbd_tail)
 		return;
 

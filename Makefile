@@ -251,6 +251,9 @@ UEFI_C_SRCS := \
 	kernel/gui/gui-panel-network.c \
 	kernel/gui/gui-panel-clock.c \
 	kernel/gui/gui-panel-settings.c \
+	kernel/gui/gui-panel-editor.c \
+	kernel/gui/gui-panel-viewer.c \
+	kernel/gui/gui-panel-pkg.c \
 	kernel/gui/wallpaper.c \
 	lib/string.c \
 	lib/vsprintf.c \
