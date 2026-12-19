@@ -18,6 +18,11 @@ ssize_t ntfs_read(struct ntfs_volume *vol, u64 record, void *buf,
 		  size_t count, u64 pos);
 ssize_t ntfs_write(struct ntfs_volume *vol, u64 record, const void *buf,
 		   size_t count, u64 pos);
+int ntfs_create(struct ntfs_volume *vol, u64 dir_record, const char *name,
+		int is_dir, u64 *out_record);
+int ntfs_unlink(struct ntfs_volume *vol, u64 dir_record, const char *name);
+int ntfs_rename(struct ntfs_volume *vol, u64 old_dir, const char *old_name,
+		u64 new_dir, const char *new_name);
 int ntfs_mount_all(void);
 
 #define NTFS_MAX_MOUNTS 8

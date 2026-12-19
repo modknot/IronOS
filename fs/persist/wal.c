@@ -244,6 +244,32 @@ int wal_mount(struct wal_volume *wal, u64 journal_lba, u64 data_start)
 	return 0;
 }
 
+int wal_format(struct wal_volume *wal, u64 journal_lba, u64 data_start)
+{
+	u64 total = block_sectors();
+
+	memset(wal, 0, sizeof(*wal));
+	if (journal_lba < data_start || journal_lba >= total ||
+	    total - journal_lba < WAL_RESERVE_SECTORS)
+		return -EINVAL;
+	wal->journal_lba = journal_lba;
+	wal->data_start = data_start;
+	wal->data_end = journal_lba;
+	wal->seq = 0;
+	wal->stamp = 0;
+	wal->count = 0;
+	wal->ready = 1;
+	if (write_header_copy(wal, 1, 1, 0, 0) < 0) {
+		wal->ready = 0;
+		return -EIO;
+	}
+	wal->seq = 1;
+	wal->stamp = 1;
+	printk("wal: formatted journal at LBA %llu\n",
+	       (unsigned long long)journal_lba);
+	return 0;
+}
+
 int wal_ready(const struct wal_volume *wal)
 {
 	return wal && wal->ready;

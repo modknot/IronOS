@@ -121,6 +121,7 @@ int run_write(const struct ntfs_volume *vol, const struct ntfs_run *runs,
 {
 	u8 sector[512];
 	const u8 *in = buf;
+	int ret;
 
 	while (len) {
 		u64 lcn;
@@ -144,7 +145,11 @@ int run_write(const struct ntfs_volume *vol, const struct ntfs_run *runs,
 			chunk = len;
 		memcpy(sector + (off & 511), in, chunk);
 
-		if (block_write(lba, 1, sector) < 0)
+		if (wal_ready(&vol->wal))
+			ret = wal_write_sector((struct wal_volume *)&vol->wal, lba, sector);
+		else
+			ret = block_write(lba, 1, sector);
+		if (ret < 0)
 			return -EIO;
 
 		in += chunk;

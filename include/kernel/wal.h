@@ -52,6 +52,7 @@ struct wal_volume {
 };
 
 int wal_mount(struct wal_volume *wal, u64 journal_lba, u64 data_start);
+int wal_format(struct wal_volume *wal, u64 journal_lba, u64 data_start);
 int wal_ready(const struct wal_volume *wal);
 int wal_begin(struct wal_volume *wal);
 int wal_commit(struct wal_volume *wal);

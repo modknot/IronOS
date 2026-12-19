@@ -6,7 +6,7 @@
 
 #include "ntfs-priv.h"
 
-static int write_record(struct ntfs_volume *vol, u64 record, u8 *rec)
+int ntfs_write_record(struct ntfs_volume *vol, u64 record, u8 *rec)
 {
 	u16 usa_off = get_le16(rec + 4);
 	u16 usa_count = get_le16(rec + 6);
@@ -107,7 +107,7 @@ ssize_t ntfs_write(struct ntfs_volume *vol, u64 record, const void *buf,
 		*(u32 *)(rec + data + 0x10) = (u32)size;
 	}
 
-	if (write_record(vol, record, rec) < 0) {
+	if (ntfs_write_record(vol, record, rec) < 0) {
 		ret = -EIO;
 		goto out;
 	}

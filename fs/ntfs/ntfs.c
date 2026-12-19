@@ -103,6 +103,16 @@ struct ntfs_volume *ntfs_open(u64 part_lba)
 		goto bad;
 	stage = 9;
 
+	if (vol->total_sectors > WAL_RESERVE_SECTORS * 2) {
+		u64 journal_lba = part_lba + vol->total_sectors - WAL_RESERVE_SECTORS;
+
+		if (wal_mount(&vol->wal, journal_lba, part_lba) < 0) {
+			if (wal_format(&vol->wal, journal_lba, part_lba) < 0)
+				printk("ntfs: WAL unavailable at LBA %llu\n",
+				       (unsigned long long)journal_lba);
+		}
+	}
+
 	vol->ready = 1;
 	printk("ntfs: volume at LBA %llu, cluster %u, record %u, MFT %llu bytes\n",
 	       (unsigned long long)part_lba,

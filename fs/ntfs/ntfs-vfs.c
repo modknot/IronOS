@@ -104,11 +104,60 @@ static ssize_t ntfs_vfs_write(struct inode *inode, const void *buf,
 	return ret;
 }
 
+static struct inode *ntfs_vfs_create(struct inode *dir, const char *name)
+{
+	struct ntfs_node *node = dir->private;
+	u64 record;
+
+	if (!node || !node->is_dir)
+		return NULL;
+	if (ntfs_create(node->vol, node->record, name, 0, &record) < 0)
+		return NULL;
+	return ntfs_make_inode(node->vol, record, 0, 0, dir);
+}
+
+static struct inode *ntfs_vfs_mkdir(struct inode *dir, const char *name)
+{
+	struct ntfs_node *node = dir->private;
+	u64 record;
+
+	if (!node || !node->is_dir)
+		return NULL;
+	if (ntfs_create(node->vol, node->record, name, 1, &record) < 0)
+		return NULL;
+	return ntfs_make_inode(node->vol, record, 1, 0, dir);
+}
+
+static int ntfs_vfs_unlink(struct inode *dir, const char *name)
+{
+	struct ntfs_node *node = dir->private;
+
+	if (!node || !node->is_dir)
+		return -ENOTDIR;
+	return ntfs_unlink(node->vol, node->record, name);
+}
+
+static int ntfs_vfs_rename(struct inode *old_dir, const char *old_name,
+			   struct inode *new_dir, const char *new_name)
+{
+	struct ntfs_node *old_node = old_dir->private;
+	struct ntfs_node *new_node = new_dir->private;
+
+	if (!old_node || !new_node || !old_node->is_dir || !new_node->is_dir)
+		return -ENOTDIR;
+	return ntfs_rename(old_node->vol, old_node->record, old_name,
+			   new_node->record, new_name);
+}
+
 static const struct inode_ops ntfs_ops = {
 	.lookup = ntfs_vfs_lookup,
 	.readdir = ntfs_vfs_readdir,
 	.read = ntfs_vfs_read,
 	.write = ntfs_vfs_write,
+	.create = ntfs_vfs_create,
+	.mkdir = ntfs_vfs_mkdir,
+	.unlink = ntfs_vfs_unlink,
+	.rename = ntfs_vfs_rename,
 };
 
 static struct inode *ntfs_make_inode(struct ntfs_volume *vol, u64 record,
@@ -132,7 +181,7 @@ static struct inode *ntfs_make_inode(struct ntfs_volume *vol, u64 record,
 	node->size = is_dir ? 0 : size;
 
 	inode->ino = 0x20000 + record;
-	inode->mode = is_dir ? (S_IFDIR | 0555) : (S_IFREG | 0444);
+	inode->mode = is_dir ? (S_IFDIR | 0755) : (S_IFREG | 0644);
 	inode->uid = 0;
 	inode->gid = 0;
 	strncpy(inode->label, "unlabeled_t", sizeof(inode->label) - 1);

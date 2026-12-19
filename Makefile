@@ -314,6 +314,7 @@ UEFI_C_SRCS := \
 	fs/ntfs/ntfs-index.c \
 	fs/ntfs/ntfs-file.c \
 	fs/ntfs/ntfs-vfs.c \
+	fs/ntfs/ntfs-ops.c \
 	fs/ext2/ext2.c \
 	fs/ext2/ext2-file.c \
 	fs/ext2/ext2-alloc.c \

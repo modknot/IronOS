@@ -4,6 +4,7 @@
 
 #include <kernel/ntfs.h>
 #include <kernel/types.h>
+#include <kernel/wal.h>
 
 #define NTFS_ATTR_END		0xffffffff
 #define NTFS_ATTR_DATA		0x80
@@ -38,6 +39,7 @@ struct ntfs_volume {
 	u64 mft_size;
 	int mft_nruns;
 	struct ntfs_run mft_runs[NTFS_RUN_MAX];
+	struct wal_volume wal;
 	int ready;
 };
 
@@ -64,5 +66,19 @@ int record_info(const struct ntfs_volume *vol, const u8 *rec,
 int read_record(struct ntfs_volume *vol, u64 record, u8 **out);
 void utf16_name(const u8 *src, int chars, char *out, int max);
 int name_equal(const char *a, const char *b);
+int ntfs_tx_begin(struct ntfs_volume *vol);
+int ntfs_tx_end(struct ntfs_volume *vol, int tx, int status);
+int ntfs_write_record(struct ntfs_volume *vol, u64 record, u8 *rec);
+int ntfs_alloc_record(struct ntfs_volume *vol, u64 *out_record);
+int ntfs_free_record(struct ntfs_volume *vol, u64 record);
+int ntfs_index_insert(struct ntfs_volume *vol, u64 dir_record, u64 record,
+		      u16 seq, const char *name, u64 size, int is_dir);
+int ntfs_index_remove(struct ntfs_volume *vol, u64 dir_record,
+		      const char *name, int *found_record);
+int ntfs_create(struct ntfs_volume *vol, u64 dir_record, const char *name,
+		int is_dir, u64 *out_record);
+int ntfs_unlink(struct ntfs_volume *vol, u64 dir_record, const char *name);
+int ntfs_rename(struct ntfs_volume *vol, u64 old_dir, const char *old_name,
+		u64 new_dir, const char *new_name);
 
 #endif /* _IRONOS_NTFS_PRIV_H */
