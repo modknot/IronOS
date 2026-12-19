@@ -130,7 +130,8 @@ boot_cycle() {
 	expect "ironos:/ #" 60
 }
 
-for cycle in 1 2 3; do
+recovered=0
+for cycle in 1 2 3 4 5 6; do
 	boot_cycle "$cycle"
 	guest_cmd 'persist' 'wal ready' 20
 	guest_cmd 'fatfs' 'fatfs: PASS' 60
@@ -139,13 +140,21 @@ for cycle in 1 2 3; do
 			'downloaded and SHA-256 verified' 90
 		guest_cmd 'chmod 0755 /iron/work/crash.mexi' 'ironos:/ #' 20
 	fi
+	if printf '%s\n' "$buf" | grep -Eq "recovered [1-9]"; then
+		printf '%s\n' "$buf" > "$out/boot${cycle}.log"
+		recovered=1
+		echo "crash: cycle $cycle recovered WAL records:"
+		printf '%s\n' "$buf" | grep -E "wal: rolled back|persist:" | tail -10
+		break
+	fi
 	guest_cmd 'run /iron/work/crash.mexi' 'crash: ext2' 30
 	if [[ "$buf" == *"crash: FAIL"* ]]; then
 		echo "crash: writer failed in cycle $cycle"
 		printf '%s\n' "$buf" > "$out/serial.log"
 		exit 1
 	fi
-	sleep "0.$((300 + cycle * 170))"
+	ms=$((230 + cycle * 170))
+	sleep "$((ms / 1000)).$(printf '%03d' $((ms % 1000)))"
 	pump
 	kill -9 "$pid" 2>/dev/null || true
 	wait "$pid" 2>/dev/null || true
@@ -159,14 +168,6 @@ for cycle in 1 2 3; do
 	echo "crash: cycle $cycle killed mid-write"
 done
 
-recovered=0
-for cycle in 1 2 3; do
-	if grep -Eq "recovered [1-9]" "$out/boot${cycle}.log"; then
-		recovered=1
-		echo "crash: cycle $cycle recovered WAL records:"
-		grep -E "wal: rolled back|persist:" "$out/boot${cycle}.log" | tail -10
-	fi
-done
 if [ "$recovered" -ne 1 ]; then
 	echo "crash: no cycle observed a non-zero WAL rollback"
 	grep -E "persist:" "$out/boot"*.log || true
