@@ -528,8 +528,8 @@ retransmission. The B85S1/RTL8168 path and real-link loss are untested.
 
 ## Audio
 
-HDA is six files: controller, MMIO, CORB/RIRB verbs, codec enumeration,
-stream descriptors, PCM buffer. The one ordering that matters is the
+HDA is seven files: controller, MMIO, CORB/RIRB verbs, codec enumeration,
+stream descriptors, PCM buffer, WAV loader. The one ordering that matters is the
 command ring: a verb goes into slot `(CORBWP + 1) & 0xff`, and only then is
 `CORBWP` advanced to it. Write the current slot and increment afterwards,
 and the controller reads stale entries forever.
@@ -540,8 +540,11 @@ Playback walks connection lists from an output pin down to a DAC. QEMU's
 build had `SD_CTL` tagged stream 0 while the codec was programmed for
 stream 1, so LPIB stayed at zero.
 
-`beep [ms]` plays a 1 kHz tone. Only QEMU is verified; the Realtek codec on
-the B85S1 has not been exercised.
+`beep [ms]` plays a 1 kHz tone. `play <file.wav>` streams 8/16-bit PCM mono
+or stereo WAV through the 16-period cyclic BDL, resampling to the controller's
+fixed 48 kHz output with a nearest-frame phase accumulator. `volume [0-100]`
+scales both beep and WAV samples; no argument prints the current level. Only
+QEMU is verified; the Realtek codec on the B85S1 has not been exercised.
 
 ## Processes and user mode
 
@@ -595,8 +598,11 @@ Settings opens from its icon, its task-bar pin or the start-menu tile. It
 exposes language (中文/English), dark/light theme, 100%/125% density,
 24/12-hour clock, aurora/solid wallpaper and accent. Changes apply on click;
 language covers window captions, desktop labels, bar, menu and panel copy,
-not shell command output. Settings are RAM state: a reboot returns to
-Chinese/dark/100%/24-hour/aurora/ice.
+not shell command output. Settings are persisted to `/disk/SETTINGS.CFG` on every change and loaded at
+boot; if no writable disk is mounted the desktop reports the save failure and
+keeps the in-memory values. The shell command `lock` covers the desktop with a
+password prompt for the active account; mouse input is ignored until the
+password is accepted. Without an active logged-in account `lock` refuses.
 
 Files lists ramfs and FAT32/NTFS through VFS. Network shows adapter, MAC,
 IPv4 and counters. System and Clock read allocator/framebuffer/xHCI/RTC.

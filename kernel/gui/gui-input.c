@@ -131,6 +131,9 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 	int ny;
 	int oldx = cursor_x;
 	int oldy = cursor_y;
+
+	if (gui_is_locked())
+		return;
 	int old_hover_app = gui_hover_app;
 	int old_hover_zone = gui_hover_zone;
 	static u8 prev_buttons;

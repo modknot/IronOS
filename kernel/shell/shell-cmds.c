@@ -15,6 +15,7 @@
 #include <kernel/proc.h>
 #include <kernel/rtc.h>
 #include <kernel/sched.h>
+#include <kernel/shell.h>
 #include <kernel/string.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
@@ -379,6 +380,21 @@ void cmd_ps(void)
 		printk("  %u  %s  %u  %s\n", t->pid, states[st], t->ticks, t->name);
 	}
 	irq_restore_flags(flags);
+}
+
+void cmd_lock(void)
+{
+	int ret;
+
+	if (!shell_current_login()[0]) {
+		printk("lock: no active account\n");
+		return;
+	}
+	ret = gui_lock_screen();
+	if (ret < 0)
+		printk("lock: desktop is unavailable\n");
+	else
+		printk("desktop locked\n");
 }
 
 void cmd_hda(void)

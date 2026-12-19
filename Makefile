@@ -47,6 +47,7 @@ obj-y := \
 	kernel/time/boottime.o \
 	kernel/shell/shell.o \
 	kernel/shell/shell-cmds.o \
+	kernel/shell/shell-audio.o \
 	kernel/shell/shell-fs.o \
 	kernel/shell/shell-pkg.o \
 	kernel/shell/shell-mexi.o \
@@ -75,6 +76,7 @@ obj-y := \
 	kernel/gui/gui-anim.o \
 	kernel/gui/gui-material.o \
 	kernel/gui/gui-state.o \
+	kernel/gui/gui-lock.o \
 	kernel/gui/gui-wm.o \
 	kernel/gui/gui-input.o \
 	kernel/gui/gui-draw.o \
@@ -101,6 +103,7 @@ obj-y := \
 	drivers/audio/hda-codec.o \
 	drivers/audio/hda-stream.o \
 	drivers/audio/hda-pcm.o \
+	drivers/audio/hda-wav.o \
 	drivers/char/keyboard.o \
 	drivers/char/ps2mouse.o \
 	drivers/usb/usb.o \
@@ -204,6 +207,7 @@ UEFI_C_SRCS := \
 	kernel/time/boottime.c \
 	kernel/shell/shell.c \
 	kernel/shell/shell-cmds.c \
+	kernel/shell/shell-audio.c \
 	kernel/shell/shell-fs.c \
 	kernel/shell/shell-pkg.c \
 	kernel/shell/shell-mexi.c \
@@ -230,6 +234,7 @@ UEFI_C_SRCS := \
 	kernel/gui/gui-anim.c \
 	kernel/gui/gui-material.c \
 	kernel/gui/gui-state.c \
+	kernel/gui/gui-lock.c \
 	kernel/gui/gui-wm.c \
 	kernel/gui/gui-input.c \
 	kernel/gui/gui-draw.c \
@@ -256,6 +261,7 @@ UEFI_C_SRCS := \
 	drivers/audio/hda-codec.c \
 	drivers/audio/hda-stream.c \
 	drivers/audio/hda-pcm.c \
+	drivers/audio/hda-wav.c \
 	drivers/char/keyboard.c \
 	drivers/char/ps2mouse.c \
 	drivers/usb/usb.c \

@@ -173,6 +173,23 @@ static void shell_clear_credentials(void)
 }
 
 static int shell_authenticate(const char *name, const char *password,
+			      struct security_cred *credentials);
+
+const char *shell_current_login(void)
+{
+	return auth_name;
+}
+
+int shell_verify_password(const char *password)
+{
+	struct security_cred credentials;
+
+	if (!auth_name[0] || !password)
+		return -EINVAL;
+	return shell_authenticate(auth_name, password, &credentials);
+}
+
+static int shell_authenticate(const char *name, const char *password,
 			      struct security_cred *credentials)
 {
 	unsigned int now = get_uptime_seconds();
@@ -470,10 +487,16 @@ static void run_command(int argc, char **argv)
 		cmd_user(argc, argv);
 	else if (!strcmp(argv[0], "ps"))
 		cmd_ps();
+	else if (!strcmp(argv[0], "lock"))
+		cmd_lock();
 	else if (!strcmp(argv[0], "hda"))
 		cmd_hda();
 	else if (!strcmp(argv[0], "beep"))
 		cmd_beep(argc, argv);
+	else if (!strcmp(argv[0], "play"))
+		cmd_play(argc, argv);
+	else if (!strcmp(argv[0], "volume"))
+		cmd_volume(argc, argv);
 	else if (!strcmp(argv[0], "net"))
 		cmd_net();
 	else if (!strcmp(argv[0], "route"))

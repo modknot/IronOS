@@ -47,6 +47,7 @@ extern int hda_widget_count;
 
 extern struct hda_bdl_entry hda_bdl[HDA_BDL_ENTRIES];
 extern u8 hda_pcm[HDA_PCM_BYTES];
+extern int hda_volume_percent;
 
 u8 hda_read8(u32 off);
 u16 hda_read16(u32 off);
@@ -64,6 +65,11 @@ int hda_codec_probe(void);
 int hda_codec_setup_output(void);
 
 void hda_pcm_fill(void);
+s16 hda_pcm_scale(s16 sample);
 int hda_stream_play(u32 ms);
+int hda_stream_open(void);
+void hda_stream_close(void);
+u32 hda_stream_lpib(void);
+int hda_stream_is_running(void);
 
 #endif /* _IRONOS_HDA_PRIV_H */

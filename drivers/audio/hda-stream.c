@@ -7,17 +7,19 @@
 
 struct hda_bdl_entry hda_bdl[HDA_BDL_ENTRIES] __attribute__((aligned(128)));
 
-static void hda_stream_stop(void)
+void hda_stream_close(void)
 {
 	u32 ctl = hda_read32(hda_sd_base + HDA_SD_CTL);
 
+	if (!(ctl & HDA_SD_RUN) && (ctl & HDA_SD_RESET))
+		return;
 	hda_write32(hda_sd_base + HDA_SD_CTL, ctl & ~HDA_SD_RUN);
 	timer_delay_ms(1);
 	hda_write32(hda_sd_base + HDA_SD_CTL, HDA_SD_RESET);
 	timer_delay_ms(1);
 }
 
-static int hda_stream_start(void)
+int hda_stream_open(void)
 {
 	u64 bdl_addr = (u64)(uintptr_t)hda_bdl;
 	u32 i;
@@ -48,17 +50,7 @@ static int hda_stream_start(void)
 	/* Leave reset, enable completion and start the DMA engine. */
 	hda_write32(hda_sd_base + HDA_SD_CTL,
 		    HDA_SD_TAG | HDA_SD_IOCE | HDA_SD_RUN);
-	timer_delay_ms(20);
-
-	printk("hda: stream ctl %08x sts %02x lpib %u cbl %u lvi %u\n",
-	       hda_read32(hda_sd_base + HDA_SD_CTL),
-	       hda_read8(hda_sd_base + HDA_SD_STS),
-	       hda_read32(hda_sd_base + HDA_SD_LPIB),
-	       hda_read32(hda_sd_base + HDA_SD_CBL),
-	       hda_read16(hda_sd_base + HDA_SD_LVI));
-	printk("hda: bdl %x pcm %x first %x len %u\n",
-	       (u32)bdl_addr, (u32)(uintptr_t)hda_pcm,
-	       (u32)hda_bdl[0].addr, hda_bdl[0].len);
+	timer_delay_ms(5);
 
 	if (!(hda_read32(hda_sd_base + HDA_SD_CTL) & HDA_SD_RUN)) {
 		printk("hda: stream failed to start, ctl %08x sts %02x\n",
@@ -70,17 +62,26 @@ static int hda_stream_start(void)
 	return 0;
 }
 
+u32 hda_stream_lpib(void)
+{
+	return hda_read32(hda_sd_base + HDA_SD_LPIB);
+}
+
+int hda_stream_is_running(void)
+{
+	return !!(hda_read32(hda_sd_base + HDA_SD_CTL) & HDA_SD_RUN);
+}
+
 int hda_stream_play(u32 ms)
 {
 	hda_pcm_fill();
-	hda_stream_stop();
-	if (hda_stream_start() < 0)
+	hda_stream_close();
+	if (hda_stream_open() < 0)
 		return -1;
 
 	timer_delay_ms(ms);
 	printk("hda: beep lpib %u sts %02x\n",
-	       hda_read32(hda_sd_base + HDA_SD_LPIB),
-	       hda_read8(hda_sd_base + HDA_SD_STS));
-	hda_stream_stop();
+	       hda_stream_lpib(), hda_read8(hda_sd_base + HDA_SD_STS));
+	hda_stream_close();
 	return 0;
 }

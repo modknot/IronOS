@@ -73,6 +73,10 @@ static void gui_paint_dirty(void)
 	int sw = (int)gfx_width();
 	int sh = (int)gfx_height();
 
+	if (gui_is_locked()) {
+		gui_lock_paint();
+		return;
+	}
 	if (dirty & DIRTY_FULL) {
 		gui_redraw();
 		return;
@@ -110,6 +114,10 @@ void gui_run(void)
 		shell_job_tick();
 
 		while ((c = keyboard_getc()) >= 0) {
+			if (gui_is_locked()) {
+				gui_lock_input(c);
+				continue;
+			}
 			/*
 			 * The desktop starts clean.  Keys only reach the shell
 			 * while the terminal window is open; they no longer
@@ -128,6 +136,8 @@ void gui_run(void)
 		while (uart_rx_ready()) {
 			int uc = uart_getc();
 
+			if (gui_is_locked())
+				continue;
 			if (uc == 3) {
 				shell_interrupt_foreground();
 				continue;
@@ -171,9 +181,11 @@ void gui_run(void)
 				u32 pending = dirty;
 
 				dirty = 0;
-				if (pending & DIRTY_FULL)
+				if (pending & DIRTY_FULL) {
 					gui_redraw();
-				else {
+					if (gui_is_locked())
+						gui_lock_paint();
+				} else {
 					u32 saved = dirty;
 
 					dirty = pending;
