@@ -743,6 +743,50 @@ static s64 sys_mmap(u64 addr, u64 length, u64 prot, u64 flags)
 	return (s64)result;
 }
 
+static long sys_mmap_file(struct task *task, u64 fd, u64 length, u64 prot,
+			  u64 flags)
+{
+	struct task_file *file = file_handle(task, fd);
+	u64 saved;
+	u64 addr;
+	long ret;
+
+	if (flags)
+		return -EINVAL;
+	if (!file || file->pipe || !file->inode)
+		return -EBADF;
+	if (!(file->flags & OPEN_READ) || !S_ISREG(file->inode->mode))
+		return -EINVAL;
+	if (prot & ~(u64)7)
+		return -EINVAL;
+	addr = user_mem_map(length, (u32)prot);
+	if ((s64)addr < 0)
+		return (long)addr;
+	saved = file->pos;
+	file->pos = 0;
+	ret = sys_file_read(task, fd, addr, length);
+	file->pos = saved;
+	return ret < 0 ? ret : (long)addr;
+}
+
+static long sys_msync_file(struct task *task, u64 fd, u64 addr, u64 length,
+			   u64 offset)
+{
+	struct task_file *file = file_handle(task, fd);
+	u64 saved;
+	long ret;
+
+	if (!file || file->pipe || !file->inode)
+		return -EBADF;
+	if (!(file->flags & OPEN_WRITE) || !S_ISREG(file->inode->mode))
+		return -EINVAL;
+	saved = file->pos;
+	file->pos = offset;
+	ret = sys_file_write(task, fd, addr, length);
+	file->pos = saved;
+	return ret;
+}
+
 static long sys_procs(struct task *task, u64 addr, u64 max)
 {
 	struct user_proc_block blocks[32];
@@ -1123,6 +1167,24 @@ static void do_syscall_inner(struct pt_regs *regs)
 
 	case SYS_CONSOLE_READ:
 		regs->rax = (u64)sys_console_read(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_MMAP_FILE:
+		regs->rax = (u64)sys_mmap_file(task, regs->rdi, regs->rsi,
+					       regs->rdx, regs->r10);
+		return;
+
+	case SYS_MSYNC_FILE:
+		regs->rax = (u64)sys_msync_file(task, regs->rdi, regs->rsi,
+						regs->rdx, regs->r10);
+		return;
+
+	case SYS_SHM_OPEN:
+		regs->rax = (u64)shm_open((u32)regs->rdi, (u32)regs->rsi);
+		return;
+
+	case SYS_SHM_MAP:
+		regs->rax = shm_map((int)regs->rdi, (u32)regs->rsi);
 		return;
 
 	default:

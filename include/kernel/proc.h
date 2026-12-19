@@ -22,5 +22,8 @@ int user_exec_waited(const char *path, int argc, char **argv,
 		     u32 parent_pid);
 u64 user_mem_alloc(u64 size);
 u64 user_mem_map(u64 length, u32 prot);
+u64 user_mem_map_phys(const u64 *phys, u32 page_count, u32 prot);
+int shm_open(u32 key, u32 pages);
+u64 shm_map(int id, u32 prot);
 
 #endif /* _IRONOS_PROC_H */

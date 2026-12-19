@@ -1096,3 +1096,52 @@ u64 user_mem_map(u64 length, u32 prot)
 	image->heap_end = end;
 	return start;
 }
+
+u64 user_mem_map_phys(const u64 *phys, u32 page_count, u32 prot)
+{
+	struct task *task = task_current();
+	struct exec_image *image;
+	u64 start;
+	u64 end;
+	u32 flags = 0;
+	u32 i;
+
+	if (!task || task->release != exec_image_release)
+		return (u64)-ENOSYS;
+	image = task->user_data;
+	if (!image || !phys || !page_count)
+		return (u64)-EINVAL;
+	if (page_count > USER_HEAP_PAGES)
+		return (u64)-E2BIG;
+	if (prot & ~(u32)7)
+		return (u64)-EINVAL;
+
+	if (!image->heap_end)
+		image->heap_end = USER_HEAP_BASE;
+	start = (image->heap_end + PAGE_SIZE - 1) & PAGE_MASK;
+	end = start + (u64)page_count * PAGE_SIZE;
+	if (end < start || end > USER_HEAP_END)
+		return (u64)-ENOMEM;
+
+	if (prot & 2)
+		flags |= VMM_WRITE;
+	if (prot & 4)
+		flags |= VMM_EXEC;
+	for (i = 0; i < page_count; i++) {
+		u64 virt = start + (u64)i * PAGE_SIZE;
+
+		if (!phys[i])
+			return (u64)-EINVAL;
+		if (rust_vmm_map(image->space, virt, phys[i],
+				 flags | VMM_USER) < 0) {
+			while (i > 0) {
+				i--;
+				rust_vmm_unmap(image->space,
+					       start + (u64)i * PAGE_SIZE);
+			}
+			return (u64)-ENOMEM;
+		}
+	}
+	image->heap_end = end;
+	return start;
+}

@@ -34,6 +34,10 @@
 #define IRONOS_SYS_PROCS 26
 #define IRONOS_SYS_KILL 27
 #define IRONOS_SYS_CONSOLE_READ 28
+#define IRONOS_SYS_MMAP_FILE 29
+#define IRONOS_SYS_MSYNC_FILE 30
+#define IRONOS_SYS_SHM_OPEN 31
+#define IRONOS_SYS_SHM_MAP 32
 
 #define IRONOS_OPEN_READ 1
 #define IRONOS_OPEN_WRITE 2
@@ -274,6 +278,34 @@ static inline long ironos_console_read(char *buffer, size_t length)
 {
 	return ironos_syscall2(IRONOS_SYS_CONSOLE_READ, (uintptr_t)buffer,
 			       length);
+}
+
+static inline void *ironos_mmap_file(long handle, size_t length, int prot)
+{
+	long result = ironos_syscall4(IRONOS_SYS_MMAP_FILE, (uintptr_t)handle,
+				      length, (uintptr_t)prot, 0);
+
+	return result < 0 ? (void *)0 : (void *)(uintptr_t)result;
+}
+
+static inline long ironos_msync_file(long handle, const void *addr,
+				     size_t length, size_t offset)
+{
+	return ironos_syscall4(IRONOS_SYS_MSYNC_FILE, (uintptr_t)handle,
+			       (uintptr_t)addr, length, offset);
+}
+
+static inline long ironos_shm_open(unsigned int key, size_t pages)
+{
+	return ironos_syscall2(IRONOS_SYS_SHM_OPEN, (uintptr_t)key, pages);
+}
+
+static inline void *ironos_shm_map(long id, int prot)
+{
+	long result = ironos_syscall2(IRONOS_SYS_SHM_MAP, (uintptr_t)id,
+				      (uintptr_t)prot);
+
+	return result < 0 ? (void *)0 : (void *)(uintptr_t)result;
 }
 
 static inline long ironos_procs(struct ironos_proc_info *out, size_t max)

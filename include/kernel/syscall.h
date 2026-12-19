@@ -44,6 +44,10 @@
 #define SYS_PROCS 26
 #define SYS_KILL 27
 #define SYS_CONSOLE_READ 28
+#define SYS_MMAP_FILE 29
+#define SYS_MSYNC_FILE 30
+#define SYS_SHM_OPEN 31
+#define SYS_SHM_MAP 32
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

@@ -83,6 +83,22 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		ironos_sleep(10000);
 		ironos_exit_code(9);
 	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "shmchild")) {
+		long id = ironos_shm_open(0x51a7, 1);
+		char *shared;
+
+		if (id < 0)
+			ironos_exit_code(1);
+		shared = ironos_shm_map(id, IRONOS_PROT_READ |
+					IRONOS_PROT_WRITE);
+		if (!shared)
+			ironos_exit_code(2);
+		if (shared[0] != 'A')
+			ironos_exit_code(3);
+		shared[0] = 'Z';
+		shared[4095] = 'Q';
+		ironos_exit_code(0);
+	}
 	put_text("sysprobe: begin\n");
 
 	(void)ironos_unlink(PROBE_FILE);
@@ -197,6 +213,57 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	REQUIRE(buffer[0] == 'h' && buffer[4] == 'o', 67);
 	REQUIRE(ironos_file_close(handle) == 0, 68);
 	REQUIRE(ironos_unlink("/sp-redir.txt") == 0, 69);
+
+	{
+		char *mapped;
+		char check[8];
+		long map_handle;
+
+		map_handle = ironos_file_open(PROBE_FILE,
+					      IRONOS_OPEN_READ |
+					      IRONOS_OPEN_WRITE);
+		REQUIRE(map_handle >= 0, 111);
+		mapped = ironos_mmap_file(map_handle, 6,
+					  IRONOS_PROT_READ |
+					  IRONOS_PROT_WRITE);
+		REQUIRE(mapped != 0, 112);
+		REQUIRE(mapped[0] == 'a' && mapped[5] == 'f', 113);
+		mapped[1] = 'B';
+		mapped[5] = 'F';
+		REQUIRE(ironos_msync_file(map_handle, mapped, 6, 0) == 6,
+			114);
+		REQUIRE(ironos_file_close(map_handle) == 0, 115);
+		map_handle = ironos_file_open(PROBE_FILE, IRONOS_OPEN_READ);
+		REQUIRE(map_handle >= 0, 116);
+		REQUIRE(ironos_file_read(map_handle, check, 6) == 6, 117);
+		REQUIRE(check[0] == 'a' && check[1] == 'B' &&
+			check[5] == 'F', 118);
+		REQUIRE(ironos_file_close(map_handle) == 0, 119);
+	}
+
+	{
+		long id = ironos_shm_open(0x51a7, 1);
+		char *shared;
+		char *shm_argv[3];
+		unsigned int code = 0;
+		long child;
+
+		REQUIRE(id >= 0, 120);
+		shared = ironos_shm_map(id, IRONOS_PROT_READ |
+					IRONOS_PROT_WRITE);
+		REQUIRE(shared != 0, 121);
+		shared[0] = 'A';
+		shared[4095] = '0';
+		shm_argv[0] = start->execfn;
+		shm_argv[1] = "shmchild";
+		shm_argv[2] = 0;
+		child = ironos_spawn(start->execfn, shm_argv);
+		REQUIRE(child > 0, 122);
+		REQUIRE(ironos_wait(child, &code) == child, 123);
+		REQUIRE(code == 0, 124);
+		REQUIRE(shared[0] == 'Z' && shared[4095] == 'Q', 125);
+		put_text("sysprobe: shared memory ok\n");
+	}
 
 	REQUIRE(ironos_unlink(PROBE_FILE) == 0, 70);
 	REQUIRE(ironos_stat(PROBE_FILE, &info) < 0, 71);
