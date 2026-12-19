@@ -743,8 +743,8 @@ static s64 sys_mmap(u64 addr, u64 length, u64 prot, u64 flags)
 	return (s64)result;
 }
 
-static long sys_mmap_file(struct task *task, u64 fd, u64 length, u64 prot,
-			  u64 flags)
+static u64 sys_mmap_file(struct task *task, u64 fd, u64 length, u64 prot,
+			 u64 flags)
 {
 	struct task_file *file = file_handle(task, fd);
 	u64 saved;
@@ -752,21 +752,21 @@ static long sys_mmap_file(struct task *task, u64 fd, u64 length, u64 prot,
 	long ret;
 
 	if (flags)
-		return -EINVAL;
+		return (u64)-EINVAL;
 	if (!file || file->pipe || !file->inode)
-		return -EBADF;
+		return (u64)-EBADF;
 	if (!(file->flags & OPEN_READ) || !S_ISREG(file->inode->mode))
-		return -EINVAL;
+		return (u64)-EINVAL;
 	if (prot & ~(u64)7)
-		return -EINVAL;
+		return (u64)-EINVAL;
 	addr = user_mem_map(length, (u32)prot);
 	if ((s64)addr < 0)
-		return (long)addr;
+		return addr;
 	saved = file->pos;
 	file->pos = 0;
 	ret = sys_file_read(task, fd, addr, length);
 	file->pos = saved;
-	return ret < 0 ? ret : (long)addr;
+	return ret < 0 ? (u64)ret : addr;
 }
 
 static long sys_msync_file(struct task *task, u64 fd, u64 addr, u64 length,
