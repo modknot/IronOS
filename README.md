@@ -684,6 +684,11 @@ C ABI; C keeps only the boot-time region collector in `mm/bootmem.c`.
 `rust/kernel/src/vmm.rs` builds 4-level tables and runs a self-test at boot
 that prints `vmm self-test: OK`.
 
+## Contributing
+
+Patches are sent by email. See [CONTRIBUTING.md](CONTRIBUTING.md) for SMTP
+setup, sign-off, patch checks, maintainer lookup, and `git am` instructions.
+
 ## License
 
 GPL-2.0, see `LICENSES/GPL-2.0`.

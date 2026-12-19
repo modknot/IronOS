@@ -1,0 +1,70 @@
+IRONOS
+M:	helloppe <13525123385@163.com>
+S:	Maintained
+
+IRONOS MAIL PATCH WORKFLOW
+M:	helloppe <13525123385@163.com>
+S:	Maintained
+F:	CONTRIBUTING.md
+F:	MAINTAINERS
+F:	scripts/checkpatch.pl
+F:	scripts/get_maintainer.pl
+
+IRONOS CORE
+M:	helloppe <13525123385@163.com>
+S:	Maintained
+F:	arch/
+F:	include/
+F:	init/
+F:	kernel/
+F:	lib/
+F:	Makefile
+F:	rust/
+
+IRONOS FILESYSTEMS
+M:	helloppe <13525123385@163.com>
+S:	Maintained
+F:	fs/
+
+IRONOS NETWORK
+M:	helloppe <13525123385@163.com>
+S:	Maintained
+F:	net/
+
+IRONOS DRIVERS
+M:	helloppe <13525123385@163.com>
+S:	Maintained
+F:	drivers/
+
+IRONOS USERSPACE AND PACKAGES
+M:	helloppe <13525123385@163.com>
+S:	Maintained
+F:	tools/
+F:	user/
+
+IRONOS SECURITY
+M:	helloppe <13525123385@163.com>
+S:	Maintained
+F:	security/
+
+IRONOS TESTS AND CI
+M:	helloppe <13525123385@163.com>
+S:	Maintained
+F:	.github/
+F:	.vscode/
+F:	.gitattributes
+F:	.gitignore
+F:	ironos
+F:	run.bat
+F:	rust-project.json
+F:	scripts/
+F:	tests/
+
+IRONOS DOCUMENTATION
+M:	helloppe <13525123385@163.com>
+S:	Maintained
+F:	Documentation/
+F:	LICENSE
+F:	LICENSES/
+F:	README.md
+F:	assets/
