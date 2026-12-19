@@ -82,6 +82,7 @@ void cmd_volume(int argc, char **argv);
 void cmd_net(void);
 void cmd_route(int argc, char **argv);
 void cmd_ping(int argc, char **argv);
+void cmd_ping6(int argc, char **argv);
 void cmd_udp(int argc, char **argv);
 void cmd_dhcp(int argc, char **argv);
 void cmd_tcp(int argc, char **argv);

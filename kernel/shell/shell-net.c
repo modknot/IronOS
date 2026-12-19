@@ -41,6 +41,33 @@ void cmd_ping(int argc, char **argv)
 	net_ping(ip, count);
 }
 
+void cmd_ping6(int argc, char **argv)
+{
+	u8 addr[16];
+	char shown[48];
+	u32 count = 4;
+	int replies;
+
+	if (argc < 2) {
+		printk("usage: ping6 <ipv6-address> [count]\n");
+		return;
+	}
+	if (net_ipv6_parse(argv[1], addr) < 0) {
+		printk("ping6: bad address %s\n", argv[1]);
+		return;
+	}
+	if (argc > 2) {
+		if (shell_parse_uint(argv[2], &count) < 0 || count == 0 ||
+		    count > 16) {
+			printk("ping6: bad count %s\n", argv[2]);
+			return;
+		}
+	}
+	replies = net_ipv6_ping(addr, count);
+	net_ipv6_format(addr, shown, sizeof(shown));
+	printk("ping6 %s: %d/%u replies\n", shown, replies, count);
+}
+
 void cmd_udp(int argc, char **argv)
 {
 	u32 ip;

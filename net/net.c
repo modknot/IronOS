@@ -101,6 +101,9 @@ void net_poll(void)
 		case ETH_TYPE_IP:
 			ip_input(frame, len);
 			break;
+		case ETH_TYPE_IPV6:
+			ipv6_input(frame, len);
+			break;
 		default:
 			stats.rx_dropped++;
 			break;

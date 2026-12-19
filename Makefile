@@ -201,6 +201,7 @@ UEFI_C_SRCS := \
 	arch/x86/uefi/uefi-kernel.c \
 	arch/x86/uefi/uefi-console.c \
 	arch/x86/kernel/setup.c \
+	arch/x86/kernel/smp.c \
 	arch/x86/kernel/traps.c \
 	arch/x86/kernel/irq.c \
 	kernel/printk.c \
@@ -297,6 +298,7 @@ UEFI_C_SRCS := \
 	net/ipv4-frag.c \
 	net/udp.c \
 	net/tcp.c \
+	net/ipv6.c \
 	net/dns.c \
 	fs/vfs.c \
 	fs/ramfs/ramfs.c \

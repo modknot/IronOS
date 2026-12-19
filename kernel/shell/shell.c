@@ -503,6 +503,8 @@ static void run_command(int argc, char **argv)
 		cmd_route(argc, argv);
 	else if (!strcmp(argv[0], "ping"))
 		cmd_ping(argc, argv);
+	else if (!strcmp(argv[0], "ping6"))
+		cmd_ping6(argc, argv);
 	else if (!strcmp(argv[0], "udp"))
 		cmd_udp(argc, argv);
 	else if (!strcmp(argv[0], "dhcp"))

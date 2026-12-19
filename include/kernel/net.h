@@ -11,6 +11,7 @@
 
 #define ETH_TYPE_IP		0x0800
 #define ETH_TYPE_ARP		0x0806
+#define ETH_TYPE_IPV6		0x86dd
 
 #define IP_PROTO_ICMP		1
 #define IP_PROTO_TCP		6
@@ -191,6 +192,14 @@ void tcp_input(const u8 *pkt, u32 len, u32 src, u32 dst);
 
 /* DNS over UDP (net/dns.c). */
 int net_dns_lookup(const char *name, u32 *out_ip, u32 timeout_ms);
+
+/* IPv6 link-local addressing, ICMPv6 echo and neighbour discovery. */
+void net_ipv6_local(u8 addr[16]);
+int net_ipv6_format(const u8 addr[16], char *buf, u32 size);
+int net_ipv6_parse(const char *text, u8 addr[16]);
+int net_ipv6_ping(const u8 addr[16], u32 count);
+void ipv6_input(const u8 *frame, u32 len);
+void net_print_ipv6_info(void);
 
 /* Destination-prefix routing (net/route.c). */
 void net_route_reset(void);

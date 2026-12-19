@@ -36,6 +36,13 @@ struct http_download {
 	u64 body_received;
 	int headers_done;
 	int has_content_length;
+	int status;
+	int redirect;
+	char location[FETCH_PATH_MAX + 1];
+	int chunked;
+	int chunk_state;
+	u64 chunk_left;
+	u32 chunk_digits;
 };
 
 static int parse_port(const char *text, const char *end, u16 *port)
@@ -225,25 +232,42 @@ static int parse_content_length(char *value, u64 *length)
 	return 0;
 }
 
+static int header_has_chunked(const char *value)
+{
+	while (*value) {
+		if (ascii_equal(value, "chunked"))
+			return 1;
+		value++;
+	}
+	return 0;
+}
+
 static int parse_http_headers(struct http_download *download)
 {
 	char *line = download->headers;
 	char *line_end = strstr(line, "\r\n");
-	int status_ok;
+	int code;
 
 	if (!line_end)
 		return -EINVAL;
 	*line_end = '\0';
-	status_ok = (!strncmp(line, "HTTP/1.0 ", 9) ||
-		     !strncmp(line, "HTTP/1.1 ", 9)) &&
-		    !strncmp(line + 9, "200", 3) &&
-		    (line[12] == ' ' || line[12] == '\0');
-	if (!status_ok)
+	if (strncmp(line, "HTTP/1.0 ", 9) && strncmp(line, "HTTP/1.1 ", 9))
+		return -EINVAL;
+	if (line[9] < '1' || line[9] > '5' || line[10] < '0' || line[10] > '9' ||
+	    line[11] < '0' || line[11] > '9')
+		return -EINVAL;
+	code = (line[9] - '0') * 100 + (line[10] - '0') * 10 + (line[11] - '0');
+	download->status = code;
+	if (code == 301 || code == 302 || code == 303 || code == 307 ||
+	    code == 308)
+		download->redirect = 1;
+	else if (code != 200)
 		return -EINVAL;
 	line = line_end + 2;
 	while (*line) {
 		char *colon;
 		char *value;
+		char *end;
 
 		line_end = strstr(line, "\r\n");
 		if (!line_end)
@@ -260,6 +284,9 @@ static int parse_http_headers(struct http_download *download)
 		value = colon + 1;
 		while (*value == ' ' || *value == '\t')
 			value++;
+		end = value + strlen(value);
+		while (end > value && (end[-1] == ' ' || end[-1] == '\t'))
+			*--end = '\0';
 		if (ascii_equal(line, "content-length")) {
 			if (download->has_content_length ||
 			    parse_content_length(value,
@@ -267,28 +294,101 @@ static int parse_http_headers(struct http_download *download)
 				return -EINVAL;
 			download->has_content_length = 1;
 		} else if (ascii_equal(line, "transfer-encoding")) {
-			return -ENOTSUP;
+			if (!header_has_chunked(value))
+				return -ENOTSUP;
+			download->chunked = 1;
+		} else if (ascii_equal(line, "location") && download->redirect) {
+			if (!*value || strlen(value) > FETCH_PATH_MAX)
+				return -EINVAL;
+			strcpy(download->location, value);
 		} else if (ascii_equal(line, "content-encoding") &&
 			   !ascii_equal(value, "identity")) {
 			return -ENOTSUP;
 		}
 		line = line_end + 2;
 	}
-	return download->has_content_length ? 0 : -EINVAL;
+	if (download->redirect)
+		return download->location[0] ? 0 : -EINVAL;
+	if (download->chunked)
+		return 0;
+	return download->has_content_length ? 0 : 0;
 }
 
 static int consume_body(struct http_download *download,
 			const u8 *data, u32 len)
 {
-	if (!download->headers_done ||
-	    download->body_received > download->content_length ||
-	    len > download->content_length - download->body_received)
+	if (!download->headers_done)
+		return -EINVAL;
+	if (download->has_content_length &&
+	    (download->body_received > download->content_length ||
+	     len > download->content_length - download->body_received))
 		return -EFBIG;
 	if (vfs_write(download->file, data, len,
 		      download->body_received) != (ssize_t)len)
 		return -EIO;
 	iron_sha256_update(&download->sha, data, len);
 	download->body_received += len;
+	return 0;
+}
+
+static int consume_chunked(struct http_download *download, const u8 *data,
+			   u32 len)
+{
+	u32 i = 0;
+
+	while (i < len) {
+		if (download->chunk_state == 3)
+			return 0;
+		if (download->chunk_state == 0) {
+			while (i < len) {
+				char c = (char)data[i++];
+
+				if (c == '\n') {
+					if (download->chunk_left == 0) {
+						download->chunk_state = 3;
+					} else {
+						download->chunk_state = 1;
+					}
+					break;
+				}
+				if (c == ';') {
+					download->chunk_digits |= 0x80000000u;
+					continue;
+				}
+				if (!(download->chunk_digits & 0x80000000u) &&
+				    hex_value(c) >= 0 &&
+				    download->chunk_digits < 12) {
+					download->chunk_left = download->chunk_left * 16 +
+							      (u64)hex_value(c);
+					download->chunk_digits++;
+				}
+			}
+		} else if (download->chunk_state == 1) {
+			u32 take = len - i;
+			int rc;
+
+			if ((u64)take > download->chunk_left)
+				take = (u32)download->chunk_left;
+			rc = consume_body(download, data + i, take);
+			if (rc < 0)
+				return rc;
+			i += take;
+			download->chunk_left -= take;
+			if (download->chunk_left == 0)
+				download->chunk_state = 2;
+		} else if (download->chunk_state == 2) {
+			while (i < len) {
+				char c = (char)data[i++];
+
+				if (c == '\n') {
+					download->chunk_state = 0;
+					download->chunk_left = 0;
+					download->chunk_digits = 0;
+					break;
+				}
+			}
+		}
+	}
 	return 0;
 }
 
@@ -313,24 +413,30 @@ static int http_receive(const u8 *data, u32 len, void *arg)
 			}
 		}
 	}
-	if (download->headers_done && i < len)
-		return consume_body(download, data + i, len - i);
-	return 0;
+	if (!download->headers_done || download->redirect || i >= len)
+		return 0;
+	if (download->chunked)
+		return consume_chunked(download, data + i, len - i);
+	return consume_body(download, data + i, len - i);
 }
 
 int pkg_fetch_to(const char *url, const char *sha256_text,
 		 const char *target)
 {
 	struct fetch_url parsed;
-	struct http_download download;
+	static struct http_download download;
 	struct inode *file;
-	char request[1024];
+	static char request[1024];
+	static char current_url[FETCH_URL_MAX];
+	static char next_url[FETCH_URL_MAX];
 	char generated_target[NAME_MAX + sizeof("/iron/work/")];
 	u8 digest[32];
 	u8 difference = 0;
 	u32 i;
 	int request_len;
 	int ret;
+	int attempt;
+	int final_ok = 0;
 
 	if (security_current_cred()->uid != 0) {
 		printk("pkg: fetch requires root\n");
@@ -376,28 +482,89 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 		printk("pkg: cannot protect temporary download\n");
 		return -EIO;
 	}
-	memset(&download, 0, sizeof(download));
-	download.file = file;
-	if (sha256_text)
-		memcpy(download.expected_sha, digest, sizeof(digest));
-	iron_sha256_init(&download.sha);
+	strncpy(current_url, url, sizeof(current_url) - 1);
+	current_url[sizeof(current_url) - 1] = 0;
+	ret = -EIO;
+	for (attempt = 0; attempt < 6; attempt++) {
+		memset(&download, 0, sizeof(download));
+		download.file = file;
+		if (sha256_text)
+			memcpy(download.expected_sha, digest, sizeof(digest));
+		iron_sha256_init(&download.sha);
 
-	request_len = snprintf(request, sizeof(request),
-			       "GET %s HTTP/1.1\r\nHost: %s\r\n"
-			       "User-Agent: IronOS/0.2\r\n"
-			       "Accept-Encoding: identity\r\n"
-			       "Connection: close\r\n\r\n",
-			       parsed.path, parsed.host_header);
-	if (request_len < 0 || (size_t)request_len >= sizeof(request)) {
-		ret = -EINVAL;
-		goto failed;
+		request_len = snprintf(request, sizeof(request),
+				       "GET %s HTTP/1.1\r\nHost: %s\r\n"
+				       "User-Agent: IronOS/0.2\r\n"
+				       "Accept-Encoding: identity\r\n"
+				       "Connection: close\r\n\r\n",
+				       parsed.path, parsed.host_header);
+		if (request_len < 0 || (size_t)request_len >= sizeof(request)) {
+			ret = -EINVAL;
+			goto failed;
+		}
+		ret = net_tcp_request_stream(parsed.ip, parsed.port, request,
+					     (u32)request_len, http_receive,
+					     &download, FETCH_TIMEOUT_MS);
+		if (download.headers_done && download.redirect) {
+			const char *loc = download.location;
+
+			if (attempt == 5)
+				break;
+			if (!strncmp(loc, "http://", 7))
+				snprintf(next_url, sizeof(next_url), "%s", loc);
+			else if (!strncmp(loc, "//", 2))
+				snprintf(next_url, sizeof(next_url), "http:%s", loc);
+			else if (loc[0] == '/')
+				snprintf(next_url, sizeof(next_url), "http://%s%s",
+					 parsed.host_header, loc);
+			else {
+				const char *slash = strrchr(parsed.path, '/');
+				size_t dir_len = slash ?
+					(size_t)(slash - parsed.path + 1) : 1;
+
+				if (dir_len + strlen(loc) >= FETCH_PATH_MAX)
+					break;
+				snprintf(next_url, sizeof(next_url), "http://%s%.*s%s",
+					 parsed.host_header, (int)dir_len,
+					 parsed.path, loc);
+			}
+			(void)vfs_unlink(ramfs_root(), target);
+			memset(&parsed, 0, sizeof(parsed));
+			if (parse_url(next_url, &parsed) < 0)
+				break;
+			file = vfs_create_file(ramfs_root(), target);
+			if (!file) {
+				ret = -EIO;
+				goto failed;
+			}
+			if (vfs_chmod(file, 0600) < 0 ||
+			    vfs_set_label(file, "system_conf_t") < 0) {
+				(void)vfs_unlink(ramfs_root(), target);
+				ret = -EIO;
+				goto failed;
+			}
+			strcpy(current_url, next_url);
+			continue;
+		}
+		if (ret < 0 || !download.headers_done)
+			break;
+		if (download.chunked) {
+			if (download.chunk_state != 3) {
+				ret = -EIO;
+				break;
+			}
+		} else if (download.has_content_length &&
+			   download.body_received != download.content_length) {
+			ret = -EIO;
+			break;
+		}
+		ret = 0;
+		final_ok = 1;
+		break;
 	}
-	ret = net_tcp_request_stream(parsed.ip, parsed.port, request,
-				     (u32)request_len, http_receive, &download,
-				     FETCH_TIMEOUT_MS);
-	if (ret < 0 || !download.headers_done ||
-	    download.body_received != download.content_length) {
-		ret = -EIO;
+	if (ret < 0 || !final_ok) {
+		if (ret >= 0)
+			ret = -EIO;
 		goto failed;
 	}
 	if (sha256_text) {

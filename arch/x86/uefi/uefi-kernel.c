@@ -18,6 +18,7 @@
 #include <kernel/sched.h>
 #include <kernel/security.h>
 #include <kernel/shell.h>
+#include <kernel/smp.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
 #include <kernel/usb.h>
@@ -57,6 +58,8 @@ void uefi_kernel_main(void)
 	slab_init();
 
 	setup_arch();
+	smp_init();
+	smp_print_info();
 	timer_init();
 	boot_stage("timer");
 	keyboard_init();
