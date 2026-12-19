@@ -2,6 +2,24 @@
 
 IronOS accepts patches by email. A patch is a `git format-patch` file made from a signed commit and applied by the maintainer with `git am`. GitHub pull requests are also accepted when every commit carries a `Signed-off-by:` line.
 
+Public patch archive: <https://modknot.github.io/IronOS/>
+
+## Public patch archive
+
+`.github/workflows/patch-archive.yml` rebuilds the archive on every push to `main`. The site contains:
+
+- `index.html`: searchable list of commits on `main`
+- `patches/<commit>.html`: commit message and full diff
+- `patches/<commit>.patch`: raw mbox patch for `git am`
+- `all.mbox`: every archived commit in oldest-first order
+- `atom.xml`: Atom feed for the newest commits
+
+`scripts/patch-archive.pl` generates the site locally:
+
+```
+perl scripts/patch-archive.pl --out build/patch-archive
+```
+
 ## 1. Install Git and mail tools
 
 Debian / Ubuntu:

@@ -686,6 +686,8 @@ that prints `vmm self-test: OK`.
 
 ## Contributing
 
+Public patch archive: <https://modknot.github.io/IronOS/>
+
 Patches are sent by email. See [CONTRIBUTING.md](CONTRIBUTING.md) for SMTP
 setup, sign-off, patch checks, maintainer lookup, and `git am` instructions.
 
