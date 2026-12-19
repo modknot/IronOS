@@ -2,6 +2,7 @@
 
 #include <kernel/gfx.h>
 #include <kernel/types.h>
+#include <ironos/version.h>
 
 #include "gui.h"
 
@@ -57,7 +58,7 @@ void draw_start_menu(void)
 		gfx_text_bold_size_transparent(logo_x + iron_w, logo_y, "OS",
 					       COL_ACCENT, FONT_PX_SUBTITLE);
 		gfx_text_size_transparent(logo_x + logo_w + gui_scale_px(8),
-					  top + gui_scale_px(24), "0.2.0",
+					  top + gui_scale_px(24), IRONOS_VERSION,
 					  COL_MUTED, FONT_PX_CAPTION);
 	}
 

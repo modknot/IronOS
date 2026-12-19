@@ -21,6 +21,7 @@
 #include <kernel/usb.h>
 #include <kernel/vmm.h>
 #include <kernel/wal.h>
+#include <ironos/version.h>
 
 #include "shell.h"
 
@@ -29,7 +30,7 @@ void irq_restore_flags(unsigned long flags);
 
 void cmd_uname(void)
 {
-	printk("IronOS 0.2.0 x86_64 LP64\n");
+	printk("IronOS " IRONOS_VERSION " x86_64 LP64\n");
 }
 
 void cmd_free(void)

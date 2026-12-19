@@ -8,6 +8,7 @@
 #include <kernel/crc32.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
+#include <ironos/version.h>
 
 #include "uefi-boot.h"
 
@@ -643,7 +644,7 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *s
 	if (!g_bs || !st->ConOut)
 		return 1;
 
-	put_ascii("IronOS Boot Manager 0.2.0\r\n");
+	put_ascii("IronOS Boot Manager " IRONOS_VERSION "\r\n");
 	find_volumes();
 	if (read_manifest(g_esp_root, &g_man) < 0)
 		default_manifest(&g_man);

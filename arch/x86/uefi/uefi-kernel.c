@@ -22,6 +22,7 @@
 #include <kernel/types.h>
 #include <kernel/vmm.h>
 #include <kernel/wal.h>
+#include <ironos/version.h>
 
 #include "uefi-console.h"
 
@@ -42,7 +43,7 @@ void uefi_kernel_main(void)
 	char rustbuf[160];
 
 	boot_time_init();
-	printk("\nIronOS 0.2.0 (UEFI)\n");
+	printk("\nIronOS " IRONOS_VERSION " (UEFI)\n");
 	printk("firmware is gone, kernel is running\n");
 
 	kernel_pagetable_init();

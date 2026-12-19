@@ -2,10 +2,6 @@
 #
 # IronOS top-level build rules.
 
-VERSION		= 0
-PATCHLEVEL	= 1
-SUBLEVEL	= 0
-EXTRAVERSION	=
 NAME		= IronOS
 
 ARCH		?= x86

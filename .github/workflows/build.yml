@@ -3,7 +3,6 @@ name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -136,8 +135,19 @@ jobs:
           path: dist/test
         continue-on-error: true
 
+      - name: Read version
+        id: version
+        run: |
+          v=$(sed -n 's/^#define IRONOS_VERSION "\(.*\)"$/\1/p' include/ironos/version.h)
+          if [ -z "$v" ]; then
+            echo "IRONOS_VERSION not found in include/ironos/version.h" >&2
+            exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
       - name: Assemble bundle
         run: |
+          v="${{ steps.version.outputs.version }}"
           mkdir -p bundle/EFI/BOOT
           cp dist/IronOS.iso bundle/IronOS.iso
           cp dist/uefi/BOOTX64.EFI bundle/EFI/BOOT/BOOTX64.EFI
@@ -158,14 +168,15 @@ jobs:
             "" \
             "QEMU, UEFI firmware and the toolchain are not bundled." \
             > bundle/README.txt
-          (cd bundle && zip -r "$GITHUB_WORKSPACE/IronOS-bundle-${GITHUB_RUN_NUMBER}.zip" .)
+          (cd bundle && zip -r "$GITHUB_WORKSPACE/IronOS-bundle-${v}.zip" .)
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="iso-${GITHUB_RUN_NUMBER}"
-          bundle="IronOS-bundle-${GITHUB_RUN_NUMBER}.zip"
+          v="${{ steps.version.outputs.version }}"
+          tag="v${v}"
+          bundle="IronOS-bundle-${v}.zip"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" dist/IronOS.iso "$bundle" dist/apps/ironos-apps-1.0.mexi --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$tag" --latest --repo "$GITHUB_REPOSITORY"
@@ -173,10 +184,23 @@ jobs:
             gh release create "$tag" dist/IronOS.iso "$bundle" dist/apps/ironos-apps-1.0.mexi \
               --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" \
-              --title "IronOS ISO ${GITHUB_RUN_NUMBER}" \
-              --notes "UEFI ISO and release bundle built from ${GITHUB_SHA}." \
+              --title "IronOS ${v}" \
+              --notes "IronOS ${v} UEFI ISO and release bundle, built from ${GITHUB_SHA}." \
               --latest
           fi
+
+      - name: Remove legacy run-numbered releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for rel in $(gh release list --limit 100 --json tagName \
+              -q '.[].tagName' --repo "$GITHUB_REPOSITORY"); do
+            case "$rel" in
+              iso-*)
+                gh release delete "$rel" --yes --cleanup-tag --repo "$GITHUB_REPOSITORY" || true
+                ;;
+            esac
+          done
 
       - name: Remove obsolete IronOS-c.zip assets
         env:
@@ -190,41 +214,3 @@ jobs:
               gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id" || true
             done
           done
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [uefi]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Package
-        run: |
-          tag="${{ github.ref_name }}"
-          mkdir -p pkg/esp/EFI/BOOT
-          cp artifacts/ironos-uefi/BOOTX64.EFI pkg/esp/EFI/BOOT/
-          cp artifacts/ironos-uefi/BOOTMGR.EFI pkg/
-          cp artifacts/ironos-uefi/SETUP.EFI pkg/
-          cp artifacts/ironos-iso/IronOS.iso pkg/
-          cp artifacts/ironos-test/desktop.png pkg/ 2>/dev/null || true
-          cp LICENSE pkg/ 2>/dev/null || true
-          printf '%s\n' \
-            "IronOS UEFI image." \
-            "" \
-            "esp/EFI/BOOT/BOOTX64.EFI  boot this from a FAT32 partition or stick" \
-            "BOOTMGR.EFI               installed-disk boot manager" \
-            "SETUP.EFI                 installer / setup payload" \
-            "IronOS.iso                bootable UEFI ISO" \
-            "desktop.png               screenshot from the CI run" \
-            "" \
-            "QEMU, UEFI firmware and the toolchain are not bundled." \
-            > pkg/README.txt
-          (cd pkg && zip -r "$GITHUB_WORKSPACE/IronOS-${tag}.zip" .)
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: IronOS-${{ github.ref_name }}.zip

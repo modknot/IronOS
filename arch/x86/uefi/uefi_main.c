@@ -23,6 +23,7 @@
 #include <kernel/shell.h>
 #include <kernel/types.h>
 #include <kernel/vmm.h>
+#include <ironos/version.h>
 
 #include "uefi-console.h"
 
@@ -245,7 +246,7 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, SYSTEM_TABLE *st)
 		serial_puts("\r\n");
 
 		fb_clear(bg_rgb);
-		fb_puts("IronOS 0.2.0\n");
+		fb_puts("IronOS " IRONOS_VERSION "\n");
 		fb_puts("UEFI boot, taking over the machine\n");
 	}
 

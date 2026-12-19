@@ -11,6 +11,7 @@
 #include <kernel/timer.h>
 #include <kernel/types.h>
 #include <kernel/usb.h>
+#include <ironos/version.h>
 
 #include "gui.h"
 
@@ -23,7 +24,7 @@ void paint_sysinfo(const struct window *w)
 	gfx_fill(w->x + 1, w->y + TITLE_H, w->w - 2,
 		 w->h - TITLE_H - 1, COL_BODY);
 
-	snprintf(buf, sizeof(buf), "IronOS 0.2.0   x86_64   LP64");
+	snprintf(buf, sizeof(buf), "IronOS " IRONOS_VERSION "   x86_64   LP64");
 	gfx_text(x, y, buf, COL_TEXT, COL_BODY);
 
 	snprintf(buf, sizeof(buf), gui_l("Memory: %llu MiB free of %llu MiB",

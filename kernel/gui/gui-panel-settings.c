@@ -3,6 +3,7 @@
 #include <kernel/gfx.h>
 #include <kernel/gui.h>
 #include <kernel/types.h>
+#include <ironos/version.h>
 
 #include "gui.h"
 
@@ -186,8 +187,8 @@ void paint_settings(const struct window *w)
 		      gui_settings_status(), COL_MUTED, COL_BODY,
 		      FONT_PX_CAPTION);
 	gfx_text_size(w->x + w->w - SET_PAD -
-		      gfx_text_width_size("IronOS 0.2.0", FONT_PX_CAPTION),
-		      w->y + w->h - gui_scale_px(24), "IronOS 0.2.0",
+		      gfx_text_width_size("IronOS " IRONOS_VERSION, FONT_PX_CAPTION),
+		      w->y + w->h - gui_scale_px(24), "IronOS " IRONOS_VERSION,
 		      COL_MUTED, COL_BODY, FONT_PX_CAPTION);
 }
 

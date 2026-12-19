@@ -17,6 +17,7 @@
 #include <kernel/wal.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
+#include <ironos/version.h>
 
 #define MULTIBOOT_BOOTLOADER_MAGIC 0x2badb002
 
@@ -45,7 +46,7 @@ void kernel_main(u64 magic, u64 info)
 	console_init();
 	boot_time_init();
 
-	printk("\nIronOS 0.2.0\n");
+	printk("\nIronOS " IRONOS_VERSION "\n");
 	printk("kernel: [0x%p, 0x%p) bss: [0x%p, 0x%p)\n",
 	       __kernel_start, __kernel_end, __bss_start, __bss_end);
 

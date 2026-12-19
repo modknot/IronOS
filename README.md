@@ -308,11 +308,10 @@ needs no local QEMU, EDK2 firmware or toolchain:
   it writes ext2 (WAL) and FAT32, reboots three times and requires clean FAT32
   self-tests plus at least one non-zero WAL rollback.
 - **publish-iso** — every push to `main` publishes `IronOS.iso`,
-  `IronOS-bundle-<run number>.zip` and `ironos-apps-1.0.mexi` as Release
-  `iso-<run number>`, and removes obsolete `IronOS-c.zip` assets.
-  Installer/guest serial logs are kept as CI artefacts.
-- **release** — on a `v*` tag, publishes `IronOS-<tag>.zip` with the EFI
-  images, the ISO, the screenshot and `LICENSE`.
+  `IronOS-bundle-<version>.zip` and `ironos-apps-1.0.mexi` as Release
+  `v<version>`, taking the version from `include/ironos/version.h` and
+  removing legacy run-numbered `iso-*` releases plus obsolete `IronOS-c.zip`
+  assets. Installer/guest serial logs are kept as CI artefacts.
 
 Download the artefacts under Actions, or the latest ISO and bundle from
 Releases. Nothing in the build is stored in the repository.
@@ -332,8 +331,8 @@ but not those physical devices.
 
 ## Installing IronOS from the ISO
 
-Download `IronOS.iso` (or `IronOS-bundle-<n>.zip`, which also carries
-`BOOTX64.EFI`, `BOOTMGR.EFI` and `SETUP.EFI`) from the latest `iso-*` Release
+Download `IronOS.iso` (or `IronOS-bundle-<version>.zip`, which also carries
+`BOOTX64.EFI`, `BOOTMGR.EFI` and `SETUP.EFI`) from the latest `v*` Release
 and write the ISO to a USB stick or attach it as a CD-ROM. Boot it in UEFI
 mode. The firmware starts `SETUP.EFI`:
 
