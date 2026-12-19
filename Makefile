@@ -272,6 +272,7 @@ UEFI_C_SRCS := \
 	drivers/usb/xhci.c \
 	drivers/usb/xhci-ring.c \
 	drivers/usb/xhci-hid.c \
+	drivers/usb/xhci-msc.c \
 	drivers/usb/xhci-irq.c \
 	drivers/block/ahci.c \
 	drivers/block/ahci-cmd.c \
@@ -307,6 +308,7 @@ UEFI_C_SRCS := \
 	fs/fat/fat32-lfn.c \
 	fs/fat/fat32-file.c \
 	fs/fat/fat32-vfs.c \
+	fs/usb/usb-fat32.c \
 	fs/ntfs/ntfs.c \
 	fs/ntfs/ntfs-attr.c \
 	fs/ntfs/ntfs-index.c \

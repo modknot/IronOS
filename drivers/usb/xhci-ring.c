@@ -10,21 +10,27 @@ static u32 evt_cycle = 1;
 
 int event_poll(struct trb *out)
 {
-	struct trb *t = &evt_ring[evt_idx];
+	for (;;) {
+		struct trb *t = &evt_ring[evt_idx];
+		struct trb ev;
 
-	if ((t->control & 1) != evt_cycle)
-		return -1;
+		if ((t->control & 1) != evt_cycle)
+			return -1;
 
-	*out = *t;
-	evt_idx++;
-	if (evt_idx == 256) {
-		evt_idx = 0;
-		evt_cycle ^= 1;
+		ev = *t;
+		evt_idx++;
+		if (evt_idx == 256) {
+			evt_idx = 0;
+			evt_cycle ^= 1;
+		}
+
+		mmio_write64(rt_base + 0x20 + 0x18, (u64)(uintptr_t)&evt_ring[evt_idx]);
+
+		if (xhci_msc_event_hook(&ev))
+			continue;
+		*out = ev;
+		return 0;
 	}
-
-	mmio_write64(rt_base + 0x20 + 0x18, (u64)(uintptr_t)&evt_ring[evt_idx]);
-
-	return 0;
 }
 
 int wait_event(u32 type, struct trb *out)

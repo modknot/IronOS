@@ -96,7 +96,7 @@ static u64 find_xhci(void)
 	return 0;
 }
 
-static int xhci_control(u8 slot, u8 req_type, u8 req, u16 value, u16 index,
+int xhci_control_xfer(u8 slot, u8 req_type, u8 req, u16 value, u16 index,
 			void *buf, u16 len)
 {
 	struct trb *t;
@@ -159,7 +159,7 @@ static int xhci_control(u8 slot, u8 req_type, u8 req, u16 value, u16 index,
 
 static int get_descriptor(u8 slot, u8 type, u8 index, void *buf, u16 len)
 {
-	return xhci_control(slot, 0x80, 6, ((u16)type << 8) | index, 0, buf, len);
+	return xhci_control_xfer(slot, 0x80, 6, ((u16)type << 8) | index, 0, buf, len);
 }
 
 static void build_address_input(u32 port, u8 speed, u16 maxp)
@@ -429,10 +429,10 @@ int xhci_init(void)
 	printk("xhci: HID interface %u endpoint 0x%x mps %u\n",
 	       hid_iface, hid_ep_addr, hid_ep_mps);
 
-	if (xhci_control((u8)slot_id, 0x00, 9, 1, 0, 0, 0) < 0)
+	if (xhci_control_xfer((u8)slot_id, 0x00, 9, 1, 0, 0, 0) < 0)
 		return -1;
 
-	if (xhci_control((u8)slot_id, 0x21, 0x0b, 0, hid_iface, 0, 0) < 0)
+	if (xhci_control_xfer((u8)slot_id, 0x21, 0x0b, 0, hid_iface, 0, 0) < 0)
 		return -1;
 
 	configure_ep1();
@@ -442,6 +442,8 @@ int xhci_init(void)
 
 	if (nconn >= 2)
 		xhci_init_mouse(conn_port[1], conn_speed[1]);
+	for (i = 2; i < nconn; i++)
+		xhci_init_msc(conn_port[i], conn_speed[i]);
 
 	return 0;
 }

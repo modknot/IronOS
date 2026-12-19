@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <kernel/block.h>
+#include <kernel/usb.h>
 #include <kernel/mm.h>
 #include <kernel/printk.h>
 #include <kernel/string.h>
@@ -312,4 +313,32 @@ int block_flush(void)
 	if (!ready)
 		return -1;
 	return ahci_flush();
+}
+
+int block_dev_ready(int dev)
+{
+	if (dev == BLOCK_DEV_USB)
+		return xhci_msc_ready();
+	return block_ready();
+}
+
+u64 block_dev_sectors(int dev)
+{
+	if (dev == BLOCK_DEV_USB)
+		return xhci_msc_sectors();
+	return block_sectors();
+}
+
+int block_dev_read(int dev, u64 lba, u32 count, void *buf)
+{
+	if (dev == BLOCK_DEV_USB)
+		return xhci_msc_read(lba, count, buf);
+	return block_read(lba, count, buf);
+}
+
+int block_dev_write(int dev, u64 lba, u32 count, const void *buf)
+{
+	if (dev == BLOCK_DEV_USB)
+		return xhci_msc_write(lba, count, buf);
+	return block_write(lba, count, buf);
 }

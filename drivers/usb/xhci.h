@@ -110,7 +110,15 @@ static inline void mmio_write64(u32 off, u64 val)
 int event_poll(struct trb *out);
 int wait_event(u32 type, struct trb *out);
 int xhci_command(u64 param, u32 type, u8 slot, u32 *slot_out);
+int xhci_control_xfer(u8 slot, u8 req_type, u8 req, u16 value, u16 index,
+		      void *buf, u16 len);
 int xhci_init_mouse(u32 port, u8 speed);
+int xhci_init_msc(u32 port, u8 speed);
+int xhci_msc_event_hook(const struct trb *ev);
+int xhci_msc_ready(void);
+u64 xhci_msc_sectors(void);
+int xhci_msc_read(u64 lba, u32 count, void *buf);
+int xhci_msc_write(u64 lba, u32 count, const void *buf);
 
 void xhci_poll(void);
 void xhci_irq_setup(void);

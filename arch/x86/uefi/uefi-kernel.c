@@ -20,6 +20,7 @@
 #include <kernel/shell.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
+#include <kernel/usb.h>
 #include <kernel/vmm.h>
 #include <kernel/wal.h>
 #include <ironos/version.h>
@@ -70,6 +71,7 @@ void uefi_kernel_main(void)
 	boot_stage("storage-scan");
 	fat32_mount();
 	fat32_vfs_init();
+	usb_fat32_mount();
 	ext2_mount_all();
 	persist_log_init();
 	boot_stage("filesystems");
