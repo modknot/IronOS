@@ -13,6 +13,9 @@
 #define TASK_FLAG_SIGNALED 4
 #define TASK_PARENT_NONE 0xffffffffu
 #define TASK_FILE_MAX 16
+#define TASK_SIG_MAX 31
+#define TASK_SIG_DEPTH 4
+#define TASK_SIG_FRAME_WORDS 22
 
 struct inode;
 struct pipe;
@@ -63,7 +66,14 @@ struct task {
 	u64 out_pos;
 	char cwd[PATH_MAX];
 	struct task_file files[TASK_FILE_MAX];
+	u64 sig_handler[TASK_SIG_MAX + 1];
+	u64 sig_restorer[TASK_SIG_MAX + 1];
+	u64 sig_frame[TASK_SIG_DEPTH][TASK_SIG_FRAME_WORDS];
+	u32 sig_pending;
+	u32 sig_depth;
 };
+
+struct pt_regs;
 
 void sched_init(void);
 struct task *task_create(void (*fn)(void), const char *name);
@@ -81,6 +91,10 @@ void task_exit_code(u32 code);
 long task_wait_child(u32 pid, u32 *code);
 long task_try_wait_child(u32 pid, u32 *code);
 int task_signal(u32 pid, u32 sig);
+int task_sigaction(struct task *t, u32 sig, u64 handler, u64 restorer);
+int task_sigreturn(struct task *t, struct pt_regs *regs);
+void task_deliver_signal(struct pt_regs *regs);
+int task_has_signal_handler(struct task *t, u32 sig);
 
 struct task *task_current(void);
 struct task *task_first(void);

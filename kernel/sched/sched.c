@@ -507,6 +507,18 @@ int task_signal(u32 pid, u32 sig)
 			ret = -3;
 			break;
 		}
+		if (sig != 9 && task_has_signal_handler(t, sig)) {
+			t->sig_pending |= 1u << sig;
+			if (t->state == TASK_SLEEPING) {
+				t->sleep_until = 0;
+				t->state = TASK_READY;
+				enqueue(t);
+			}
+			if (t == current)
+				need_resched = 1;
+			ret = 0;
+			break;
+		}
 		t->flags |= TASK_FLAG_SIGNALED;
 		t->exit_code = 128 + sig;
 		if (t->state == TASK_SLEEPING) {

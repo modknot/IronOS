@@ -43,6 +43,15 @@ static void put_number(long value)
 		(void)ironos_write(&digits[count], 1);
 }
 
+static volatile int sig_seen;
+static volatile int sig_arg;
+
+static void on_sig(int sig)
+{
+	sig_arg = sig;
+	sig_seen = 1;
+}
+
 static int texts_equal(const char *left, const char *right)
 {
 	while (*left && *left == *right) {
@@ -98,6 +107,17 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		shared[0] = 'Z';
 		shared[4095] = 'Q';
 		ironos_exit_code(0);
+	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "sigsleep")) {
+		int i;
+
+		if (ironos_sigaction(10, on_sig, ironos_sigreturn_restorer) != 0)
+			ironos_exit_code(4);
+		for (i = 0; i < 200 && !sig_seen; i++)
+			ironos_sleep(10);
+		if (sig_seen && sig_arg == 10)
+			ironos_exit_code(0);
+		ironos_exit_code(5);
 	}
 	put_text("sysprobe: begin\n");
 
@@ -368,6 +388,26 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 			}
 		}
 		REQUIRE(found, 110);
+	}
+
+	{
+		char *sig_argv[3];
+		unsigned int code = 0;
+		long child;
+
+		REQUIRE(ironos_sigaction(0, on_sig, ironos_sigreturn_restorer) < 0,
+			126);
+		REQUIRE(ironos_sigaction(10, 0, 0) == 0, 127);
+		sig_argv[0] = start->execfn;
+		sig_argv[1] = "sigsleep";
+		sig_argv[2] = 0;
+		child = ironos_spawn(start->execfn, sig_argv);
+		REQUIRE(child > 0, 128);
+		ironos_sleep(30);
+		REQUIRE(ironos_kill(child, 10) == 0, 129);
+		REQUIRE(ironos_wait(child, &code) == child, 130);
+		REQUIRE(code == 0, 131);
+		put_text("sysprobe: signal handler ok\n");
 	}
 
 	put_text("sysprobe: PASS\n");

@@ -38,6 +38,8 @@
 #define IRONOS_SYS_MSYNC_FILE 30
 #define IRONOS_SYS_SHM_OPEN 31
 #define IRONOS_SYS_SHM_MAP 32
+#define IRONOS_SYS_SIGACTION 33
+#define IRONOS_SYS_SIGRETURN 34
 
 #define IRONOS_OPEN_READ 1
 #define IRONOS_OPEN_WRITE 2
@@ -317,6 +319,19 @@ static inline long ironos_kill(long pid, int signal)
 {
 	return ironos_syscall2(IRONOS_SYS_KILL, (uintptr_t)pid,
 			       (uintptr_t)signal);
+}
+
+static inline long ironos_sigaction(int signal, void (*handler)(int),
+				    void (*restorer)(void))
+{
+	return ironos_syscall3(IRONOS_SYS_SIGACTION, (uintptr_t)signal,
+			       (uintptr_t)handler, (uintptr_t)restorer);
+}
+
+static inline __attribute__((naked, noreturn)) void
+ironos_sigreturn_restorer(void)
+{
+	__asm__ volatile("movl $34, %eax\n\tint $0x80\n\tud2");
 }
 
 static inline __attribute__((noreturn)) void ironos_exit_code(int code)

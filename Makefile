@@ -64,6 +64,7 @@ obj-y := \
 	kernel/proc/user.o \
 	kernel/proc/elf.o \
 	kernel/proc/shm.o \
+	kernel/proc/signal.o \
 	user/user_prog.o \
 	kernel/persist/settings.o \
 	kernel/persist/log.o \
@@ -225,6 +226,7 @@ UEFI_C_SRCS := \
 	kernel/proc/user.c \
 	kernel/proc/elf.c \
 	kernel/proc/shm.c \
+	kernel/proc/signal.c \
 	kernel/persist/settings.c \
 	kernel/persist/log.c \
 	kernel/persist/data.c \

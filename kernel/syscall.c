@@ -837,6 +837,12 @@ static long sys_kill(struct task *task, u64 pid, u64 sig)
 	return ret;
 }
 
+static long sys_sigaction(struct task *task, u64 sig, u64 handler,
+			  u64 restorer)
+{
+	return task_sigaction(task, (u32)sig, handler, restorer);
+}
+
 static long sys_console_read(struct task *task, u64 addr, u64 length)
 {
 	char kbuf[248];
@@ -1185,6 +1191,16 @@ static void do_syscall_inner(struct pt_regs *regs)
 
 	case SYS_SHM_MAP:
 		regs->rax = shm_map((int)regs->rdi, (u32)regs->rsi);
+		return;
+
+	case SYS_SIGACTION:
+		regs->rax = (u64)sys_sigaction(task, regs->rdi, regs->rsi,
+					       regs->rdx);
+		return;
+
+	case SYS_SIGRETURN:
+		if (task_sigreturn(task, regs) < 0)
+			regs->rax = (u64)-EINVAL;
 		return;
 
 	default:

@@ -118,11 +118,13 @@ void do_interrupt(struct pt_regs *regs)
 
 	if (regs->vector < 48) {
 		do_irq(regs->vector - 32);
+		task_deliver_signal(regs);
 		return;
 	}
 
 	if (regs->vector == 0x80) {
 		do_syscall(regs);
+		task_deliver_signal(regs);
 		return;
 	}
 
@@ -130,6 +132,7 @@ void do_interrupt(struct pt_regs *regs)
 		extern void xhci_irq(void);
 
 		xhci_irq();
+		task_deliver_signal(regs);
 		return;
 	}
 

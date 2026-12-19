@@ -48,6 +48,8 @@
 #define SYS_MSYNC_FILE 30
 #define SYS_SHM_OPEN 31
 #define SYS_SHM_MAP 32
+#define SYS_SIGACTION 33
+#define SYS_SIGRETURN 34
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 
