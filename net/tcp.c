@@ -12,8 +12,8 @@
 #include <kernel/timer.h>
 #include <kernel/types.h>
 
-#define TCP_WINDOW		2048
-#define TCP_RX_MAX		2048
+#define TCP_WINDOW		16384
+#define TCP_RX_MAX		32768
 #define TCP_MSS			(NET_MTU - 40)
 #define TCP_RTO_MIN		1000
 #define TCP_MAX_RETRIES		5
@@ -399,4 +399,123 @@ int net_tcp_request_stream(u32 ip, u16 port, const void *req, u32 reqlen,
 		return -1;
 	return tcp_request(ip, port, req, reqlen, NULL, 0, callback, arg,
 			   timeout_ms);
+}
+
+/* Persistent stream connection used by TLS and interactive protocols. */
+int net_tcp_open(u32 ip, u16 port, u32 timeout_ms)
+{
+	u8 mac[ETH_ALEN];
+	u64 deadline;
+	int slot = -1;
+
+	if (!net_ready() || !net_local_ip() || !ip || !port)
+		return -1;
+	if (net_arp_resolve(ip, mac, 2000) < 0)
+		return -1;
+	for (int i = 0; i < TCP_MAX_CONNS; i++) {
+		if (tcp_conns[i].state == TCP_STATE_IDLE) {
+			slot = i;
+			break;
+		}
+	}
+	if (slot < 0)
+		return -1;
+	cur = &tcp_conns[slot];
+	memset(cur, 0, sizeof(*cur));
+	cur->rip = ip;
+	cur->rport = port;
+	cur->lport = (u16)(40000 + (u32)slot * 4000 +
+			   (get_jiffies() & 0x3ff));
+	cur->snd_nxt = 0x10000000UL + (u32)slot * 0x1000000UL;
+	cur->snd_una = cur->snd_nxt;
+	cur->state = TCP_STATE_SYN_SENT;
+	if (tcp_send_seg(ip, port, cur->lport, cur->snd_nxt, 0,
+			 TCP_SYN, NULL, 0) < 0 ||
+	    tcp_arm(cur->snd_nxt, TCP_SYN, NULL, 0) < 0) {
+		cur->state = TCP_STATE_IDLE;
+		return -1;
+	}
+	cur->snd_nxt++;
+	deadline = get_jiffies() + (timeout_ms ? timeout_ms : 3000);
+	if (tcp_wait(deadline, syn_done) != 0) {
+		cur->state = TCP_STATE_IDLE;
+		return -1;
+	}
+	return slot;
+}
+
+int net_tcp_send(int id, const void *data, u32 len)
+{
+	const u8 *p = data;
+
+	if (id < 0 || id >= TCP_MAX_CONNS)
+		return -1;
+	cur = &tcp_conns[id];
+	if (cur->state != TCP_STATE_ESTABLISHED)
+		return -1;
+	while (len) {
+		u32 chunk = len > TCP_MSS ? TCP_MSS : len;
+		u32 seq = cur->snd_nxt;
+		u64 deadline;
+
+		if (tcp_send_seg(cur->rip, cur->rport, cur->lport, seq,
+				 cur->rcv_nxt, TCP_PSH | TCP_ACK, p, chunk) < 0)
+			return -1;
+		if (tcp_arm(seq, TCP_PSH | TCP_ACK, p, chunk) < 0)
+			return -1;
+		cur->snd_nxt += chunk;
+		deadline = get_jiffies() + 5000;
+		if (tcp_wait(deadline, data_acked) != 0 ||
+		    cur->rst || cur->failed)
+			return -1;
+		p += chunk;
+		len -= chunk;
+	}
+	return 0;
+}
+
+int net_tcp_recv(int id, void *buf, u32 max, u32 timeout_ms)
+{
+	u64 deadline;
+	u32 copy;
+
+	if (id < 0 || id >= TCP_MAX_CONNS)
+		return -1;
+	cur = &tcp_conns[id];
+	if (cur->rxlen == 0 && !cur->got_fin && !cur->failed && !cur->rst) {
+		deadline = get_jiffies() + timeout_ms;
+		(void)tcp_wait(deadline, data_arrived);
+	}
+	if (cur->rxlen > 0) {
+		copy = cur->rxlen;
+		if (copy > max)
+			copy = max;
+		memcpy(buf, cur->rxbuf, copy);
+		if (copy < cur->rxlen)
+			memmove(cur->rxbuf, cur->rxbuf + copy,
+				cur->rxlen - copy);
+		cur->rxlen -= copy;
+		return (int)copy;
+	}
+	if (cur->got_fin && !cur->failed && !cur->rst)
+		return 0;
+	return -1;
+}
+
+void net_tcp_close(int id)
+{
+	u64 deadline;
+
+	if (id < 0 || id >= TCP_MAX_CONNS)
+		return;
+	cur = &tcp_conns[id];
+	if (cur->state == TCP_STATE_ESTABLISHED && !cur->rst &&
+	    !cur->failed) {
+		tcp_send_seg(cur->rip, cur->rport, cur->lport, cur->snd_nxt,
+			     cur->rcv_nxt, TCP_FIN | TCP_ACK, NULL, 0);
+		cur->snd_nxt++;
+		deadline = get_jiffies() + 300;
+		(void)tcp_wait(deadline, NULL);
+	}
+	cur->state = TCP_STATE_IDLE;
 }

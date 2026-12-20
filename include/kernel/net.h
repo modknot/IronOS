@@ -189,6 +189,10 @@ int net_tcp_request_stream(u32 ip, u16 port, const void *req, u32 reqlen,
 			   net_tcp_data_callback callback, void *arg,
 			   u32 timeout_ms);
 void tcp_input(const u8 *pkt, u32 len, u32 src, u32 dst);
+int net_tcp_open(u32 ip, u16 port, u32 timeout_ms);
+int net_tcp_send(int id, const void *data, u32 len);
+int net_tcp_recv(int id, void *buf, u32 max, u32 timeout_ms);
+void net_tcp_close(int id);
 
 /* DNS over UDP (net/dns.c). */
 int net_dns_lookup(const char *name, u32 *out_ip, u32 timeout_ms);

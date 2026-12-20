@@ -299,6 +299,8 @@ UEFI_C_SRCS := \
 	net/udp.c \
 	net/tcp.c \
 	net/ipv6.c \
+	net/tls.c \
+	net/tls-cert.c \
 	net/dns.c \
 	fs/vfs.c \
 	fs/ramfs/ramfs.c \
@@ -306,6 +308,10 @@ UEFI_C_SRCS := \
 	security/auth.c \
 	security/sha512.c \
 	security/ed25519.c \
+	security/aes-gcm.c \
+	security/x25519.c \
+	security/rsa.c \
+	security/tls-roots.c \
 	fs/persist/wal.c \
 	fs/fat/fat32.c \
 	fs/fat/fat32-io.c \

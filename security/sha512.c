@@ -42,6 +42,31 @@ void iron_sha512_init(struct iron_sha512_ctx *ctx)
 	ctx->used = 0;
 }
 
+void iron_sha384_init(struct iron_sha512_ctx *ctx)
+{
+	static const u64 initial[8] = {
+		0xcbbb9d5dc1059ed8ULL, 0x629a292a367cd507ULL,
+		0x9159015a3070dd17ULL, 0x152fecd8f70e5939ULL,
+		0x67332667ffc00b31ULL, 0x8eb44a8768581511ULL,
+		0xdb0c2e0d64f98fa7ULL, 0x47b5481dbefa4fa4ULL,
+	};
+	u32 i;
+
+	for (i = 0; i < 8; i++)
+		ctx->state[i] = initial[i];
+	ctx->length = 0;
+	ctx->used = 0;
+}
+
+void iron_sha384_final(struct iron_sha512_ctx *ctx, u8 digest[48])
+{
+	u8 full[64];
+
+	iron_sha512_final(ctx, full);
+	for (u32 i = 0; i < 48; i++)
+		digest[i] = full[i];
+}
+
 static void sha512_transform(struct iron_sha512_ctx *ctx, const u8 block[128])
 {
 	static const u64 k[80] = {

@@ -8,6 +8,7 @@
 #include <kernel/security.h>
 #include <kernel/sha256.h>
 #include <kernel/string.h>
+#include <kernel/tls.h>
 
 #include "shell.h"
 
@@ -22,6 +23,7 @@ struct fetch_url {
 	char host_header[FETCH_HOST_MAX + 8];
 	char path[FETCH_PATH_MAX + 1];
 	char filename[NAME_MAX + 1];
+	int https;
 	u32 ip;
 	u16 port;
 };
@@ -94,11 +96,21 @@ static int parse_url(const char *url, struct fetch_url *parsed)
 	size_t host_len;
 	size_t path_len;
 	size_t filename_len;
-	u16 port = 80;
+	u16 port;
+	int https = 0;
 
-	if (strncmp(url, "http://", 7) || strlen(url) >= FETCH_URL_MAX)
+	if (!strncmp(url, "http://", 7)) {
+		authority = url + 7;
+		port = 80;
+	} else if (!strncmp(url, "https://", 8)) {
+		authority = url + 8;
+		port = 443;
+		https = 1;
+	} else {
 		return -EINVAL;
-	authority = url + 7;
+	}
+	if (strlen(url) >= FETCH_URL_MAX)
+		return -EINVAL;
 	path = strchr(authority, '/');
 	if (!path)
 		return -EINVAL;
@@ -126,6 +138,7 @@ static int parse_url(const char *url, struct fetch_url *parsed)
 	if (colon && parse_port(colon + 1, authority_end, &port) < 0)
 		return -EINVAL;
 	parsed->port = port;
+	parsed->https = https;
 
 	path_len = strlen(path);
 	if (!path_len || path_len > FETCH_PATH_MAX)
@@ -154,7 +167,8 @@ static int parse_url(const char *url, struct fetch_url *parsed)
 	if (!safe_filename(parsed->filename))
 		return -EINVAL;
 
-	if (colon)
+	if (colon &&
+	    !((https && port == 443) || (!https && port == 80)))
 		snprintf(parsed->host_header, sizeof(parsed->host_header),
 			 "%s:%u", parsed->host, port);
 	else
@@ -420,6 +434,54 @@ static int http_receive(const u8 *data, u32 len, void *arg)
 	return consume_body(download, data + i, len - i);
 }
 
+static int http_transfer(const struct fetch_url *parsed, const char *request,
+			 u32 request_len, struct http_download *download)
+{
+	static u8 buf[2048];
+	int tls = parsed->https;
+	int cid = -1;
+
+	if (tls) {
+		if (tls_connect(parsed->host, parsed->ip, parsed->port, 8000) < 0)
+			return -1;
+		if (tls_write(request, request_len) < 0) {
+			tls_close();
+			return -1;
+		}
+	} else {
+		cid = net_tcp_open(parsed->ip, parsed->port, 5000);
+		if (cid < 0)
+			return -1;
+		if (net_tcp_send(cid, request, request_len) < 0) {
+			net_tcp_close(cid);
+			return -1;
+		}
+	}
+	for (u32 total = 0; total < 32u * 1024u * 1024u;) {
+		int n = tls ? tls_read(buf, sizeof(buf), 10000) :
+			      net_tcp_recv(cid, buf, sizeof(buf), 10000);
+		int rc;
+
+		if (n <= 0)
+			break;
+		total += (u32)n;
+		rc = http_receive(buf, (u32)n, download);
+		if (rc < 0)
+			break;
+		if (download->headers_done &&
+		    (download->redirect ||
+		     (download->chunked && download->chunk_state == 3) ||
+		     (download->has_content_length &&
+		      download->body_received == download->content_length)))
+			break;
+	}
+	if (tls)
+		tls_close();
+	else
+		net_tcp_close(cid);
+	return 0;
+}
+
 int pkg_fetch_to(const char *url, const char *sha256_text,
 		 const char *target)
 {
@@ -502,21 +564,22 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 			ret = -EINVAL;
 			goto failed;
 		}
-		ret = net_tcp_request_stream(parsed.ip, parsed.port, request,
-					     (u32)request_len, http_receive,
-					     &download, FETCH_TIMEOUT_MS);
+		ret = http_transfer(&parsed, request, (u32)request_len, &download);
 		if (download.headers_done && download.redirect) {
 			const char *loc = download.location;
+			const char *scheme = parsed.https ? "https" : "http";
 
 			if (attempt == 5)
 				break;
-			if (!strncmp(loc, "http://", 7))
+			if (!strncmp(loc, "http://", 7) ||
+			    !strncmp(loc, "https://", 8))
 				snprintf(next_url, sizeof(next_url), "%s", loc);
 			else if (!strncmp(loc, "//", 2))
-				snprintf(next_url, sizeof(next_url), "http:%s", loc);
+				snprintf(next_url, sizeof(next_url), "%s:%s",
+					 scheme, loc);
 			else if (loc[0] == '/')
-				snprintf(next_url, sizeof(next_url), "http://%s%s",
-					 parsed.host_header, loc);
+				snprintf(next_url, sizeof(next_url), "%s://%s%s",
+					 scheme, parsed.host_header, loc);
 			else {
 				const char *slash = strrchr(parsed.path, '/');
 				size_t dir_len = slash ?
@@ -524,7 +587,8 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 
 				if (dir_len + strlen(loc) >= FETCH_PATH_MAX)
 					break;
-				snprintf(next_url, sizeof(next_url), "http://%s%.*s%s",
+				snprintf(next_url, sizeof(next_url),
+					 "%s://%s%.*s%s", scheme,
 					 parsed.host_header, (int)dir_len,
 					 parsed.path, loc);
 			}
