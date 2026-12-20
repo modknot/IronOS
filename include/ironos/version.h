@@ -2,6 +2,6 @@
 #ifndef _IRONOS_VERSION_H
 #define _IRONOS_VERSION_H
 
-#define IRONOS_VERSION "0.2.0"
+#define IRONOS_VERSION "2.5.0"
 
 #endif /* _IRONOS_VERSION_H */
