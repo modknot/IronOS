@@ -4,7 +4,7 @@
  * endpoint polling only.
  */
 
-#include <kernel/gui.h>
+#include <kernel/input.h>
 #include <kernel/keyboard.h>
 #include <kernel/printk.h>
 #include <kernel/types.h>
@@ -198,7 +198,7 @@ static void mouse_parse(u8 *r)
 	s8 dx = (s8)r[1];
 	s8 dy = (s8)r[2];
 
-	gui_mouse_event(dx, dy, r[0]);
+	input_mouse_push(dx, dy, r[0]);
 }
 
 int xhci_init_mouse(u32 port, u8 speed)

@@ -206,10 +206,6 @@ void ip_input(const u8 *frame, u32 len)
 	if (len < ETH_HDR_LEN + sizeof(struct ip_hdr))
 		return;
 
-	printk("ip: input len=%u vihl=%x total=%u proto=%u\n",
-	       (unsigned int)len, (unsigned int)ip->version_ihl,
-	       (unsigned int)net_ntohs(ip->total_len), (unsigned int)ip->proto);
-
 	if ((ip->version_ihl & 0xf0) != 0x40)
 		return;
 	if (ip->ttl == 0 || ip->src == 0 ||

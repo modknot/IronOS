@@ -4,10 +4,13 @@
 #include <kernel/block.h>
 #include <kernel/boottime.h>
 #include <kernel/console.h>
+#include <kernel/display.h>
+#include <kernel/input.h>
+#include <kernel/initramfs.h>
+#include <kernel/proc.h>
+#include <kernel/tty.h>
 #include <kernel/fat32.h>
 #include <kernel/ext2.h>
-#include <kernel/gfx.h>
-#include <kernel/gui.h>
 #include <kernel/hda.h>
 #include <kernel/mm.h>
 #include <kernel/net.h>
@@ -17,7 +20,6 @@
 #include <kernel/printk.h>
 #include <kernel/sched.h>
 #include <kernel/security.h>
-#include <kernel/shell.h>
 #include <kernel/smp.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
@@ -35,7 +37,6 @@ void ps2_mouse_init(void);
 void usb_probe(void);
 int xhci_init(void);
 void xhci_irq_setup(void);
-void shell_init(void);
 
 extern int rust_alloc_selftest(void);
 extern size_t rust_sysinfo(char *buf, size_t len);
@@ -104,26 +105,33 @@ void uefi_kernel_main(void)
 
 	sched_init();
 	security_init();
-	shell_init();
-	boot_stage("sched-shell");
+	tty_init();
+	input_init();
+	display_init((u64)(uintptr_t)fb_ptr, fb_width, fb_height,
+		      fb_stride, fb_fmt);
+	if (initramfs_seed() < 0)
+		panic("initramfs seed failed");
+	boot_stage("sched-initramfs");
 
-	if (gfx_init((u64)(uintptr_t)fb_ptr, fb_width, fb_height,
-		     fb_stride, fb_fmt) < 0)
-		panic("gfx init failed");
-	gui_init();
-	gui_settings_load();
-	persist_log_write("desktop initialised, settings from disk");
+	/* The desktop owns the framebuffer from here on; kernel messages still
+	 * land in the VT ring and UART for the terminal panel and logs. */
+	console_detach_fb();
+	{
+		char *argv[] = { "/bin/init.apc", 0 };
+		int ret = user_exec("/bin/init.apc", 1, argv);
+
+		if (ret < 0)
+			panic("cannot start /bin/init.apc: %d", ret);
+	}
+	persist_log_write("userland init started");
 	persist_boot_mark();
-	boot_stage("desktop");
-	printk("boot: desktop ready at %llu ms\n",
+	boot_stage("userspace");
+	printk("boot: userspace started at %llu ms\n",
 	       (unsigned long long)boot_elapsed_ms());
 
 	sti();
-#ifdef IRONOS_CI_AUTOTERM
-	/* CI builds only: keys reach the shell without a click. */
-	gui_launch_app(0);
-#endif
-	gui_run();
+	for (;;) {
+		tty_poll_idle();
+		__asm__ volatile("hlt");
+	}
 }
-
-

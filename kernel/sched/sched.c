@@ -33,6 +33,14 @@ u64 sched_current_cr3;
 
 static struct task main_task;
 static struct task *current = &main_task;
+
+static u64 sched_read_cr3(void)
+{
+	u64 cr3;
+
+	__asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
+	return cr3;
+}
 static struct task *ready_head;
 static struct task *ready_tail;
 static struct task *all_head;
@@ -136,6 +144,8 @@ static struct task *task_alloc(const char *name)
 
 	memset(t, 0, sizeof(*t));
 	t->stack_slot = i;
+	t->ctx_cr3 = kernel_cr3_save ? kernel_cr3_save :
+		     kernel_pagetable_cr3();
 	t->io_buf = task_io_buf[i];
 	stack = (u64)(uintptr_t)task_stack_pool[i];
 
@@ -247,6 +257,7 @@ void sched_init(void)
 	all_head = &main_task;
 	current = &main_task;
 	kernel_cr3_save = kernel_pagetable_cr3();
+	main_task.ctx_cr3 = kernel_cr3_save;
 	sched_current_cr3 = 0;
 
 	printk("sched: round-robin scheduler up (%u ms slice)\n",
@@ -396,16 +407,15 @@ void schedule(void)
 
 	next->state = TASK_RUNNING;
 	next->ticks = TASK_SLICE_TICKS;
+	prev->ctx_cr3 = sched_read_cr3();
 	current = next;
 	sched_current_cr3 = next->cr3;
 	need_resched = 0;
 
-	if (next->flags & TASK_FLAG_USER) {
+	if (next->flags & TASK_FLAG_USER)
 		tss_set_rsp0(next->kstack_top);
-		write_cr3(next->cr3);
-	} else if (kernel_cr3_save) {
-		write_cr3(kernel_cr3_save);
-	}
+	if (next->ctx_cr3)
+		write_cr3(next->ctx_cr3);
 
 	switch_to(&prev->kernel_rsp, next->kernel_rsp);
 

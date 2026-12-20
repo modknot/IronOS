@@ -35,6 +35,7 @@
 #define ENOSYS		38
 #define ENOTEMPTY	39
 #define ENOTSUP		95
+#define ETIMEDOUT	110
 
 const char *strerror(int err);
 

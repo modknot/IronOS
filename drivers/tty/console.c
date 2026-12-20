@@ -62,6 +62,12 @@ void console_register_fb(void (*putc_fn)(char), void (*clear_fn)(void))
 	console_fb_clear = clear_fn;
 }
 
+void console_detach_fb(void)
+{
+	console_fb_putc = 0;
+	console_fb_clear = 0;
+}
+
 void console_register_dirty(void (*fn)(void))
 {
 	console_dirty = fn;

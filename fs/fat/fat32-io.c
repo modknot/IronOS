@@ -58,18 +58,32 @@ int fat32_fat_set(u32 cluster, u32 value)
 	return 0;
 }
 
+static u32 fat32_alloc_hint = 2;
+
 u32 fat32_alloc_cluster(void)
 {
-	u32 c;
+	u32 total = fat32_info.total_clusters;
+	u32 start;
+	u32 i;
 
-	for (c = 2; c < fat32_info.total_clusters + 2; c++) {
+	if (total < 1)
+		return 0;
+	if (fat32_alloc_hint < 2 || fat32_alloc_hint >= total + 2)
+		fat32_alloc_hint = 2;
+	start = fat32_alloc_hint;
+
+	for (i = 0; i < total; i++) {
+		u32 c = start + i;
+
+		if (c >= total + 2)
+			c -= total;
 		if (fat32_fat_get(c) != 0)
 			continue;
 
 		/* Reserve the cluster before the chain is linked. */
 		if (fat32_fat_set(c, FAT_EOC) < 0)
 			return 0;
-
+		fat32_alloc_hint = c + 1 < total + 2 ? c + 1 : 2;
 		return c;
 	}
 
@@ -85,6 +99,8 @@ void fat32_free_chain(u32 cluster)
 			break;
 		if (fat32_fat_set(cluster, 0) < 0)
 			break;
+		if (cluster < fat32_alloc_hint)
+			fat32_alloc_hint = cluster;
 		cluster = next;
 	}
 }

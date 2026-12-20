@@ -3,12 +3,10 @@
 #include <asm/irq.h>
 #include <asm/ptrace.h>
 #include <kernel/printk.h>
-#include <kernel/gfx.h>
 #include <kernel/sched.h>
 #include <kernel/syscall.h>
 #include <kernel/types.h>
 
-extern void wallpaper_debug_state(void);
 extern u64 kernel_image_start;
 extern u64 kernel_image_end;
 
@@ -101,9 +99,6 @@ static void do_exception(struct pt_regs *regs)
 				       (unsigned long long)(v - kernel_image_start));
 		}
 	}
-	printk("gfx w=%u h=%u\n", gfx_width(), gfx_height());
-	wallpaper_debug_state();
-
 	panic("unhandled exception %llu", (unsigned long long)regs->vector);
 }
 

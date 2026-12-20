@@ -1,14 +1,15 @@
 # IronOS
 
-A 64-bit operating system in C and Rust. It boots on bare metal and under
-UEFI, gets into long mode, brings up interrupts and a timer, manages physical
-memory and a small heap, mounts FAT32 read-write and NTFS read-only, drives
-xHCI, AHCI, Intel HDA and two network adapters, and puts a graphical desktop
-on top with a shell inside it.
+A 64-bit operating system in C and Rust. It boots under UEFI, gets into long
+mode, brings up interrupts and a timer, manages physical memory and a small
+heap, mounts FAT32 read-write, NTFS and ext2, drives xHCI, AHCI, USB storage,
+Intel HDA and two network adapters, and runs a ring-3 init, shell, package
+manager and graphical desktop from an embedded initramfs.
 
-The code here does not link against another kernel. The boot path, the
-memory management, the scheduler, the file systems and the shell are all in
-this tree.
+The code here does not link against another kernel. The boot path, memory
+management, scheduler, file systems, network stack and drivers are all in
+this tree; user programs use the syscall ABI in
+[`include/ironos/syscall.h`](include/ironos/syscall.h).
 
 
 ## Requirements
@@ -23,46 +24,29 @@ rustup target add x86_64-unknown-none
 
 For the UEFI build you also need `x86_64-unknown-uefi`.
 
-## Build and run (Multiboot / BIOS)
+## Build and run
 
-This target links, but the image does not boot: QEMU exits within a second
-with nothing on COM1. Use the UEFI build below.
+The UEFI target is the only build target.
 
 ```
-make
+make uefi
 ```
+
+`make uefi` first runs `scripts/ci-apps.sh`, which builds the ring-3 runtime,
+`init.apc`, `sh.apc`, `desktop.apc` and the bundled `edit.apc`, `files.apc`,
+`procs.apc` plus `ironos-apps-1.0.mexi`. `assets/initramfs/initramfs.S`
+embeds `init.apc`, `sh.apc` and `desktop.apc` into the kernel image.
 
 On Windows the Makefile uses `zig` from `PATH`; point `ZIG` at your own
 copy if it lives somewhere else:
 
 ```
-mingw32-make ZIG=<path-to-zig.exe>
-```
-
-Every C file is compiled freestanding with `-mno-red-zone -mno-sse`, and the
-Rust crate is built for the bare-metal target and linked into the same ELF
-image.
-
-```
-make iso
-make run
-```
-
-Or hand it to QEMU yourself:
-
-```
-qemu-system-x86_64 -cdrom build/ironos.iso -display none -serial stdio -no-reboot
-```
-
-Kernel output goes to both the VGA text console and COM1. With
-`-display none -serial stdio` the shell is usable straight from your
-terminal.
-
-## UEFI build
-
-```
 mingw32-make ZIG=<path-to-zig.exe> uefi
 ```
+
+Every C file is compiled freestanding with `-fno-stack-protector
+-mno-red-zone`, and the Rust crate is built for `x86_64-unknown-uefi` and
+linked into the same PE image.
 
 Output is `build/uefi/BOOTX64.EFI` (kernel), `build/uefi/BOOTMGR.EFI`
 (A/B boot manager) and `build/uefi/SETUP.EFI` (disk installer). The kernel is
@@ -75,9 +59,13 @@ qemu-system-x86_64 -machine q35 -m 256M \
   -serial stdio -no-reboot
 ```
 
-One PE image holds the firmware entry point and the kernel: memory
-management, slab, descriptor tables, interrupts and the shell. The firmware
-loads it and starts it; after that IronOS has the machine.
+One PE image holds the firmware entry point, the kernel and the embedded
+initramfs. The kernel contains memory management, slab, descriptor tables,
+interrupts, drivers, file systems, network stack and syscall dispatch; it has
+no built-in shell, command table, package database, font rasterizer or
+desktop. After `ExitBootServices` and kernel initialisation it unpacks the
+initramfs, starts `/bin/init.apc` as pid 1, then idles in `tty_poll_idle()`
+and `hlt`. `init.apc` starts `/bin/desktop.apc` and `/bin/sh.apc`.
 
 The entry code takes the GOP framebuffer and paints an early console with
 its own 8x16 bitmap font, so nothing is printed through firmware. It reads
@@ -91,17 +79,18 @@ The Rust crate is built for `x86_64-unknown-uefi` and linked into the same
 PE, so the page allocator, slab, global allocator, growable string and
 sysinfo formatting all run there too.
 
-The memory-management implementation is Rust: boot-region parsing for
-Multiboot and UEFI, physical page allocation, slab and page-backed heap
+The memory-management implementation is Rust: boot-region parsing for the
+UEFI memory map, physical page allocation, slab and page-backed heap
 allocation, the global allocator, and kernel/process page tables. C and
 assembly retain the firmware and boot entry points and call the Rust routines
 through the existing C ABI. Physical allocations stay within the 64 GiB
 identity-mapped RAM window; high MMIO ranges are mapped separately.
 
-Nothing in the kernel is 32-bit. Pointers, `unsigned long`, page frame
-numbers and allocator statistics are all eight bytes. The page bitmap is
-sized from the usable memory map, which is why a 6 GiB guest reports
-`total memory: 6093 MiB` and `Pages: 2097152` in `free`.
+Pointers are eight bytes. In the `x86_64-uefi` target `long` is 32 bits, so
+kernel service paths that return addresses or 64-bit values to ring 3 use
+`u64`/`s64`. The page bitmap is sized from the usable memory map, which is
+why a 6 GiB guest reports `total memory: 6093 MiB` and `Pages: 2097152` in
+`free`.
 
 ## Installing and running software
 
@@ -179,19 +168,19 @@ pkg repo update
 pkg repo remove 1
 ```
 
-Packages can also be fetched over HTTP by providing the SHA-256 digest through an
-independent trusted channel:
+Packages can also be fetched over HTTP or HTTPS by providing the SHA-256
+digest through an independent trusted channel:
 
 ```
-pkg fetch http://mirror.example/demo.mexi <trusted-sha256>
+pkg fetch https://mirror.example/demo.mexi <trusted-sha256>
 pkg install /iron/work/demo.mexi
 ```
 
-The fetcher accepts only HTTP 200 responses with `Content-Length` (no
-redirects, compression, or chunked transfer), streams to `/iron/work`, and
-removes partial files or hash mismatches. It does not implement TLS; the
-provided digest must not come from the same untrusted HTTP response. Download
-and installation are separate commands, and fetching never executes a package.
+The fetcher follows HTTP redirects, decodes chunked transfer encoding, and
+uses the user-side TLS stack in `user/lib/tls.c` for HTTPS. It streams to
+`/iron/work` and removes partial files or hash mismatches. The provided
+digest must not come from the same untrusted response. Download and
+installation are separate commands, and fetching never executes a package.
 
 Applications (`.apc`) must be x86-64 ELF64 `ET_DYN` images built for the IronOS
 syscall ABI in [`include/ironos/syscall.h`](include/ironos/syscall.h). Syscalls
@@ -203,7 +192,12 @@ is `IRONOS_SYS_EXIT` (0, exit code in `rdi`), `WRITE` (1), `GETPID` (2),
 `UNLINK` (12), `MKDIR` (13), `STAT` (14), `READDIR` (15), `SPAWN` (16),
 `CHDIR` (17), `GETCWD` (18), `RENAME` (19), `WAIT` (20), `REDIRECT` (21),
 `RMDIR` (22), `PIPE` (23), `DUP2` (24), `MMAP` (25), `PROCS` (26), `KILL` (27)
-and `CONSOLE_READ` (28). Calls 4-28 return a negative errno number on failure;
+and `CONSOLE_READ` (28). Calls 29-69 cover file-backed mapping, shared memory,
+signal handlers and `sigreturn`, TTY/input/display services, authentication
+and credentials, power, sysinfo, network and HDA command bridges, `SYSCTL`,
+desktop services and `TRYWAIT`; the exact numbers are in
+[`include/ironos/syscall.h`](include/ironos/syscall.h). Calls 4-69 return a
+negative errno number on failure;
 `FILE_*` handles are per-task and at most sixteen can be open, and file data
 crosses the syscall boundary in 4096-byte chunks. Path arguments may be
 relative to the task's cwd (`.`, `..` and repeated slashes are normalised).
@@ -215,8 +209,9 @@ file, and `REDIRECT(NULL, 0)` restores the console. `FILE_SEEK` accepts
 index; `SPAWN` copies the path and up to 16 argv strings into kernel memory
 and starts the program through the ELF loader. `RENAME` and `RMDIR` dispatch
 through VFS ops and work on ramfs, ext2 and FAT32. `MEM_ALLOC` and `MMAP`
-share one 64-page user heap above the stack; `MMAP` maps anonymous private
-pages on demand and the process releases them on exit. `PIPE` returns a connected read/write pair with a
+share one user heap above the stack; `MMAP` maps anonymous private pages on
+demand and the process releases them on exit. The initial user stack is 16
+pages (64 KiB). `PIPE` returns a connected read/write pair with a
 1024-byte ring buffer; reads and writes block while full or empty, and a
 closed writer gives EOF or `EPIPE`. `DUP2` duplicates a handle over another
 number, while `PROCS` fills an array of `struct ironos_proc_info` and `KILL`
@@ -252,9 +247,13 @@ remaining words as argv[0..]. ELF files are no longer rejected based on a fixed
 byte size; available memory, mapped-page capacity, and supported ELF features
 still constrain executable loading.
 
-`user/runtime/ironos_rt.c` wraps the syscalls for freestanding ring-3 programs,
-and `user/apps/` holds three bundled applications. `scripts/ci-apps.sh` builds
-them with `zig cc`/`ld.lld` and packs `ironos-apps-1.0.mexi`:
+`user/runtime/ironos_rt.c` wraps the syscalls for freestanding ring-3
+programs. `user/init/init.c`, `user/shell/*` and `user/desktop/*` build
+`init.apc`, `sh.apc` and `desktop.apc`; `user/lib/` holds the user-side
+package database, MEXI reader/writer, settings, log, data and TLS/crypto
+helpers. `user/apps/` holds three bundled applications, and
+`scripts/ci-apps.sh` builds them with `zig cc`/`ld.lld` and packs
+`ironos-apps-1.0.mexi`:
 
 - `edit.apc <file>`: line editor with `p`, `a`, `i`, `r`, `d`, `w`, `q`/`q!`.
 - `files.apc [path]`: directory browser and file commands `ls`, `cd`, `pwd`,
@@ -275,13 +274,10 @@ hidden until the foreground job exits and redraws it afterwards.
 ext2/ramfs/auth/pkgdb) and then builds and boots the image on every push. It
 needs no local QEMU, EDK2 firmware or toolchain:
 
-- **uefi** — `make uefi` and `scripts/ci-apps.sh`, uploads `BOOTX64.EFI`,
-  `SETUP.EFI`, `edit.apc`, `files.apc`, `procs.apc` and
-  `ironos-apps-1.0.mexi`, then rebuilds with `-DIRONOS_CI_AUTOTERM` (terminal
-  opens on boot), boots the staged ESP under OVMF, captures a screenshot,
-  injects every shifted symbol and the numeric keypad through the QEMU
-  monitor, and requires the exact echo on COM1. Any panic/#PF/#GP fails the
-  run.
+- **uefi** — `make uefi` (which invokes `scripts/ci-apps.sh`) builds and
+  uploads `BOOTX64.EFI`, `BOOTMGR.EFI`, `SETUP.EFI`, `init.apc`, `sh.apc`,
+  `desktop.apc`, `edit.apc`, `files.apc`, `procs.apc` and
+  `ironos-apps-1.0.mexi`.
 - **iso** — builds `IronOS.iso` whose EFI boot file is `SETUP.EFI`, boots it
   under OVMF with a blank disk, confirms the install over the QEMU monitor,
   then boots the installed disk alone and requires `/iron` and `/disk` to
@@ -307,6 +303,12 @@ needs no local QEMU, EDK2 firmware or toolchain:
 - **power loss** — runs `tests/crash_writer.c` in QEMU, SIGKILLs the VM while
   it writes ext2 (WAL) and FAT32, reboots three times and requires clean FAT32
   self-tests plus at least one non-zero WAL rollback.
+- **smoke** — after the install/repo/crash tests, the workflow runs
+  `make clean; make uefi UEFI_EXTRA_CFLAGS=-DIRONOS_CI_AUTOTERM` so the
+  terminal opens on boot, then runs `scripts/ci-smoke.sh`: it boots the staged
+  ESP under OVMF, captures a screenshot, injects shifted symbols and keypad
+  input through the QEMU monitor, and requires the exact echo on COM1. Any
+  panic/#PF/#GP fails the run.
 - **publish-iso** — every push to `main` publishes `IronOS.iso`,
   `IronOS-bundle-<version>.zip` and `ironos-apps-1.0.mexi` as Release
   `v<version>`, taking the version from `include/ironos/version.h` and
@@ -559,33 +561,36 @@ with the GDT limit and raises #GP on `ltr` when the table ends exactly on
 the TSS descriptor.
 
 The syscall gate is vector 0x80, a DPL 3 interrupt gate pointing at
-`isr80`. `kernel/syscall.c` switches on `rax`: 0 exits, 1 writes a user
-buffer through `printk` after a range check, 2 returns the pid, 3 sleeps,
-4 reads the RTC, 5 returns uptime milliseconds, 6 allocates from the per-process
-heap, and 7-10 operate on per-task file handles.
+`isr80`. `kernel/syscall.c` dispatches calls 0-69 from
+[`include/ironos/syscall.h`](include/ironos/syscall.h): process and file
+calls, pipes, mmap, shared memory, signals, TTY/input/display services,
+authentication and credentials, power, sysinfo, network and HDA command
+bridges, desktop services and scheduler helpers.
 
 `kernel/proc/elf.c` builds an address space with `rust_vmm_create`,
 identity maps the low 1 GiB in 2 MiB pages for the kernel, loads the `.apc` and
-its `/iron/libs` dependencies, maps the user stack and builds the `IRONSTAR`
-startup block and argv strings on it, then hands the whole thing to
-`task_create_user()`. `task_start` sets `TSS.rsp0` from the task's kernel stack
-and enters ring 3 through `user_enter_task()`, which clears every register
-except `rdi` (the startup block pointer) before `iretq`.
-`kernel/proc/user.c` does the older single-page in-kernel program path.
-`user/user_prog.S` does three `int 0x80` writes and exits.
+its `/iron/libs` dependencies, maps the 16-page user stack and builds the
+`IRONSTAR` startup block and argv strings on it, then hands the whole thing to
+`task_create_user()`. `task_start` sets `TSS.rsp0` from the task's kernel
+stack and enters ring 3 through `user_enter_task()`, which clears every
+register except `rdi` (the startup block pointer) before `iretq`.
 
-`isr_common` still saves the incoming CR3 and switches to the kernel table
-for exceptions and IRQs, because xHCI and AHCI MMIO live far above the
+`isr_common` saves the incoming CR3 and switches to the kernel table for
+exceptions and IRQs, because xHCI, AHCI, HDA and network MMIO live above the
 1 GiB identity range of a user table. The syscall gate is exempt and keeps
-the user table so `write` can read user buffers, and `iretq` restores
-whichever CR3 was saved. Leaving ring 3 is no longer a return path at all:
+the user table so buffers passed by ring 3 can be read. Service calls that
+reach VFS/AHCI, authentication, network, HDA or sysinfo code switch to the
+kernel CR3 around the kernel-side work; network wait loops enable interrupts
+around the kernel call so jiffies advance. `struct task.ctx_cr3` records the
+active CR3 when a task is switched out, so a timer IRQ preempting inside one
+of those kernel service calls restores the right table on resume.
 `SYS_EXIT` marks the task dead and the next `schedule()` reaps it, address
 space included.
 
 ## Desktop
 
-The UEFI build starts a graphical desktop instead of a text console. It
-opens empty. Six icons sit in the left column — Terminal, Files, System,
+`init.apc` starts `/bin/desktop.apc` as pid 2 and `/bin/sh.apc` as pid 3.
+The desktop opens with no windows. Six icons sit in the left column — Terminal, Files, System,
 Clock, Network, Settings — and the same six are pinned to the task bar.
 Click an icon; drag by the title bar; the caption close button hides the
 window; the bar or icon brings it back. Keys only reach the shell while the
@@ -611,6 +616,9 @@ A 24-bit `/disk/WALL.BMP` up to 1920x1200 is used when present; otherwise a
 resolution-native gradient is generated. Theme and wallpaper changes
 rebuild it.
 
+The compositor, font rasterizer, window manager, panels and shell are all
+ring-3 code in `desktop.apc` and `sh.apc`; the kernel only exposes the
+framebuffer mapping, input events and display information through syscalls.
 The compositor repaints at 125 Hz (8 ms gate). Native-size wallpaper is copied
 with `gfx_blit_fast()`; scaled paths use 16.16 fixed-point steps instead of two
 integer divisions per pixel, and scanout uses row `memcpy` rather than a
@@ -645,7 +653,8 @@ this configuration with `TEST.TXT` and `WALL.BMP` on the FAT32 image.
 
 ## Shell
 
-`help` lists everything. The ones worth knowing:
+The shell is the ring-3 program `/bin/sh.apc`; `help` lists every command.
+The ones worth knowing:
 
 ```
 ls    cd     cat    echo >   stat   free   uptime
@@ -659,26 +668,32 @@ Paths, directories, `..` and redirection all go through the VFS.
 ## Layout
 
 ```
-arch/x86/        boot stub, descriptor tables, TSS, interrupt entry, PIC
-kernel/          printk, panic, timer, syscall
-kernel/shell/    line editor; shell-cmds/fs/net/util command tables
-kernel/proc/     user address space and the ring 3 transition
-kernel/gfx/      framebuffer back buffer, draw/blend/blur primitives
-kernel/font/     TTF parser, fixed-point rasterizer, roles and type ramp
-kernel/gui/      core/wm/anim/material/input/draw, taskbar, menu, cursor, panels
-mm/              boot memory map (allocators live in Rust)
-fs/              VFS and ramfs; FAT32 and NTFS split by layer
-drivers/         VGA console, 16550 UART, PS/2 keyboard and mouse, RTC
-drivers/audio/   HDA controller/io/verb/codec/stream/pcm
-drivers/net/     virtio-net and RTL8168 front end/pci/ring
-net/             net core, ARP, DHCP, IPv4/ICMP, fragments, routes, UDP, TCP, DNS
-drivers/usb/     xHCI core, rings, HID keyboard and mouse, IRQ
-drivers/block/   AHCI host and command layer, partition scanner
-user/            ring 3 runtime, demo program and bundled .apc applications
+arch/x86/        UEFI entry, descriptor tables, TSS, interrupt entry, SMP, PIC
+kernel/          printk, panic, timer, syscall dispatch, initramfs unpack
+kernel/input.c   input event queue and TTY line discipline bridge
+kernel/display.c framebuffer mapping and display info for ring 3
+kernel/sched/    preemptive round-robin scheduler
+kernel/proc/     user address space, ELF loader, shared memory, signals
+kernel/authsys.c authentication and credential syscall bridge
+kernel/net_svc.c network syscall bridge
+kernel/sysinfo.c sysinfo formatting for the userland system panel
+drivers/tty/     TTY layer, framebuffer console and job control hooks
+drivers/         serial, RTC, PS/2 keyboard/mouse, xHCI, AHCI, HDA, virtio-net, RTL8168
+fs/              VFS and ramfs; FAT32, NTFS and ext2 split by layer
+net/             net core, ARP, DHCP, IPv4/IPv6, fragments, routes, UDP, TCP, DNS
+security/        authentication core
+user/runtime/    syscall wrappers for ring-3 programs
+user/compat/     kernel headers and ABI shims used by user builds
+user/init/       /bin/init.apc launcher
+user/shell/      /bin/sh.apc commands, package manager, repository, fetch
+user/desktop/    /bin/desktop.apc compositor, windows, panels, fonts, wallpaper
+user/lib/        user-side pkgdb, mexi, settings, log, data, TLS/crypto helpers
+user/apps/       edit.apc, files.apc, procs.apc
+assets/initramfs/ assembles the embedded init/sh/desktop .apc payload
 lib/             freestanding string and formatting
 rust/kernel/     page and slab allocator, VMM, global allocator, string
-include/         public kernel headers
-scripts/         helper scripts
+include/         kernel and syscall ABI headers
+scripts/         CI and build helper scripts
 ```
 
 ## Implementation notes

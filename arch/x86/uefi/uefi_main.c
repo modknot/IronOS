@@ -11,8 +11,6 @@
 #include <kernel/block.h>
 #include <kernel/console.h>
 #include <kernel/fat32.h>
-#include <kernel/gfx.h>
-#include <kernel/gui.h>
 #include <kernel/hda.h>
 #include <kernel/mm.h>
 #include <kernel/net.h>
@@ -20,7 +18,6 @@
 #include <kernel/partition.h>
 #include <kernel/printk.h>
 #include <kernel/sched.h>
-#include <kernel/shell.h>
 #include <kernel/types.h>
 #include <kernel/vmm.h>
 #include <ironos/version.h>
@@ -34,8 +31,6 @@ void ps2_mouse_init(void);
 void usb_probe(void);
 int xhci_init(void);
 void xhci_irq_setup(void);
-void shell_init(void);
-void shell_run(void);
 
 extern int rust_alloc_selftest(void);
 extern size_t rust_sysinfo(char *buf, size_t len);

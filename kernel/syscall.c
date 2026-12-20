@@ -1,3 +1,5 @@
+#include <kernel/mm.h>
+#include <kernel/net.h>
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * Dispatcher. Runs on the task's kernel stack with the user table still
@@ -10,15 +12,22 @@
 #include <kernel/errno.h>
 #include <kernel/fs.h>
 #include <kernel/pipe.h>
+#include <kernel/authsys.h>
+#include <kernel/console.h>
+#include <kernel/display.h>
+#include <kernel/hda.h>
+#include <kernel/input.h>
+#include <kernel/net_svc.h>
 #include <kernel/printk.h>
-#include <kernel/shell.h>
 #include <kernel/proc.h>
 #include <kernel/rtc.h>
 #include <kernel/sched.h>
 #include <kernel/security.h>
 #include <kernel/string.h>
 #include <kernel/syscall.h>
+#include <kernel/sysinfo.h>
 #include <kernel/timer.h>
+#include <kernel/tty.h>
 #include <kernel/types.h>
 
 #define USER_IO_MAX 4096
@@ -46,6 +55,7 @@ struct user_stat_block {
 	u32 gid;
 	u32 reserved;
 	u64 ino;
+	char label[64];
 };
 
 struct user_proc_block {
@@ -56,8 +66,10 @@ struct user_proc_block {
 	char name[TASK_NAME_LEN];
 };
 
-_Static_assert(sizeof(struct user_stat_block) == 32,
+_Static_assert(sizeof(struct user_stat_block) == 96,
 	       "stat layout must match include/ironos/syscall.h");
+_Static_assert(sizeof(struct ironos_cred) == sizeof(struct security_cred),
+	       "cred layout must match include/ironos/syscall.h");
 _Static_assert(sizeof(struct user_proc_block) == 32,
 	       "proc layout must match include/ironos/syscall.h");
 
@@ -530,6 +542,7 @@ static long sys_stat(struct task *task, u64 addr, u64 out_addr)
 	block.uid = inode->uid;
 	block.gid = inode->gid;
 	block.ino = inode->ino;
+	strncpy(block.label, inode->label, sizeof(block.label) - 1);
 	memcpy((void *)(uintptr_t)out_addr, &block, sizeof(block));
 	return 0;
 }
@@ -857,13 +870,20 @@ static long sys_console_read(struct task *task, u64 addr, u64 length)
 	if (length > sizeof(kbuf))
 		length = sizeof(kbuf);
 	for (;;) {
+		u32 fg;
+
 		if (task->flags & TASK_FLAG_SIGNALED)
 			return -EINTR;
-		n = shell_fg_read(task->pid, kbuf, (size_t)length);
+		fg = tty_get_fg();
+		if (!fg) {
+			tty_set_fg(task->pid);
+			fg = task->pid;
+		}
+		if (fg != task->pid)
+			return -EPERM;
+		n = tty_poll_raw(kbuf, (size_t)length);
 		if (n > 0)
 			break;
-		if (n < 0)
-			return -EPERM;
 		task_sleep_ms(5);
 	}
 	copy = (size_t)n;
@@ -873,6 +893,772 @@ static long sys_console_read(struct task *task, u64 addr, u64 length)
 		return -EFAULT;
 	memcpy((void *)(uintptr_t)addr, kbuf, copy);
 	return (long)copy;
+}
+
+static long sys_console_poll(struct task *task, u64 addr, u64 length)
+{
+	char kbuf[248];
+	u64 cr3 = read_cr3();
+	int n;
+
+	(void)task;
+	if (!length)
+		return 0;
+	if (!user_range_mapped(cr3, addr, 1))
+		return -EFAULT;
+	if (length > sizeof(kbuf))
+		length = sizeof(kbuf);
+	n = tty_poll_raw(kbuf, (size_t)length);
+	if (n <= 0)
+		return n;
+	if (!user_range_mapped(cr3, addr, (u64)n))
+		return -EFAULT;
+	memcpy((void *)(uintptr_t)addr, kbuf, (size_t)n);
+	return (long)n;
+}
+
+static long sys_trywait(u64 pid, u64 code_addr)
+{
+	u32 code = 0;
+	u64 cr3 = read_cr3();
+	long r = task_try_wait_child((u32)pid, &code);
+
+	if (r > 0 && code_addr) {
+		if (!user_range_mapped(cr3, code_addr, sizeof(code)))
+			return -EFAULT;
+		memcpy((void *)(uintptr_t)code_addr, &code, sizeof(code));
+	}
+	return r;
+}
+
+static long sys_tty_set_fg(u64 pid)
+{
+	tty_set_fg((u32)pid);
+	return 0;
+}
+
+static long sys_tty_set_login(u64 addr)
+{
+	char name[64];
+
+	if (!addr) {
+		tty_set_login(NULL);
+		return 0;
+	}
+	if (copy_user_path(addr, name, sizeof(name)) < 0)
+		return -EFAULT;
+	tty_set_login(name);
+	return 0;
+}
+
+static long sys_tty_feed(u64 c)
+{
+	tty_input_char((int)c);
+	return 0;
+}
+
+static long sys_tty_enable(u64 enabled)
+{
+	tty_set_enabled((int)enabled);
+	return 0;
+}
+
+static long sys_input_poll(u64 addr, u64 max)
+{
+	struct ironos_input_event events[64];
+	u64 cr3 = read_cr3();
+	int n;
+
+	if (max > ARRAY_SIZE(events))
+		max = ARRAY_SIZE(events);
+	if (max && !user_range_mapped(cr3, addr,
+				      max * sizeof(struct ironos_input_event)))
+		return -EFAULT;
+	n = input_poll(events, (size_t)max);
+	if (n > 0)
+		memcpy((void *)(uintptr_t)addr, events,
+		       (size_t)n * sizeof(struct ironos_input_event));
+	return n;
+}
+
+static long sys_display_info(u64 addr)
+{
+	struct ironos_display info;
+	u64 cr3 = read_cr3();
+
+	if (!user_range_mapped(cr3, addr, sizeof(info)))
+		return -EFAULT;
+	if (display_info(&info) < 0)
+		return -ENODEV;
+	memcpy((void *)(uintptr_t)addr, &info, sizeof(info));
+	return 0;
+}
+
+static s64 sys_display_map(void)
+{
+	void *map = display_map_user();
+
+	if ((s64)(uintptr_t)map < 0)
+		return -ENODEV;
+	return (s64)(uintptr_t)map;
+}
+
+static long sys_auth_status(void)
+{
+	u64 cr3 = read_cr3();
+	long ret;
+
+	write_cr3(kernel_cr3_save);
+	ret = authsys_status();
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_auth_root_setup(u64 pw_addr)
+{
+	char pw[128];
+	u64 cr3 = read_cr3();
+	long ret;
+
+	if (copy_user_path(pw_addr, pw, sizeof(pw)) < 0)
+		return -EFAULT;
+	write_cr3(kernel_cr3_save);
+	ret = authsys_root_setup(pw);
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_auth_login(u64 name_addr, u64 pw_addr)
+{
+	char name[64];
+	char pw[128];
+	u64 cr3 = read_cr3();
+	long ret;
+
+	if (copy_user_path(name_addr, name, sizeof(name)) < 0 ||
+	    copy_user_path(pw_addr, pw, sizeof(pw)) < 0)
+		return -EFAULT;
+	write_cr3(kernel_cr3_save);
+	ret = authsys_login(name, pw);
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_auth_whoami(u64 addr, u64 size)
+{
+	char name[64];
+	u64 cr3 = read_cr3();
+	int ret;
+
+	if (!size || size > sizeof(name))
+		size = sizeof(name);
+	ret = authsys_whoami(name, (size_t)size);
+	if (ret < 0)
+		return ret;
+	if (!user_range_mapped(cr3, addr, strlen(name) + 1))
+		return -EFAULT;
+	memcpy((void *)(uintptr_t)addr, name, strlen(name) + 1);
+	return 0;
+}
+
+static long sys_auth_verify_current(u64 pw_addr)
+{
+	char pw[128];
+	u64 cr3 = read_cr3();
+	long ret;
+
+	if (copy_user_path(pw_addr, pw, sizeof(pw)) < 0)
+		return -EFAULT;
+	write_cr3(kernel_cr3_save);
+	ret = authsys_verify_current(pw);
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_auth_add_user(u64 name_addr, u64 pw_addr)
+{
+	char name[64];
+	char pw[128];
+	u64 cr3 = read_cr3();
+	long ret;
+
+	if (copy_user_path(name_addr, name, sizeof(name)) < 0 ||
+	    copy_user_path(pw_addr, pw, sizeof(pw)) < 0)
+		return -EFAULT;
+	write_cr3(kernel_cr3_save);
+	ret = authsys_add_user(name, pw);
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_auth_del_user(u64 name_addr)
+{
+	char name[64];
+	u64 cr3 = read_cr3();
+	long ret;
+
+	if (copy_user_path(name_addr, name, sizeof(name)) < 0)
+		return -EFAULT;
+	write_cr3(kernel_cr3_save);
+	ret = authsys_del_user(name);
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_auth_passwd(u64 name_addr, u64 old_addr, u64 new_addr)
+{
+	char name[64];
+	char oldpw[128];
+	char newpw[128];
+
+	if (name_addr) {
+		if (copy_user_path(name_addr, name, sizeof(name)) < 0)
+			return -EFAULT;
+	} else {
+		name[0] = '\0';
+	}
+	if (copy_user_path(old_addr, oldpw, sizeof(oldpw)) < 0 ||
+	    copy_user_path(new_addr, newpw, sizeof(newpw)) < 0)
+		return -EFAULT;
+	{
+		u64 cr3 = read_cr3();
+		long ret;
+
+		write_cr3(kernel_cr3_save);
+		ret = authsys_passwd(name, oldpw, newpw);
+		write_cr3(cr3);
+		return ret;
+	}
+}
+
+static long sys_auth_escalate(u64 pw_addr)
+{
+	char pw[128];
+	u64 cr3 = read_cr3();
+	long ret;
+
+	if (copy_user_path(pw_addr, pw, sizeof(pw)) < 0)
+		return -EFAULT;
+	write_cr3(kernel_cr3_save);
+	ret = authsys_escalate(pw);
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_getcred(u64 addr)
+{
+	struct ironos_cred cred;
+	u64 cr3 = read_cr3();
+
+	if (!user_range_mapped(cr3, addr, sizeof(cred)))
+		return -EFAULT;
+	memset(&cred, 0, sizeof(cred));
+	if (authsys_getcred(&cred) < 0)
+		return -ENOENT;
+	memcpy((void *)(uintptr_t)addr, &cred, sizeof(cred));
+	return 0;
+}
+
+static long sys_setcred(u64 addr)
+{
+	struct ironos_cred cred;
+	u64 cr3 = read_cr3();
+
+	if (!user_range_mapped(cr3, addr, sizeof(cred)))
+		return -EFAULT;
+	memcpy(&cred, (const void *)(uintptr_t)addr, sizeof(cred));
+	return authsys_setcred(&cred);
+}
+
+static long sys_umask(struct task *task, u64 mask)
+{
+	if (mask != 0xffffffffULL && mask <= 0777)
+		task->umask = (u16)mask;
+	return (long)(task->umask & 0777);
+}
+
+static long sys_chmod(struct task *task, u64 path_addr, u64 mode)
+{
+	char path[PATH_MAX];
+	struct inode *inode;
+	u64 cr3 = read_cr3();
+	int ret;
+
+	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
+	if (ret < 0)
+		return ret;
+	if (mode > 07777)
+		return -EINVAL;
+	write_cr3(kernel_cr3_save);
+	inode = vfs_lookup_path(path, ramfs_root());
+	ret = inode ? vfs_chmod(inode, (u16)mode) : -ENOENT;
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_chown(struct task *task, u64 path_addr, u64 uid, u64 gid)
+{
+	char path[PATH_MAX];
+	struct inode *inode;
+	u64 cr3 = read_cr3();
+	int ret;
+
+	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
+	if (ret < 0)
+		return ret;
+	write_cr3(kernel_cr3_save);
+	inode = vfs_lookup_path(path, ramfs_root());
+	if (!inode) {
+		ret = -ENOENT;
+	} else {
+		if (gid > 0xffffffffULL)
+			gid = inode->gid;
+		ret = vfs_chown(inode, (u32)uid, (u32)gid);
+	}
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_setlabel(struct task *task, u64 path_addr, u64 label_addr)
+{
+	char path[PATH_MAX];
+	char label[64];
+	struct inode *inode;
+	u64 cr3 = read_cr3();
+	int ret;
+
+	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
+	if (ret < 0)
+		return ret;
+	ret = copy_user_path(label_addr, label, sizeof(label));
+	if (ret < 0)
+		return ret;
+	write_cr3(kernel_cr3_save);
+	inode = vfs_lookup_path(path, ramfs_root());
+	ret = inode ? vfs_set_label(inode, label) : -ENOENT;
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_power(struct task *task, u64 how)
+{
+	if (task->cred.uid != 0)
+		return -EPERM;
+	if (how == IRONOS_POWER_REBOOT) {
+		outb(0xfe, 0x64);
+	} else if (how == IRONOS_POWER_OFF) {
+		outw(0x3400, 0x604);
+	} else {
+		return -EINVAL;
+	}
+	for (;;)
+		__asm__ volatile("cli; hlt");
+}
+
+static long sys_sysinfo(struct task *task, u64 op, u64 arg, u64 addr, u64 size)
+{
+	u64 cr3 = read_cr3();
+	char *kbuf;
+	long ret;
+
+	(void)task;
+	if (op == IRONOS_SYSINFO_SUMMARY) {
+		struct ironos_sysinfo info;
+
+		if (!user_range_mapped(cr3, addr, sizeof(info)))
+			return -EFAULT;
+		sysinfo_fill(&info);
+		memcpy((void *)(uintptr_t)addr, &info, sizeof(info));
+		return 0;
+	}
+	if (op == IRONOS_SYSINFO_CONSOLE_COUNT)
+		return console_vt_count();
+	if (op == IRONOS_SYSINFO_CONSOLE_LINE) {
+		const char *line = console_vt_line((int)arg);
+		size_t len;
+
+		if (!size)
+			return 0;
+		len = strlen(line) + 1;
+		if (len > size)
+			len = (size_t)size;
+		if (!user_range_mapped(cr3, addr, len))
+			return -EFAULT;
+		memcpy((void *)(uintptr_t)addr, line, len);
+		((char *)(uintptr_t)addr)[len - 1] = '\0';
+		return (long)(len - 1);
+	}
+	if (op != IRONOS_SYSINFO_TEXT)
+		return -EINVAL;
+	if (!addr || !size)
+		return -EINVAL;
+	if (size > IRONOS_SYSCTL_TEXT_MAX)
+		size = IRONOS_SYSCTL_TEXT_MAX;
+	if (!user_range_mapped(cr3, addr, 1))
+		return -EFAULT;
+	kbuf = kmalloc(IRONOS_SYSCTL_TEXT_MAX);
+	if (!kbuf)
+		return -ENOMEM;
+	memset(kbuf, 0, IRONOS_SYSCTL_TEXT_MAX);
+	write_cr3(kernel_cr3_save);
+	ret = sysinfo_text(arg, 0, kbuf, (size_t)size);
+	write_cr3(cr3);
+	if (ret < 0) {
+		kfree(kbuf);
+		return ret;
+	}
+	if ((u64)ret > size)
+		ret = (long)size;
+	if (ret > 0) {
+		if (!user_range_mapped(cr3, addr, (u64)ret)) {
+			kfree(kbuf);
+			return -EFAULT;
+		}
+		memcpy((void *)(uintptr_t)addr, kbuf, (size_t)ret);
+	}
+	kfree(kbuf);
+	return ret;
+}
+
+static const char *netcmd_name(u64 op)
+{
+	switch (op) {
+	case IRONOS_NETCMD_DHCP:
+		return "dhcp";
+	case IRONOS_NETCMD_PING:
+		return "ping";
+	case IRONOS_NETCMD_UDP:
+		return "udp";
+	case IRONOS_NETCMD_TCP:
+		return "tcp";
+	case IRONOS_NETCMD_DNS:
+		return "dns";
+	case IRONOS_NETCMD_ROUTE:
+		return "route";
+	default:
+		return 0;
+	}
+}
+
+static inline void net_wait_irq_on(void)
+{
+	__asm__ volatile("sti" ::: "memory");
+}
+
+static inline void net_wait_irq_off(void)
+{
+	__asm__ volatile("cli" ::: "memory");
+}
+
+static long sys_net_cmd(struct task *task, u64 op, u64 in_addr, u64 out_addr,
+			u64 outlen)
+{
+	char arg[512];
+	char out[2048];
+	const char *name = netcmd_name(op);
+	u64 cr3 = read_cr3();
+	int ret;
+	size_t len;
+
+	(void)task;
+	if (!name)
+		return -EINVAL;
+	arg[0] = '\0';
+	if (in_addr && copy_user_path(in_addr, arg, sizeof(arg)) < 0)
+		return -EFAULT;
+	memset(out, 0, sizeof(out));
+	if (outlen > sizeof(out))
+		outlen = sizeof(out);
+	write_cr3(kernel_cr3_save);
+	net_wait_irq_on();
+	ret = netcmd_dispatch(name, arg, out, (size_t)outlen);
+	net_wait_irq_off();
+	write_cr3(cr3);
+	if (ret < 0)
+		return ret;
+	len = strlen(out);
+	if (len && out_addr) {
+		if (len + 1 > outlen)
+			len = (size_t)outlen - 1;
+		if (!user_range_mapped(cr3, out_addr, len + 1))
+			return -EFAULT;
+		memcpy((void *)(uintptr_t)out_addr, out, len);
+		((char *)(uintptr_t)out_addr)[len] = '\0';
+	}
+	return 0;
+}
+
+static long sys_hda_cmd(u64 op, u64 arg)
+{
+	u64 cr3 = read_cr3();
+	long ret;
+
+	write_cr3(kernel_cr3_save);
+	switch (op) {
+	case IRONOS_HDA_INFO:
+		hda_print();
+		ret = 0;
+		break;
+	case IRONOS_HDA_BEEP:
+		if (!hda_ready())
+			ret = -ENODEV;
+		else {
+			if (arg > 5000)
+				arg = 5000;
+			ret = hda_beep((u32)arg);
+		}
+		break;
+	case IRONOS_HDA_VOLUME:
+		ret = hda_volume();
+		break;
+	case IRONOS_HDA_SET_VOLUME:
+		ret = arg > 100 ? -EINVAL : hda_set_volume((int)arg);
+		break;
+	default:
+		ret = -EINVAL;
+		break;
+	}
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_sysctl(struct task *task, u64 op, u64 in_addr, u64 out_addr,
+		       u64 outlen)
+{
+	u64 cr3 = read_cr3();
+	(void)out_addr;
+	(void)outlen;
+
+	if (op == IRONOS_SYSCTL_POLICY_STATUS)
+		return security_policy_ready() ? 1 : 0;
+	if (op == IRONOS_SYSCTL_SCHED_DEMO)
+		return 0;
+	if (op == IRONOS_SYSCTL_POLICY_LOAD) {
+		static char policy_text[16384];
+		static const char persistent_path[] = "/iron/cfg/ironos.policy";
+		char path[PATH_MAX];
+		struct inode *inode;
+		struct inode *saved;
+		ssize_t n;
+		size_t length = 0;
+		int ret;
+
+		ret = copy_normalized_path(task, in_addr, path, sizeof(path));
+		if (ret < 0)
+			return ret;
+		write_cr3(kernel_cr3_save);
+		inode = vfs_lookup_path(path, ramfs_root());
+		if (!inode || !S_ISREG(inode->mode)) {
+			write_cr3(cr3);
+			return -ENOENT;
+		}
+		while (length < sizeof(policy_text)) {
+			n = vfs_read(inode, policy_text + length,
+				     sizeof(policy_text) - length, length);
+			if (n < 0) {
+				write_cr3(cr3);
+				return (long)n;
+			}
+			if (!n)
+				break;
+			length += (size_t)n;
+		}
+		if (length == sizeof(policy_text)) {
+			write_cr3(cr3);
+			return -E2BIG;
+		}
+		ret = security_load_policy(policy_text, length);
+		if (ret < 0) {
+			write_cr3(cr3);
+			return ret;
+		}
+		saved = vfs_lookup_path(persistent_path, ramfs_root());
+		if (!saved) {
+			if (!vfs_lookup_path("/iron/cfg", ramfs_root()))
+				(void)vfs_mkdir(ramfs_root(), "/iron/cfg");
+			saved = vfs_create_file(ramfs_root(), persistent_path);
+		}
+		if (!saved || vfs_write(saved, policy_text, length, 0) !=
+		    (ssize_t)length || vfs_truncate(saved, length) < 0 ||
+		    vfs_chmod(saved, 0600) < 0 ||
+		    vfs_set_label(saved, "system_conf_t") < 0) {
+			write_cr3(cr3);
+			return -EIO;
+		}
+		write_cr3(cr3);
+		return 0;
+	}
+	if (op == 100) {
+#ifdef IRONOS_CI_AUTOTERM
+		return 1;
+#else
+		return 0;
+#endif
+	}
+	return -EINVAL;
+}
+
+static long sys_net_connect(u64 ip, u64 port, u64 timeout)
+{
+	u64 cr3 = read_cr3();
+	long ret;
+
+	write_cr3(kernel_cr3_save);
+	net_wait_irq_on();
+	ret = net_tcp_open((u32)ip, (u16)port, (u32)timeout);
+	net_wait_irq_off();
+	write_cr3(cr3);
+	return ret;
+}
+
+static long sys_net_send(struct task *task, u64 fd, u64 addr, u64 len)
+{
+	u64 cr3 = read_cr3();
+	u64 done = 0;
+	char *kbuf = task->io_buf;
+
+	if (!kbuf)
+		return -EIO;
+	while (done < len) {
+		u64 chunk = len - done;
+		long n;
+
+		if (chunk > USER_IO_MAX)
+			chunk = USER_IO_MAX;
+		if (!user_range_mapped(cr3, addr + done, chunk))
+			return done ? (long)done : -EFAULT;
+		memcpy(kbuf, (const void *)(uintptr_t)(addr + done), (size_t)chunk);
+		write_cr3(kernel_cr3_save);
+		net_wait_irq_on();
+		n = net_tcp_send((int)fd, kbuf, (u32)chunk);
+		net_wait_irq_off();
+		write_cr3(cr3);
+		if (n < 0)
+			return done ? (long)done : n;
+		if (!n)
+			break;
+		done += (u64)n;
+		if ((u64)n < chunk)
+			break;
+	}
+	return (long)done;
+}
+
+static long sys_net_recv(struct task *task, u64 fd, u64 addr, u64 len,
+			 u64 timeout)
+{
+	u64 cr3 = read_cr3();
+	char *kbuf = task->io_buf;
+	u64 chunk;
+	long n;
+
+	if (!kbuf)
+		return -EIO;
+	if (!len)
+		return 0;
+	chunk = len > USER_IO_MAX ? USER_IO_MAX : len;
+	if (!user_range_mapped(cr3, addr, chunk))
+		return -EFAULT;
+	write_cr3(kernel_cr3_save);
+	net_wait_irq_on();
+	n = net_tcp_recv((int)fd, kbuf, (u32)chunk, (u32)timeout);
+	net_wait_irq_off();
+	write_cr3(cr3);
+	if (n > 0)
+		memcpy((void *)(uintptr_t)addr, kbuf, (size_t)n);
+	return n;
+}
+
+static long sys_net_close(u64 fd)
+{
+	u64 cr3 = read_cr3();
+
+	write_cr3(kernel_cr3_save);
+	net_wait_irq_on();
+	net_tcp_close((int)fd);
+	net_wait_irq_off();
+	write_cr3(cr3);
+	return 0;
+}
+
+static long sys_net_dns(u64 host_addr, u64 out_addr)
+{
+	char host[256];
+	u32 ip = 0;
+	u64 cr3 = read_cr3();
+	int ret;
+
+	if (copy_user_path(host_addr, host, sizeof(host)) < 0)
+		return -EFAULT;
+	if (!user_range_mapped(cr3, out_addr, sizeof(ip)))
+		return -EFAULT;
+	write_cr3(kernel_cr3_save);
+	net_wait_irq_on();
+	ret = net_dns_lookup(host, &ip, 3000);
+	net_wait_irq_off();
+	write_cr3(cr3);
+	if (ret < 0)
+		return ret;
+	memcpy((void *)(uintptr_t)out_addr, &ip, sizeof(ip));
+	return 0;
+}
+
+struct desktop_perf_block {
+	u64 full_frames;
+	u64 region_frames;
+	u64 cursor_frames;
+	u64 full_us_total;
+	u64 region_us_total;
+	u64 last_full_us;
+	u64 last_region_us;
+};
+
+static struct desktop_perf_block desktop_perf;
+static int desktop_lock_request;
+static int desktop_active;
+
+static long sys_desktop_cmd(struct task *task, u64 cmd, u64 in_addr, u64 out_addr,
+			    u64 outlen)
+{
+	u64 cr3 = read_cr3();
+
+	(void)task;
+	if (cmd == 1) {
+		if (in_addr) {
+			struct desktop_perf_block block;
+
+			if (!user_range_mapped(cr3, in_addr, sizeof(block)))
+				return -EFAULT;
+			memcpy(&block, (void *)(uintptr_t)in_addr, sizeof(block));
+			desktop_perf = block;
+			return 0;
+		}
+		if (!out_addr || outlen < sizeof(desktop_perf))
+			return -EINVAL;
+		if (!user_range_mapped(cr3, out_addr, sizeof(desktop_perf)))
+			return -EFAULT;
+		memcpy((void *)(uintptr_t)out_addr, &desktop_perf,
+		       sizeof(desktop_perf));
+		return 0;
+	}
+	if (cmd == 2) {
+		if (in_addr) {
+			desktop_lock_request = 1;
+			return desktop_active;
+		}
+		{
+			int pending = desktop_lock_request;
+
+			desktop_lock_request = 0;
+			return pending;
+		}
+	}
+	if (cmd == 3) {
+		if (in_addr)
+			desktop_active = 1;
+		return desktop_active;
+	}
+	return -ENOSYS;
 }
 
 static long sys_redirect(struct task *task, u64 path_addr, u64 flags)
@@ -1037,8 +1823,7 @@ static void do_syscall_inner(struct pt_regs *regs)
 		 * table and hand the user table back before returning.
 		 */
 		write_cr3(kernel_cr3_save);
-		for (i = 0; i < len; i++)
-			printk("%c", kbuf[i]);
+		console_write(kbuf, (size_t)len);
 		write_cr3(user_cr3);
 
 		regs->rax = len;
@@ -1201,6 +1986,120 @@ static void do_syscall_inner(struct pt_regs *regs)
 	case SYS_SIGRETURN:
 		if (task_sigreturn(task, regs) < 0)
 			regs->rax = (u64)-EINVAL;
+		return;
+
+	case SYS_TTY_SET_FG:
+		regs->rax = (u64)sys_tty_set_fg(regs->rdi);
+		return;
+	case SYS_TTY_FEED:
+		regs->rax = (u64)sys_tty_feed(regs->rdi);
+		return;
+	case SYS_TTY_ENABLE:
+		regs->rax = (u64)sys_tty_enable(regs->rdi);
+		return;
+	case SYS_INPUT_POLL:
+		regs->rax = (u64)sys_input_poll(regs->rdi, regs->rsi);
+		return;
+	case SYS_DISPLAY_INFO:
+		regs->rax = (u64)sys_display_info(regs->rdi);
+		return;
+	case SYS_DISPLAY_MAP:
+		regs->rax = (u64)sys_display_map();
+		return;
+	case SYS_AUTH_STATUS:
+		regs->rax = (u64)sys_auth_status();
+		return;
+	case SYS_AUTH_ROOT_SETUP:
+		regs->rax = (u64)sys_auth_root_setup(regs->rdi);
+		return;
+	case SYS_AUTH_LOGIN:
+		regs->rax = (u64)sys_auth_login(regs->rdi, regs->rsi);
+		return;
+	case SYS_AUTH_WHOAMI:
+		regs->rax = (u64)sys_auth_whoami(regs->rdi, regs->rsi);
+		return;
+	case SYS_AUTH_VERIFY_CURRENT:
+		regs->rax = (u64)sys_auth_verify_current(regs->rdi);
+		return;
+	case SYS_AUTH_ADD_USER:
+		regs->rax = (u64)sys_auth_add_user(regs->rdi, regs->rsi);
+		return;
+	case SYS_AUTH_DEL_USER:
+		regs->rax = (u64)sys_auth_del_user(regs->rdi);
+		return;
+	case SYS_AUTH_PASSWD:
+		regs->rax = (u64)sys_auth_passwd(regs->rdi, regs->rsi,
+						 regs->rdx);
+		return;
+	case SYS_AUTH_ESCALATE:
+		regs->rax = (u64)sys_auth_escalate(regs->rdi);
+		return;
+	case SYS_GETCRED:
+		regs->rax = (u64)sys_getcred(regs->rdi);
+		return;
+	case SYS_SETCRED:
+		regs->rax = (u64)sys_setcred(regs->rdi);
+		return;
+	case SYS_UMASK:
+		regs->rax = (u64)sys_umask(task, regs->rdi);
+		return;
+	case SYS_CHMOD:
+		regs->rax = (u64)sys_chmod(task, regs->rdi, regs->rsi);
+		return;
+	case SYS_CHOWN:
+		regs->rax = (u64)sys_chown(task, regs->rdi, regs->rsi,
+					   regs->rdx);
+		return;
+	case SYS_SETLABEL:
+		regs->rax = (u64)sys_setlabel(task, regs->rdi, regs->rsi);
+		return;
+	case SYS_POWER:
+		regs->rax = (u64)sys_power(task, regs->rdi);
+		return;
+	case SYS_SYSINFO:
+		regs->rax = (u64)sys_sysinfo(task, regs->rdi, regs->rsi,
+					     regs->rdx, regs->r10);
+		return;
+	case SYS_NET_CMD:
+		regs->rax = (u64)sys_net_cmd(task, regs->rdi, regs->rsi,
+					     regs->rdx, regs->r10);
+		return;
+	case SYS_HDA_CMD:
+		regs->rax = (u64)sys_hda_cmd(regs->rdi, regs->rsi);
+		return;
+	case SYS_SYSCTL:
+		regs->rax = (u64)sys_sysctl(task, regs->rdi, regs->rsi,
+					    regs->rdx, regs->r10);
+		return;
+	case SYS_NET_CONNECT:
+		regs->rax = (u64)sys_net_connect(regs->rdi, regs->rsi, regs->rdx);
+		return;
+	case SYS_NET_SEND:
+		regs->rax = (u64)sys_net_send(task, regs->rdi, regs->rsi,
+					      regs->rdx);
+		return;
+	case SYS_NET_RECV:
+		regs->rax = (u64)sys_net_recv(task, regs->rdi, regs->rsi,
+					      regs->rdx, regs->r10);
+		return;
+	case SYS_NET_CLOSE:
+		regs->rax = (u64)sys_net_close(regs->rdi);
+		return;
+	case SYS_NET_DNS:
+		regs->rax = (u64)sys_net_dns(regs->rdi, regs->rsi);
+		return;
+	case SYS_DESKTOP_CMD:
+		regs->rax = (u64)sys_desktop_cmd(task, regs->rdi, regs->rsi,
+						 regs->rdx, regs->r10);
+		return;
+	case SYS_CONSOLE_POLL:
+		regs->rax = (u64)sys_console_poll(task, regs->rdi, regs->rsi);
+		return;
+	case SYS_TRYWAIT:
+		regs->rax = (u64)sys_trywait(regs->rdi, regs->rsi);
+		return;
+	case SYS_TTY_SET_LOGIN:
+		regs->rax = (u64)sys_tty_set_login(regs->rdi);
 		return;
 
 	default:

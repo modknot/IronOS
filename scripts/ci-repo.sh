@@ -104,7 +104,7 @@ mapfile -d '' pflash < <(fw_args "$out/vars-boot.fd")
 qemu-system-x86_64 -machine q35 -m 512M -cpu qemu64,+rdrand -display none -no-reboot \
 	-serial "tcp:127.0.0.1:$ser_port,server=on,wait=off" \
 	"${pflash[@]}" \
-	-drive "file=$disk,format=raw,if=ide,index=0" \
+	-drive "file=$disk,format=raw,file.locking=off,if=ide,index=0" \
 	-netdev user,id=n0 -device virtio-net-pci,netdev=n0 &
 pid=$!
 

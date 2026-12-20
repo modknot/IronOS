@@ -62,7 +62,7 @@ qemu-system-x86_64 -machine q35 -m 512M -display none -no-reboot \
 	-monitor "tcp:127.0.0.1:$mon_port,server=on,wait=off" \
 	"${pflash[@]}" \
 	-cdrom "$iso" \
-	-drive "file=$disk,format=raw,if=ide,index=0" &
+	-drive "file=$disk,format=raw,file.locking=off,if=ide,index=0" &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 
@@ -118,7 +118,7 @@ boot_log="$out/boot-serial.log"
 qemu-system-x86_64 -machine q35 -m 512M -display none -no-reboot \
 	-serial "file:$boot_log" \
 	"${pflash[@]}" \
-	-drive "file=$disk,format=raw,if=ide,index=0" &
+	-drive "file=$disk,format=raw,file.locking=off,if=ide,index=0" &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 

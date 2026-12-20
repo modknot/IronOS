@@ -40,6 +40,41 @@
 #define IRONOS_SYS_SHM_MAP 32
 #define IRONOS_SYS_SIGACTION 33
 #define IRONOS_SYS_SIGRETURN 34
+#define IRONOS_SYS_TTY_SET_FG 35
+#define IRONOS_SYS_TTY_FEED 36
+#define IRONOS_SYS_TTY_ENABLE 37
+#define IRONOS_SYS_INPUT_POLL 38
+#define IRONOS_SYS_DISPLAY_INFO 39
+#define IRONOS_SYS_DISPLAY_MAP 40
+#define IRONOS_SYS_AUTH_STATUS 41
+#define IRONOS_SYS_AUTH_ROOT_SETUP 42
+#define IRONOS_SYS_AUTH_LOGIN 43
+#define IRONOS_SYS_AUTH_WHOAMI 44
+#define IRONOS_SYS_AUTH_VERIFY_CURRENT 45
+#define IRONOS_SYS_AUTH_ADD_USER 46
+#define IRONOS_SYS_AUTH_DEL_USER 47
+#define IRONOS_SYS_AUTH_PASSWD 48
+#define IRONOS_SYS_AUTH_ESCALATE 49
+#define IRONOS_SYS_GETCRED 50
+#define IRONOS_SYS_SETCRED 51
+#define IRONOS_SYS_UMASK 52
+#define IRONOS_SYS_CHMOD 53
+#define IRONOS_SYS_CHOWN 54
+#define IRONOS_SYS_SETLABEL 55
+#define IRONOS_SYS_POWER 56
+#define IRONOS_SYS_SYSINFO 57
+#define IRONOS_SYS_NET_CMD 58
+#define IRONOS_SYS_HDA_CMD 59
+#define IRONOS_SYS_SYSCTL 60
+#define IRONOS_SYS_NET_CONNECT 61
+#define IRONOS_SYS_NET_SEND 62
+#define IRONOS_SYS_NET_RECV 63
+#define IRONOS_SYS_NET_CLOSE 64
+#define IRONOS_SYS_NET_DNS 65
+#define IRONOS_SYS_DESKTOP_CMD 66
+#define IRONOS_SYS_CONSOLE_POLL 67
+#define IRONOS_SYS_TRYWAIT 68
+#define IRONOS_SYS_TTY_SET_LOGIN 69
 
 #define IRONOS_OPEN_READ 1
 #define IRONOS_OPEN_WRITE 2
@@ -56,6 +91,63 @@
 #define IRONOS_MAP_ANONYMOUS 1
 #define IRONOS_MAP_PRIVATE 2
 
+#define IRONOS_INPUT_MOUSE 0
+#define IRONOS_INPUT_KEY 1
+
+#define IRONOS_SYSINFO_SUMMARY 0
+#define IRONOS_SYSINFO_TEXT 1
+#define IRONOS_SYSINFO_CONSOLE_COUNT 3
+#define IRONOS_SYSINFO_CONSOLE_LINE 4
+
+#define IRONOS_SYSINFO_F_FAT32 1
+#define IRONOS_SYSINFO_F_WAL 2
+#define IRONOS_SYSINFO_F_NET 4
+#define IRONOS_SYSINFO_F_USB_KBD 8
+#define IRONOS_SYSINFO_F_USB_MOUSE 16
+#define IRONOS_SYSINFO_F_HDA 32
+#define IRONOS_SYSINFO_F_NTFS 64
+#define IRONOS_SYSINFO_F_DISPLAY 128
+
+#define IRONOS_SYSINFO_TXT_FREE 1
+#define IRONOS_SYSINFO_TXT_UNAME 2
+#define IRONOS_SYSINFO_TXT_DATE 3
+#define IRONOS_SYSINFO_TXT_DISK 4
+#define IRONOS_SYSINFO_TXT_HW 5
+#define IRONOS_SYSINFO_TXT_VMM 6
+#define IRONOS_SYSINFO_TXT_SLAB 7
+#define IRONOS_SYSINFO_TXT_BOOTINFO 8
+#define IRONOS_SYSINFO_TXT_BOOTTIME 9
+#define IRONOS_SYSINFO_TXT_PERSIST 10
+#define IRONOS_SYSINFO_TXT_LOG 11
+#define IRONOS_SYSINFO_TXT_NET 12
+#define IRONOS_SYSINFO_TXT_HDA 13
+#define IRONOS_SYSINFO_TXT_PDATA 14
+
+#define IRONOS_SYSCTL_POLICY_LOAD 1
+#define IRONOS_SYSCTL_POLICY_STATUS 12
+#define IRONOS_SYSCTL_SCHED_DEMO 13
+
+#define IRONOS_NETCMD_DHCP 1
+#define IRONOS_NETCMD_PING 2
+#define IRONOS_NETCMD_UDP 3
+#define IRONOS_NETCMD_TCP 4
+#define IRONOS_NETCMD_DNS 5
+#define IRONOS_NETCMD_ROUTE 6
+
+#define IRONOS_HDA_INFO 1
+#define IRONOS_HDA_BEEP 2
+#define IRONOS_HDA_VOLUME 3
+#define IRONOS_HDA_SET_VOLUME 4
+
+#define IRONOS_POWER_REBOOT 0
+#define IRONOS_POWER_OFF 1
+
+#define IRONOS_DESKTOP_CMD_PERF 1
+#define IRONOS_DESKTOP_CMD_LOCK 2
+#define IRONOS_DESKTOP_CMD_ACTIVE 3
+
+#define IRONOS_SYSCTL_TEXT_MAX 4096
+
 struct ironos_proc_info {
 	uint32_t pid;
 	uint32_t parent_pid;
@@ -71,6 +163,77 @@ struct ironos_stat {
 	uint32_t gid;
 	uint32_t reserved;
 	uint64_t ino;
+	char label[64];
+};
+
+struct ironos_input_event {
+	uint32_t type;
+	int32_t a;
+	int32_t b;
+	int32_t c;
+};
+
+struct ironos_display {
+	uint32_t width;
+	uint32_t height;
+	uint32_t stride;
+	uint32_t format;
+	uint32_t scale;
+	uint32_t pages;
+	uint64_t phys;
+	uint32_t pixel_size;
+	uint32_t reserved;
+};
+
+struct ironos_cred {
+	uint32_t uid;
+	uint32_t gid;
+	uint32_t groups[8];
+	uint8_t group_count;
+	uint8_t pad[3];
+	uint64_t caps;
+	char domain[32];
+};
+
+struct ironos_sysinfo {
+	uint64_t total_mem;
+	uint64_t free_mem;
+	uint64_t total_pages;
+	uint64_t free_pages;
+	uint64_t uptime_ms;
+	uint64_t block_sectors;
+	uint32_t flags;
+	uint32_t ntfs_count;
+	char net_name[16];
+	uint8_t mac[6];
+	uint8_t pad[2];
+	uint32_t ip;
+	uint32_t netmask;
+	uint32_t gateway;
+	uint32_t dns;
+	uint32_t lease_seconds;
+	uint32_t net_mtu;
+	uint64_t rx_packets;
+	uint64_t rx_bytes;
+	uint64_t tx_packets;
+	uint64_t tx_bytes;
+	uint64_t rx_dropped;
+	uint64_t tx_errors;
+	uint32_t display_w;
+	uint32_t display_h;
+	uint32_t display_scale;
+	uint32_t display_backed;
+	uint64_t heap_pages;
+};
+
+struct ironos_gui_perf {
+	uint64_t full_frames;
+	uint64_t region_frames;
+	uint64_t cursor_frames;
+	uint64_t full_us_total;
+	uint64_t region_us_total;
+	uint64_t last_full_us;
+	uint64_t last_region_us;
 };
 
 struct ironos_time {
@@ -344,6 +507,230 @@ static inline __attribute__((noreturn)) void ironos_exit_code(int code)
 static inline __attribute__((noreturn)) void ironos_exit(void)
 {
 	ironos_exit_code(0);
+}
+
+/* Terminal, display and input. */
+static inline long ironos_tty_set_fg(uint32_t pid)
+{
+	return ironos_syscall2(IRONOS_SYS_TTY_SET_FG, pid, 0);
+}
+
+static inline long ironos_tty_feed(int ch)
+{
+	return ironos_syscall2(IRONOS_SYS_TTY_FEED, (uintptr_t)ch, 0);
+}
+
+static inline long ironos_tty_enable(int enabled)
+{
+	return ironos_syscall2(IRONOS_SYS_TTY_ENABLE, (uintptr_t)enabled, 0);
+}
+
+static inline long ironos_input_poll(struct ironos_input_event *events,
+				     size_t max)
+{
+	return ironos_syscall2(IRONOS_SYS_INPUT_POLL, (uintptr_t)events, max);
+}
+
+static inline long ironos_display_info(struct ironos_display *out)
+{
+	return ironos_syscall2(IRONOS_SYS_DISPLAY_INFO, (uintptr_t)out, 0);
+}
+
+static inline void *ironos_display_map(void)
+{
+	long result = ironos_syscall0(IRONOS_SYS_DISPLAY_MAP);
+
+	return result < 0 ? (void *)0 : (void *)(uintptr_t)result;
+}
+
+static inline long ironos_console_poll(char *buffer, size_t length)
+{
+	return ironos_syscall2(IRONOS_SYS_CONSOLE_POLL, (uintptr_t)buffer,
+			       length);
+}
+
+static inline long ironos_trywait(long pid, unsigned int *code)
+{
+	return ironos_syscall2(IRONOS_SYS_TRYWAIT, (uintptr_t)pid,
+			       (uintptr_t)code);
+}
+
+/* Authentication and credentials. */
+static inline long ironos_auth_status(void)
+{
+	return ironos_syscall0(IRONOS_SYS_AUTH_STATUS);
+}
+
+static inline long ironos_auth_root_setup(const char *password)
+{
+	return ironos_syscall2(IRONOS_SYS_AUTH_ROOT_SETUP,
+			       (uintptr_t)password, 0);
+}
+
+static inline long ironos_auth_login(const char *name, const char *password)
+{
+	return ironos_syscall2(IRONOS_SYS_AUTH_LOGIN, (uintptr_t)name,
+			       (uintptr_t)password);
+}
+
+static inline long ironos_auth_whoami(char *buf, size_t size)
+{
+	return ironos_syscall2(IRONOS_SYS_AUTH_WHOAMI, (uintptr_t)buf, size);
+}
+
+static inline long ironos_auth_verify_current(const char *password)
+{
+	return ironos_syscall2(IRONOS_SYS_AUTH_VERIFY_CURRENT,
+			       (uintptr_t)password, 0);
+}
+
+static inline long ironos_auth_add_user(const char *name, const char *password,
+					uint32_t uid)
+{
+	return ironos_syscall3(IRONOS_SYS_AUTH_ADD_USER, (uintptr_t)name,
+			       (uintptr_t)password, uid);
+}
+
+static inline long ironos_auth_del_user(const char *name)
+{
+	return ironos_syscall2(IRONOS_SYS_AUTH_DEL_USER, (uintptr_t)name, 0);
+}
+
+static inline long ironos_auth_passwd(const char *name, const char *old_password,
+				      const char *new_password)
+{
+	return ironos_syscall4(IRONOS_SYS_AUTH_PASSWD, (uintptr_t)name,
+			       (uintptr_t)old_password,
+			       (uintptr_t)new_password, 0);
+}
+
+static inline long ironos_auth_escalate(const char *password)
+{
+	return ironos_syscall2(IRONOS_SYS_AUTH_ESCALATE, (uintptr_t)password, 0);
+}
+
+static inline long ironos_getcred(struct ironos_cred *out)
+{
+	return ironos_syscall2(IRONOS_SYS_GETCRED, (uintptr_t)out, 0);
+}
+
+static inline long ironos_setcred(const struct ironos_cred *cred)
+{
+	return ironos_syscall2(IRONOS_SYS_SETCRED, (uintptr_t)cred, 0);
+}
+
+static inline long ironos_umask(unsigned int mask)
+{
+	return ironos_syscall2(IRONOS_SYS_UMASK, mask, 0);
+}
+
+static inline long ironos_chmod(const char *path, unsigned int mode)
+{
+	return ironos_syscall2(IRONOS_SYS_CHMOD, (uintptr_t)path, mode);
+}
+
+static inline long ironos_chown(const char *path, unsigned int uid,
+				unsigned int gid)
+{
+	return ironos_syscall4(IRONOS_SYS_CHOWN, (uintptr_t)path, uid, gid, 0);
+}
+
+static inline long ironos_setlabel(const char *path, const char *label)
+{
+	return ironos_syscall2(IRONOS_SYS_SETLABEL, (uintptr_t)path,
+			       (uintptr_t)label);
+}
+
+static inline long ironos_power(unsigned int how)
+{
+	return ironos_syscall2(IRONOS_SYS_POWER, how, 0);
+}
+
+/* System information and platform services. */
+static inline long ironos_sysinfo(struct ironos_sysinfo *out)
+{
+	return ironos_syscall4(IRONOS_SYS_SYSINFO, IRONOS_SYSINFO_SUMMARY, 0,
+			       (uintptr_t)out, 0);
+}
+
+static inline long ironos_sysinfo_text(unsigned int op, char *out, size_t size)
+{
+	return ironos_syscall4(IRONOS_SYS_SYSINFO, IRONOS_SYSINFO_TEXT, op,
+			       (uintptr_t)out, size);
+}
+
+static inline long ironos_sysinfo_console_count(void)
+{
+	return ironos_syscall4(IRONOS_SYS_SYSINFO, IRONOS_SYSINFO_CONSOLE_COUNT,
+			       0, 0, 0);
+}
+
+static inline long ironos_sysinfo_console_line(unsigned int index, char *out,
+					       size_t size)
+{
+	return ironos_syscall4(IRONOS_SYS_SYSINFO, IRONOS_SYSINFO_CONSOLE_LINE,
+			       index, (uintptr_t)out, size);
+}
+
+static inline long ironos_net_cmd(unsigned int op, const char *in, char *out,
+				  size_t outlen)
+{
+	return ironos_syscall4(IRONOS_SYS_NET_CMD, op, (uintptr_t)in,
+			       (uintptr_t)out, outlen);
+}
+
+static inline long ironos_hda_cmd(unsigned int op, unsigned int arg)
+{
+	return ironos_syscall2(IRONOS_SYS_HDA_CMD, op, arg);
+}
+
+static inline long ironos_sysctl(unsigned int op, const char *in, char *out,
+				 size_t outlen)
+{
+	return ironos_syscall4(IRONOS_SYS_SYSCTL, op, (uintptr_t)in,
+			       (uintptr_t)out, outlen);
+}
+
+static inline long ironos_net_connect(unsigned int ip, unsigned int port,
+				      unsigned int timeout_ms)
+{
+	return ironos_syscall4(IRONOS_SYS_NET_CONNECT, ip, port, timeout_ms, 0);
+}
+
+static inline long ironos_net_send(long fd, const void *buf, size_t len)
+{
+	return ironos_syscall3(IRONOS_SYS_NET_SEND, (uintptr_t)fd,
+			       (uintptr_t)buf, len);
+}
+
+static inline long ironos_net_recv(long fd, void *buf, size_t len,
+				   unsigned int timeout_ms)
+{
+	return ironos_syscall4(IRONOS_SYS_NET_RECV, (uintptr_t)fd,
+			       (uintptr_t)buf, len, timeout_ms);
+}
+
+static inline long ironos_net_close(long fd)
+{
+	return ironos_syscall2(IRONOS_SYS_NET_CLOSE, (uintptr_t)fd, 0);
+}
+
+static inline long ironos_net_dns(const char *host, unsigned int *out_ip)
+{
+	return ironos_syscall2(IRONOS_SYS_NET_DNS, (uintptr_t)host,
+			       (uintptr_t)out_ip);
+}
+
+static inline long ironos_desktop_cmd(unsigned int cmd, const void *in,
+				      void *out, size_t outlen)
+{
+	return ironos_syscall4(IRONOS_SYS_DESKTOP_CMD, cmd, (uintptr_t)in,
+			       (uintptr_t)out, outlen);
+}
+
+static inline long ironos_tty_set_login(const char *name)
+{
+	return ironos_syscall2(IRONOS_SYS_TTY_SET_LOGIN, (uintptr_t)name, 0);
 }
 
 #endif /* _IRONOS_USER_SYSCALL_H */

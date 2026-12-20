@@ -50,6 +50,41 @@
 #define SYS_SHM_MAP 32
 #define SYS_SIGACTION 33
 #define SYS_SIGRETURN 34
+#define SYS_TTY_SET_FG 35
+#define SYS_TTY_FEED 36
+#define SYS_TTY_ENABLE 37
+#define SYS_INPUT_POLL 38
+#define SYS_DISPLAY_INFO 39
+#define SYS_DISPLAY_MAP 40
+#define SYS_AUTH_STATUS 41
+#define SYS_AUTH_ROOT_SETUP 42
+#define SYS_AUTH_LOGIN 43
+#define SYS_AUTH_WHOAMI 44
+#define SYS_AUTH_VERIFY_CURRENT 45
+#define SYS_AUTH_ADD_USER 46
+#define SYS_AUTH_DEL_USER 47
+#define SYS_AUTH_PASSWD 48
+#define SYS_AUTH_ESCALATE 49
+#define SYS_GETCRED 50
+#define SYS_SETCRED 51
+#define SYS_UMASK 52
+#define SYS_CHMOD 53
+#define SYS_CHOWN 54
+#define SYS_SETLABEL 55
+#define SYS_POWER 56
+#define SYS_SYSINFO 57
+#define SYS_NET_CMD 58
+#define SYS_HDA_CMD 59
+#define SYS_SYSCTL 60
+#define SYS_NET_CONNECT 61
+#define SYS_NET_SEND 62
+#define SYS_NET_RECV 63
+#define SYS_NET_CLOSE 64
+#define SYS_NET_DNS 65
+#define SYS_DESKTOP_CMD 66
+#define SYS_CONSOLE_POLL 67
+#define SYS_TRYWAIT 68
+#define SYS_TTY_SET_LOGIN 69
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

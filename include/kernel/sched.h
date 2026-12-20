@@ -48,6 +48,7 @@ struct task {
 	u64 stack_base;		/* allocated stack base, 0 for the boot task */
 	u64 kstack_top;		/* TSS.rsp0 while this task runs in ring 3 */
 	u64 cr3;		/* user page table, 0 for a kernel task */
+	u64 ctx_cr3;		/* page table active when this task was switched out */
 	u64 user_entry;
 	u64 user_stack;
 	u64 user_arg;

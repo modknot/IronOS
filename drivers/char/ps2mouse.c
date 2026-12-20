@@ -6,7 +6,7 @@
 
 #include <asm/io.h>
 #include <asm/irq.h>
-#include <kernel/gui.h>
+#include <kernel/input.h>
 #include <kernel/keyboard.h>
 #include <kernel/types.h>
 
@@ -96,7 +96,7 @@ static int ps2_byte(u8 data)
 		int dx = (int)packet[1] - ((packet[0] & 0x10) ? 256 : 0);
 		int dy = (int)packet[2] - ((packet[0] & 0x20) ? 256 : 0);
 
-		gui_mouse_event((s8)dx, (s8)(-dy), packet[0] & 0x07);
+		input_mouse_push((s8)dx, (s8)(-dy), packet[0] & 0x07);
 	}
 
 	return 1;

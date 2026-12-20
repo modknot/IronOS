@@ -19,7 +19,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            qemu-system-x86 ovmf imagemagick xorriso mtools busybox-static
+            qemu-system-x86 ovmf imagemagick xorriso mtools busybox-static dosfstools
           rustup target add x86_64-unknown-none x86_64-unknown-uefi
 
       - name: Zig
@@ -32,16 +32,16 @@ jobs:
       - name: Host tests
         run: make test
 
-      - name: Build
+      - name: Build kernel and bundled user apps
         run: make uefi
-
-      - name: Build bundled user apps
-        run: bash scripts/ci-apps.sh
 
       - uses: actions/upload-artifact@v4
         with:
           name: ironos-apps
           path: |
+            build/apps/init.apc
+            build/apps/sh.apc
+            build/apps/desktop.apc
             build/apps/edit.apc
             build/apps/files.apc
             build/apps/procs.apc

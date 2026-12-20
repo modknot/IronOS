@@ -110,7 +110,7 @@ boot_cycle() {
 	qemu-system-x86_64 -machine q35 -m 512M -cpu qemu64,+rdrand -display none -no-reboot \
 		-serial "tcp:127.0.0.1:$port,server=on,wait=off" \
 		"${pflash[@]}" \
-		-drive "file=$disk,format=raw,if=ide,index=0" \
+		-drive "file=$disk,format=raw,file.locking=off,if=ide,index=0" \
 		-netdev user,id=n0 -device virtio-net-pci,netdev=n0 &
 	pid=$!
 	buf=""
@@ -145,6 +145,10 @@ for cycle in 1 2 3 4 5 6; do
 		recovered=1
 		echo "crash: cycle $cycle recovered WAL records:"
 		printf '%s\n' "$buf" | grep -E "wal: rolled back|persist:" | tail -10
+		kill "$pid" 2>/dev/null || true
+		wait "$pid" 2>/dev/null || true
+		pid=""
+		exec 3<&-
 		break
 	fi
 	guest_cmd 'run /iron/work/crash.mexi' 'crash: ext2' 30
