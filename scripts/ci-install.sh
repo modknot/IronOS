@@ -14,6 +14,7 @@ www="$out/www"
 [ -f "$setup" ] || { echo "install: missing $setup"; exit 1; }
 mkdir -p "$out/bootdir/EFI/BOOT" "$www"
 cp "$setup" "$out/bootdir/EFI/BOOT/BOOTX64.EFI"
+rm -f "$disk"
 truncate -s 256M "$disk"
 
 fw=""
@@ -119,7 +120,10 @@ mcopy -i "$disk@@$((2048 * 512))" "$apps_pkg" ::/ironos-apps-1.0.mexi
 # --- build the userspace syscall probe and serve it over HTTP ---
 zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -I"$root/include" \
 	-c -o "$out/sysprobe.o" "$root/tests/syscall_probe.c"
-zig ld.lld -shared --hash-style=sysv -e _start -o "$www/sysprobe.mexi" "$out/sysprobe.o"
+zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -I"$root/include" \
+	-c -o "$out/native.o" "$root/user/runtime/ironos_native.c"
+zig ld.lld -shared --hash-style=sysv -e _start -o "$www/sysprobe.mexi" \
+	"$out/sysprobe.o" "$out/native.o"
 sha=$(sha256sum "$www/sysprobe.mexi" | cut -d' ' -f1)
 busybox httpd -f -p 8010 -h "$www" &
 http_pid=$!

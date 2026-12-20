@@ -1,18 +1,18 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <kernel/gfx.h>
-#include <kernel/gui.h>
-#include <kernel/printk.h>
-#include <kernel/rtc.h>
-#include <kernel/string.h>
-#include <kernel/timer.h>
-#include <kernel/types.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/print.h>
+#include <ironos/io/time.h>
+#include <ironos/io/string.h>
+#include <ironos/io/time.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
 void paint_clock(const struct window *w)
 {
-	struct rtc_time t;
+	struct io_rtc t;
 	char big[8];
 	char small[32];
 	int text_w;
@@ -22,7 +22,7 @@ void paint_clock(const struct window *w)
 	gfx_fill(w->x + 1, w->y + TITLE_H, w->w - 2,
 		 w->h - TITLE_H - 1, COL_BODY);
 
-	if (rtc_read(&t) == 0) {
+	if (io_rtc_read(&t) == 0) {
 		if (gui_clock_is_24h()) {
 			snprintf(big, sizeof(big), "%02u:%02u", t.hour, t.min);
 			if (gui_language_zh())
@@ -54,7 +54,7 @@ void paint_clock(const struct window *w)
 					 t.hour < 12 ? "AM" : "PM");
 		}
 	} else {
-		u32 up = (u32)get_uptime_seconds();
+		u32 up = (u32)io_uptime_seconds();
 
 		snprintf(big, sizeof(big), "%02u:%02u", up / 60, up % 60);
 		snprintf(small, sizeof(small), "%s",

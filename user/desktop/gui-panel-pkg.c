@@ -4,15 +4,15 @@
  * offers one-click installation of .mexi archives found under /disk.
  */
 
-#include <kernel/errno.h>
-#include <kernel/fs.h>
-#include <kernel/gfx.h>
-#include <kernel/printk.h>
-#include <kernel/gui.h>
-#include <kernel/mexi.h>
-#include <kernel/pkgdb.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/print.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/mexi.h>
+#include <ironos/io/pkgdb.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -54,7 +54,7 @@ static int pkg_scan_cb(const char *name, void *arg)
 static void pkg_reload(void)
 {
 	struct pkg_scan_ctx ctx;
-	struct inode *disk = vfs_lookup_path("/disk", ramfs_root());
+	struct io_node *disk = io_fs_lookup("/disk", io_fs_root());
 
 	if (pkg_loaded)
 		pkgdb_free(&pkg_db);
@@ -64,10 +64,10 @@ static void pkg_reload(void)
 	pkg_loaded = 1;
 	memset(pkg_files, 0, sizeof(pkg_files));
 	pkg_file_count = 0;
-	if (disk && S_ISDIR(disk->mode)) {
+	if (disk && IO_IS_DIR(disk->mode)) {
 		ctx.files = pkg_files;
 		ctx.count = 0;
-		vfs_readdir(disk, pkg_scan_cb, &ctx);
+		io_fs_readdir(disk, pkg_scan_cb, &ctx);
 		pkg_file_count = ctx.count;
 	}
 	if (pkg_sel >= pkg_file_count)

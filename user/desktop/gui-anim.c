@@ -4,8 +4,8 @@
  * in one file so redraw and input share timing without new struct fields.
  */
 
-#include <kernel/timer.h>
-#include <kernel/types.h>
+#include <ironos/io/time.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -126,7 +126,7 @@ void gui_hover_set(int app, int zone)
 
 void gui_anim_tick(void)
 {
-	u32 now = get_jiffies();
+	u32 now = io_jiffies();
 	u32 dt;
 	int step;
 	int i;

@@ -8,8 +8,11 @@ manager and graphical desktop from an embedded initramfs.
 
 The code here does not link against another kernel. The boot path, memory
 management, scheduler, file systems, network stack and drivers are all in
-this tree; user programs use the syscall ABI in
-[`include/ironos/syscall.h`](include/ironos/syscall.h).
+this tree. User programs run on the IronOS runtime layers: the kernel exposes
+the syscall ABI in [`include/ironos/syscall.h`](include/ironos/syscall.h), the
+native runtime in `user/runtime/ironos_native.c` is the only ring-3 code that
+executes `int $0x80`, and programs call the `io_*` API in
+[`include/ironos/io/`](include/ironos/io/).
 
 
 ## Requirements
@@ -183,10 +186,14 @@ uses the user-side TLS stack in `user/lib/tls.c` for HTTPS. It streams to
 digest must not come from the same untrusted response. Download and
 installation are separate commands, and fetching never executes a package.
 
-Applications (`.apc`) must be x86-64 ELF64 `ET_DYN` images built for the IronOS
-syscall ABI in [`include/ironos/syscall.h`](include/ironos/syscall.h). Syscalls
-enter through `int $0x80` with the call number in `rax` and arguments in `rdi`,
-`rsi`, `rdx`, `r10`; four-argument calls use `ironos_syscall4()`. The call table
+Applications (`.apc`) must be x86-64 ELF64 `ET_DYN` images linked with the
+native runtime and the `io_*` library. The syscall ABI lives in
+[`include/ironos/syscall.h`](include/ironos/syscall.h); the native runtime
+declares its wrappers in [`include/ironos/native.h`](include/ironos/native.h),
+and high-level programs include [`include/ironos/io/io.h`](include/ironos/io/io.h).
+Syscalls enter through `int $0x80` with the call number in `rax` and arguments
+in `rdi`, `rsi`, `rdx`, `r10`; four-argument calls use `ironos_syscall4()`.
+The call table
 is `IRONOS_SYS_EXIT` (0, exit code in `rdi`), `WRITE` (1), `GETPID` (2),
 `SLEEP` (3), `TIME` (4), `UPTIME` (5), `MEM_ALLOC` (6), `FILE_OPEN` (7),
 `FILE_READ` (8), `FILE_WRITE` (9), `FILE_CLOSE` (10), `FILE_SEEK` (11),
@@ -682,8 +689,8 @@ drivers/         serial, RTC, PS/2 keyboard/mouse, xHCI, AHCI, HDA, virtio-net, 
 fs/              VFS and ramfs; FAT32, NTFS and ext2 split by layer
 net/             net core, ARP, DHCP, IPv4/IPv6, fragments, routes, UDP, TCP, DNS
 security/        authentication core
-user/runtime/    syscall wrappers for ring-3 programs
-user/compat/     kernel headers and ABI shims used by user builds
+user/runtime/    native runtime; only ring-3 code issuing int 0x80
+user/lib/io/     IronOS io_* library (fs, process, console, auth, net, gui)
 user/init/       /bin/init.apc launcher
 user/shell/      /bin/sh.apc commands, package manager, repository, fetch
 user/desktop/    /bin/desktop.apc compositor, windows, panels, fonts, wallpaper
@@ -692,7 +699,7 @@ user/apps/       built-in edit.apc, files.apc, procs.apc
 assets/initramfs/ assembles the embedded built-in .apc payload
 lib/             freestanding string and formatting
 rust/kernel/     page and slab allocator, VMM, global allocator, string
-include/         kernel and syscall ABI headers
+include/         kernel headers, syscall ABI, native runtime and io API headers
 scripts/         CI and build helper scripts
 ```
 

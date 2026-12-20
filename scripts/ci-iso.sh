@@ -19,7 +19,7 @@ cp "$setup" "$out/esp/EFI/BOOT/BOOTX64.EFI"
 cp "$setup" "$out/esp/SETUP.EFI"
 cp "$root/LICENSE" "$out/root/LICENSE" 2>/dev/null || true
 
-truncate -s 16M "$out/esp.img"
+truncate -s 24M "$out/esp.img"
 mkfs.vfat -F 16 -n IRONOS_ESP "$out/esp.img" >/dev/null
 mmd -i "$out/esp.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$out/esp.img" "$out/esp/EFI/BOOT/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI

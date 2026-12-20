@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/ed25519.h>
-#include <kernel/errno.h>
-#include <kernel/fs.h>
-#include <kernel/mexi.h>
-#include <kernel/mm.h>
-#include <kernel/pkgdb.h>
-#include <kernel/pkgrepo.h>
-#include <kernel/printk.h>
-#include <kernel/security.h>
-#include <kernel/string.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/mexi.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/pkgdb.h>
+#include <ironos/io/pkgrepo.h>
+#include <ironos/io/print.h>
+#include <ironos/io/auth.h>
+#include <ironos/io/string.h>
 
 #include "shell.h"
 
@@ -112,14 +112,14 @@ static int valid_package_path(const char *path)
 	return 1;
 }
 
-static int read_exact(struct inode *inode, void *buffer, size_t size,
+static int read_exact(struct io_node *inode, void *buffer, size_t size,
 		      u64 offset)
 {
 	u8 *out = buffer;
 	size_t done = 0;
 
 	while (done < size) {
-		ssize_t n = vfs_read(inode, out + done, size - done,
+		ssize_t n = io_fs_read_at(inode, out + done, size - done,
 				     offset + done);
 
 		if (n <= 0)
@@ -139,12 +139,12 @@ static void repo_cache_path(u32 index, char *path, size_t size)
 
 static int load_config(struct pkgrepo_config *config)
 {
-	struct inode *inode = vfs_lookup_path(PKGREPO_CONFIG_PATH,
-					      ramfs_root());
+	struct io_node *inode = io_fs_lookup(PKGREPO_CONFIG_PATH,
+					      io_fs_root());
 	u32 i;
 	int ret;
 
-	if (!inode || !S_ISREG(inode->mode) ||
+	if (!inode || !IO_IS_FILE(inode->mode) ||
 	    inode->size != sizeof(*config))
 		return -ENOENT;
 	ret = read_exact(inode, config, sizeof(*config), 0);
@@ -162,42 +162,42 @@ static int load_config(struct pkgrepo_config *config)
 
 static int ensure_cfg_dir(void)
 {
-	struct inode *dir = vfs_lookup_path("/iron/cfg", ramfs_root());
+	struct io_node *dir = io_fs_lookup("/iron/cfg", io_fs_root());
 	int ret;
 
 	if (dir)
-		return S_ISDIR(dir->mode) ? 0 : -ENOTDIR;
-	ret = vfs_mkdir(ramfs_root(), "/iron/cfg");
+		return IO_IS_DIR(dir->mode) ? 0 : -ENOTDIR;
+	ret = io_fs_mkdir(io_fs_root(), "/iron/cfg");
 	if (ret < 0 && ret != -EEXIST)
 		return ret;
-	dir = vfs_lookup_path("/iron/cfg", ramfs_root());
-	return dir && S_ISDIR(dir->mode) ? 0 : -ENOENT;
+	dir = io_fs_lookup("/iron/cfg", io_fs_root());
+	return dir && IO_IS_DIR(dir->mode) ? 0 : -ENOENT;
 }
 
 static int save_config(const struct pkgrepo_config *config)
 {
-	struct inode *inode;
+	struct io_node *inode;
 	ssize_t n;
 	int ret;
 
 	ret = ensure_cfg_dir();
 	if (ret < 0)
 		return ret;
-	inode = vfs_lookup_path(PKGREPO_CONFIG_PATH, ramfs_root());
+	inode = io_fs_lookup(PKGREPO_CONFIG_PATH, io_fs_root());
 	if (!inode)
-		inode = vfs_create_file(ramfs_root(), PKGREPO_CONFIG_PATH);
+		inode = io_fs_create_file(io_fs_root(), PKGREPO_CONFIG_PATH);
 	if (!inode)
 		return -EIO;
-	n = vfs_truncate(inode, 0);
+	n = io_fs_truncate(inode, 0);
 	if (n < 0)
 		return (int)n;
-	n = vfs_write(inode, config, sizeof(*config), 0);
+	n = io_fs_write_at(inode, config, sizeof(*config), 0);
 	if (n != (ssize_t)sizeof(*config))
 		return n < 0 ? (int)n : -EIO;
-	return vfs_chmod(inode, 0600);
+	return io_fs_chmod(inode, 0600);
 }
 
-static int metadata_entry(struct inode *inode, u64 index,
+static int metadata_entry(struct io_node *inode, u64 index,
 			  struct pkgrepo_entry *entry)
 {
 	u64 offset = PKGREPO_METADATA_HEADER_SIZE +
@@ -206,7 +206,7 @@ static int metadata_entry(struct inode *inode, u64 index,
 	return read_exact(inode, entry, sizeof(*entry), offset);
 }
 
-static int verify_metadata(struct inode *inode,
+static int verify_metadata(struct io_node *inode,
 			   const struct pkgrepo_slot *slot)
 {
 	struct pkgrepo_metadata_header header;
@@ -250,17 +250,17 @@ static int verify_metadata(struct inode *inode,
 
 		if (metadata_size > PKGREPO_METADATA_MAX)
 			return -EINVAL;
-		message = kmalloc((size_t)metadata_size);
+		message = io_mem_alloc((size_t)metadata_size);
 		if (!message)
 			return -ENOMEM;
 		ret = read_exact(inode, message, (size_t)metadata_size, 0);
 		if (ret < 0) {
-			kfree(message);
+			io_mem_free(message);
 			return ret;
 		}
 		ok = iron_ed25519_verify(slot->public_key, signature, message,
 					 (size_t)metadata_size);
-		kfree(message);
+		io_mem_free(message);
 		return ok ? 0 : -EACCES;
 	}
 }
@@ -330,7 +330,7 @@ static int repo_reverse_conflict(struct pkgdb *db, const char *name,
 
 			if (!strcmp(dep->name, name) &&
 			    strcmp(dep->version, version)) {
-				printk("pkg: dependency conflict: %s %s requires %s %s\n",
+				io_print("pkg: dependency conflict: %s %s requires %s %s\n",
 				       package->name, package->version,
 				       dep->name, dep->version);
 				return 1;
@@ -363,28 +363,28 @@ static int update_one(const struct pkgrepo_config *config,
 
 static int ensure_work_dir(void)
 {
-	struct inode *dir = vfs_lookup_path("/iron/work", ramfs_root());
+	struct io_node *dir = io_fs_lookup("/iron/work", io_fs_root());
 	int ret;
 
 	if (dir)
-		return S_ISDIR(dir->mode) ? 0 : -ENOTDIR;
-	ret = vfs_mkdir(ramfs_root(), "/iron/work");
+		return IO_IS_DIR(dir->mode) ? 0 : -ENOTDIR;
+	ret = io_fs_mkdir(io_fs_root(), "/iron/work");
 	if (ret < 0 && ret != -EEXIST)
 		return ret;
-	dir = vfs_lookup_path("/iron/work", ramfs_root());
-	return dir && S_ISDIR(dir->mode) ? 0 : -ENOENT;
+	dir = io_fs_lookup("/iron/work", io_fs_root());
+	return dir && IO_IS_DIR(dir->mode) ? 0 : -ENOENT;
 }
 
 static int load_slot_metadata(const struct pkgrepo_config *config, u32 index,
-			      struct inode **metadata)
+			      struct io_node **metadata)
 {
 	char path[64];
-	struct inode *inode;
+	struct io_node *inode;
 	int ret;
 
 	repo_cache_path(index, path, sizeof(path));
-	inode = vfs_lookup_path(path, ramfs_root());
-	if (!inode || !S_ISREG(inode->mode))
+	inode = io_fs_lookup(path, io_fs_root());
+	if (!inode || !IO_IS_FILE(inode->mode))
 		return -ENOENT;
 	ret = verify_metadata(inode, &config->slots[index]);
 	if (ret < 0)
@@ -393,7 +393,7 @@ static int load_slot_metadata(const struct pkgrepo_config *config, u32 index,
 	return 0;
 }
 
-static int repo_find_entry(struct inode *metadata, const char *name,
+static int repo_find_entry(struct io_node *metadata, const char *name,
 			   const char *version, struct pkgrepo_entry *out)
 {
 	struct pkgrepo_metadata_header header;
@@ -432,7 +432,7 @@ static int repo_find_any(const struct pkgrepo_config *config,
 
 	for (i = 0; i < config->count; i++) {
 		struct pkgrepo_entry entry;
-		struct inode *metadata;
+		struct io_node *metadata;
 		int ret;
 
 		ret = load_slot_metadata(config, i, &metadata);
@@ -460,7 +460,7 @@ static int repo_fetch_entry(const struct pkgrepo_slot *slot,
 {
 	char url[PKGREPO_URL_MAX + PKGREPO_ENTRY_PATH_MAX];
 	char sha256[65];
-	char name[NAME_MAX + 1];
+	char name[IO_NAME_MAX + 1];
 	const char *slash = strrchr(entry->path, '/');
 	int ret;
 
@@ -469,8 +469,8 @@ static int repo_fetch_entry(const struct pkgrepo_slot *slot,
 	    strcmp(name + strlen(name) - 5, ".mexi"))
 		return -EINVAL;
 	snprintf(target, target_size, "/iron/work/repo-%s", name);
-	if (vfs_lookup_path(target, ramfs_root()))
-		(void)vfs_unlink(ramfs_root(), target);
+	if (io_fs_lookup(target, io_fs_root()))
+		(void)io_fs_unlink(io_fs_root(), target);
 	ret = build_url(slot, entry->path, url, sizeof(url));
 	if (ret < 0)
 		return ret;
@@ -488,7 +488,7 @@ static int repo_install_package(const struct pkgrepo_config *config,
 	struct pkgrepo_entry entry;
 	struct mexi_archive_info info;
 	u32 slot;
-	char target[NAME_MAX + 32];
+	char target[IO_NAME_MAX + 32];
 	u64 i;
 	int ret;
 
@@ -496,7 +496,7 @@ static int repo_install_package(const struct pkgrepo_config *config,
 		return -EINVAL;
 	ret = repo_find_any(config, name, version, &slot, &entry);
 	if (ret < 0) {
-		printk("pkg: %s%s%s not found in repository\n", name,
+		io_print("pkg: %s%s%s not found in repository\n", name,
 		       version ? " " : "", version ? version : "");
 		return ret;
 	}
@@ -511,7 +511,7 @@ static int repo_install_package(const struct pkgrepo_config *config,
 							  entry.version);
 
 				if (cmp > 0) {
-					printk("pkg: %s %s is newer than %s; "
+					io_print("pkg: %s %s is newer than %s; "
 					       "refusing downgrade\n",
 					       entry.name, installed->version,
 					       entry.version);
@@ -524,7 +524,7 @@ static int repo_install_package(const struct pkgrepo_config *config,
 					return -EBUSY;
 				}
 				if (cmp == 0) {
-					printk("pkg: %s %s already installed\n",
+					io_print("pkg: %s %s already installed\n",
 					       entry.name, entry.version);
 					pkgdb_free(&db);
 					return 0;
@@ -544,14 +544,14 @@ static int repo_install_package(const struct pkgrepo_config *config,
 	ret = repo_fetch_entry(&config->slots[slot], &entry, target,
 			       sizeof(target));
 	if (ret < 0) {
-		printk("pkg: cannot fetch %s %s (%d)\n", entry.name,
+		io_print("pkg: cannot fetch %s %s (%d)\n", entry.name,
 		       entry.version, ret);
 		return ret;
 	}
 	ret = mexi_archive_info(target, &info);
 	if (ret < 0) {
-		printk("pkg: cannot read %s metadata (%d)\n", name, ret);
-		(void)vfs_unlink(ramfs_root(), target);
+		io_print("pkg: cannot read %s metadata (%d)\n", name, ret);
+		(void)io_fs_unlink(io_fs_root(), target);
 		return ret;
 	}
 	for (i = 0; i < info.dependency_count; i++) {
@@ -566,13 +566,13 @@ static int repo_install_package(const struct pkgrepo_config *config,
 							  info.dependencies[i].version);
 
 				if (cmp > 0) {
-					printk("pkg: dependency conflict: %s %s "
+					io_print("pkg: dependency conflict: %s %s "
 					       "required, %s installed\n",
 					       info.dependencies[i].name,
 					       info.dependencies[i].version,
 					       installed->version);
 					pkgdb_free(&db);
-					(void)vfs_unlink(ramfs_root(), target);
+					(void)io_fs_unlink(io_fs_root(), target);
 					return -EINVAL;
 				}
 				if (cmp == 0)
@@ -586,12 +586,12 @@ static int repo_install_package(const struct pkgrepo_config *config,
 					   info.dependencies[i].name,
 					   info.dependencies[i].version, depth + 1);
 		if (ret < 0) {
-			(void)vfs_unlink(ramfs_root(), target);
+			(void)io_fs_unlink(io_fs_root(), target);
 			return ret;
 		}
 	}
 	ret = mexi_install_file(target);
-	(void)vfs_unlink(ramfs_root(), target);
+	(void)io_fs_unlink(io_fs_root(), target);
 	return ret;
 }
 
@@ -599,7 +599,7 @@ static int repo_update_slot(const struct pkgrepo_config *config, u32 index)
 {
 	char cache[64];
 	char url[PKGREPO_URL_MAX];
-	struct inode *metadata;
+	struct io_node *metadata;
 	struct pkgrepo_metadata_header header;
 	u64 count;
 	u64 i;
@@ -607,23 +607,23 @@ static int repo_update_slot(const struct pkgrepo_config *config, u32 index)
 	int ret;
 
 	repo_cache_path(index, cache, sizeof(cache));
-	if (vfs_lookup_path(cache, ramfs_root()))
-		(void)vfs_unlink(ramfs_root(), cache);
+	if (io_fs_lookup(cache, io_fs_root()))
+		(void)io_fs_unlink(io_fs_root(), cache);
 	ret = build_url(&config->slots[index], "repo.meta", url, sizeof(url));
 	if (ret < 0) {
-		printk("pkg: repository %u URL is too long\n", index + 1);
+		io_print("pkg: repository %u URL is too long\n", index + 1);
 		return ret;
 	}
 	ret = pkg_fetch_to(url, NULL, cache);
 	if (ret < 0) {
-		printk("pkg: repository %u update failed (%d)\n", index + 1, ret);
+		io_print("pkg: repository %u update failed (%d)\n", index + 1, ret);
 		return ret;
 	}
-	metadata = vfs_lookup_path(cache, ramfs_root());
+	metadata = io_fs_lookup(cache, io_fs_root());
 	ret = verify_metadata(metadata, &config->slots[index]);
 	if (ret < 0) {
-		(void)vfs_unlink(ramfs_root(), cache);
-		printk("pkg: repository metadata signature rejected (%d)\n", ret);
+		(void)io_fs_unlink(io_fs_root(), cache);
+		io_print("pkg: repository metadata signature rejected (%d)\n", ret);
 		return ret;
 	}
 	ret = read_exact(metadata, &header, sizeof(header), 0);
@@ -639,16 +639,16 @@ static int repo_update_slot(const struct pkgrepo_config *config, u32 index)
 		ret = update_one(config, &entry);
 		if (ret < 0) {
 			failed = 1;
-			printk("pkg: update %s %s failed (%d)\n",
+			io_print("pkg: update %s %s failed (%d)\n",
 			       entry.name, entry.version, ret);
 		}
 	}
-	printk("pkg: repository %u: %llu entries\n", index + 1,
+	io_print("pkg: repository %u: %llu entries\n", index + 1,
 	       (unsigned long long)count);
 	return failed ? -EIO : (int)count;
 }
 
-void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
+void cmd_pkg_repo(struct io_node *cwd, int argc, char **argv)
 {
 	struct pkgrepo_config config;
 	u64 total = 0;
@@ -657,8 +657,8 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 	int ret;
 
 	(void)cwd;
-	if (security_current_cred()->uid != 0) {
-		printk("pkg: repository management requires root\n");
+	if (io_auth_cred()->uid != 0) {
+		io_print("pkg: repository management requires root\n");
 		return;
 	}
 	if (argc == 4 && !strcmp(argv[1], "add")) {
@@ -668,7 +668,7 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 		if (!valid_url(argv[2]) ||
 		    parse_hex(argv[3], slot.public_key,
 			      sizeof(slot.public_key)) < 0) {
-			printk("pkg: repository URL or public key is invalid\n");
+			io_print("pkg: repository URL or public key is invalid\n");
 			return;
 		}
 		strcpy(slot.base_url, argv[2]);
@@ -686,7 +686,7 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 		}
 		if (i == config.count) {
 			if (config.count >= PKGREPO_MAX_REPOS) {
-				printk("pkg: repository table is full (%u max)\n",
+				io_print("pkg: repository table is full (%u max)\n",
 				       PKGREPO_MAX_REPOS);
 				return;
 			}
@@ -695,7 +695,7 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 		memcpy(config.magic, "IPREPO02", 8);
 		config.version = 2;
 		ret = save_config(&config);
-		printk("pkg: repository %s (%u configured)\n",
+		io_print("pkg: repository %s (%u configured)\n",
 		       ret < 0 ? "configuration failed" : "configured",
 		       config.count);
 		return;
@@ -703,16 +703,16 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 	if (argc == 2 && !strcmp(argv[1], "list")) {
 		ret = load_config(&config);
 		if (ret < 0) {
-			printk("pkg: repository is not configured (%d)\n", ret);
+			io_print("pkg: repository is not configured (%d)\n", ret);
 			return;
 		}
 		for (i = 0; i < config.count; i++) {
 			char cache[64];
-			struct inode *meta;
+			struct io_node *meta;
 
 			repo_cache_path(i, cache, sizeof(cache));
-			meta = vfs_lookup_path(cache, ramfs_root());
-			printk("  %u: %s (%s)\n", i + 1,
+			meta = io_fs_lookup(cache, io_fs_root());
+			io_print("  %u: %s (%s)\n", i + 1,
 			       config.slots[i].base_url,
 			       meta ? "cached" : "no cache");
 		}
@@ -723,7 +723,7 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 
 		ret = load_config(&config);
 		if (ret < 0) {
-			printk("pkg: repository is not configured (%d)\n", ret);
+			io_print("pkg: repository is not configured (%d)\n", ret);
 			return;
 		}
 		for (i = 0; i < config.count; i++) {
@@ -737,7 +737,7 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 			remove_index = (u32)(argv[2][0] - '1');
 		}
 		if (remove_index >= config.count) {
-			printk("pkg: no such repository %s\n", argv[2]);
+			io_print("pkg: no such repository %s\n", argv[2]);
 			return;
 		}
 		for (i = remove_index; i + 1 < config.count; i++)
@@ -751,22 +751,22 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 			for (i = remove_index; i < config.count; i++) {
 				char from[64];
 				char to[64];
-				struct inode *src;
-				struct inode *dst;
+				struct io_node *src;
+				struct io_node *dst;
 				u8 *buffer;
 				u64 pos = 0;
 
 				repo_cache_path(i + 1, from, sizeof(from));
 				repo_cache_path(i, to, sizeof(to));
-				src = vfs_lookup_path(from, ramfs_root());
-				if (!src || !S_ISREG(src->mode))
+				src = io_fs_lookup(from, io_fs_root());
+				if (!src || !IO_IS_FILE(src->mode))
 					continue;
-				if (vfs_lookup_path(to, ramfs_root()))
-					(void)vfs_unlink(ramfs_root(), to);
-				dst = vfs_create_file(ramfs_root(), to);
+				if (io_fs_lookup(to, io_fs_root()))
+					(void)io_fs_unlink(io_fs_root(), to);
+				dst = io_fs_create_file(io_fs_root(), to);
 				if (!dst)
 					continue;
-				buffer = kmalloc(2048);
+				buffer = io_mem_alloc(2048);
 				if (!buffer)
 					continue;
 				while (pos < src->size) {
@@ -775,49 +775,49 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 
 					if (chunk > src->size - pos)
 						chunk = (size_t)(src->size - pos);
-					n = vfs_read(src, buffer, chunk, pos);
+					n = io_fs_read_at(src, buffer, chunk, pos);
 					if (n <= 0)
 						break;
-					if (vfs_write(dst, buffer, (size_t)n,
+					if (io_fs_write_at(dst, buffer, (size_t)n,
 						      pos) != n)
 						break;
 					pos += (u64)n;
 				}
-				kfree(buffer);
-				(void)vfs_unlink(ramfs_root(), from);
+				io_mem_free(buffer);
+				(void)io_fs_unlink(io_fs_root(), from);
 			}
 			repo_cache_path(config.count, old_cache, sizeof(old_cache));
-			if (vfs_lookup_path(old_cache, ramfs_root()))
-				(void)vfs_unlink(ramfs_root(), old_cache);
+			if (io_fs_lookup(old_cache, io_fs_root()))
+				(void)io_fs_unlink(io_fs_root(), old_cache);
 		}
 		if (!config.count) {
-			if (vfs_lookup_path(PKGREPO_CONFIG_PATH, ramfs_root()))
-				(void)vfs_unlink(ramfs_root(),
+			if (io_fs_lookup(PKGREPO_CONFIG_PATH, io_fs_root()))
+				(void)io_fs_unlink(io_fs_root(),
 						 PKGREPO_CONFIG_PATH);
 		} else {
 			ret = save_config(&config);
 			if (ret < 0) {
-				printk("pkg: repository save failed (%d)\n", ret);
+				io_print("pkg: repository save failed (%d)\n", ret);
 				return;
 			}
 		}
-		printk("pkg: repository removed\n");
+		io_print("pkg: repository removed\n");
 		return;
 	}
 	if (argc != 2 || strcmp(argv[1], "update")) {
-		printk("usage: pkg repo add <http-url> <ed25519-public-key> | "
+		io_print("usage: pkg repo add <http-url> <ed25519-public-key> | "
 		       "pkg repo list | pkg repo remove <url|index> | "
 		       "pkg repo update\n");
 		return;
 	}
 	ret = load_config(&config);
 	if (ret < 0) {
-		printk("pkg: repository is not configured (%d)\n", ret);
+		io_print("pkg: repository is not configured (%d)\n", ret);
 		return;
 	}
 	ret = ensure_cfg_dir();
 	if (ret < 0) {
-		printk("pkg: cannot create repository cache directory (%d)\n", ret);
+		io_print("pkg: cannot create repository cache directory (%d)\n", ret);
 		return;
 	}
 	for (i = 0; i < config.count; i++) {
@@ -828,9 +828,9 @@ void cmd_pkg_repo(struct inode *cwd, int argc, char **argv)
 			total += (u64)ret;
 	}
 	if (failed)
-		printk("pkg: repository update incomplete\n");
+		io_print("pkg: repository update incomplete\n");
 	else
-		printk("pkg: repository update complete (%llu entries)\n",
+		io_print("pkg: repository update complete (%llu entries)\n",
 		       (unsigned long long)total);
 }
 
@@ -845,12 +845,12 @@ void cmd_pkg_repo_search(const char *term)
 
 	ret = load_config(&config);
 	if (ret < 0) {
-		printk("pkg: repository metadata unavailable (%d); "
+		io_print("pkg: repository metadata unavailable (%d); "
 		       "run pkg repo update\n", ret);
 		return;
 	}
 	for (i = 0; i < config.count; i++) {
-		struct inode *metadata;
+		struct io_node *metadata;
 		u64 j;
 
 		if (load_slot_metadata(&config, i, &metadata) < 0)
@@ -865,17 +865,17 @@ void cmd_pkg_repo_search(const char *term)
 				break;
 			if (term && *term && !strstr(entry.name, term))
 				continue;
-			printk("  %s %s\n", entry.name, entry.version);
+			io_print("  %s %s\n", entry.name, entry.version);
 			matches++;
 		}
 	}
 	if (!cached) {
-		printk("pkg: repository metadata unavailable (-2); "
+		io_print("pkg: repository metadata unavailable (-2); "
 		       "run pkg repo update\n");
 		return;
 	}
 	if (!matches)
-		printk("  no matching packages\n");
+		io_print("  no matching packages\n");
 }
 
 int pkg_repo_install(const char *name, const char *version)
@@ -885,32 +885,32 @@ int pkg_repo_install(const char *name, const char *version)
 	u32 i;
 	int cached = 0;
 
-	if (security_current_cred()->uid != 0) {
-		printk("pkg: install requires root\n");
+	if (io_auth_cred()->uid != 0) {
+		io_print("pkg: install requires root\n");
 		return -EPERM;
 	}
 	ret = load_config(&config);
 	if (ret < 0) {
-		printk("pkg: repository metadata unavailable (%d); "
+		io_print("pkg: repository metadata unavailable (%d); "
 		       "run pkg repo update\n", ret);
 		return ret;
 	}
 	for (i = 0; i < config.count && !cached; i++) {
-		struct inode *metadata;
+		struct io_node *metadata;
 
 		if (load_slot_metadata(&config, i, &metadata) == 0)
 			cached = 1;
 	}
 	if (!cached) {
-		printk("pkg: repository metadata unavailable (-2); "
+		io_print("pkg: repository metadata unavailable (-2); "
 		       "run pkg repo update\n");
 		return -ENOENT;
 	}
 	ret = repo_install_package(&config, name, version, 0);
 	if (ret < 0)
-		printk("pkg: install %s failed (%d)\n", name, ret);
+		io_print("pkg: install %s failed (%d)\n", name, ret);
 	else
-		printk("pkg: install %s complete\n", name);
+		io_print("pkg: install %s complete\n", name);
 	return ret;
 }
 
@@ -927,7 +927,7 @@ int pkg_repo_show_entry(const char *name, const char *version)
 	ret = repo_find_any(&config, name, version, &slot, &entry);
 	if (ret < 0)
 		return ret;
-	printk("available: %s %s (%s)\n", entry.name, entry.version,
+	io_print("available: %s %s (%s)\n", entry.name, entry.version,
 	       entry.path);
 	return 0;
 }

@@ -10,7 +10,7 @@ mkdir -p "$out"
 
 common_flags=(-target x86_64-freestanding-none -O2 -fPIC -nostdlib
 	-fno-builtin -Wno-unused-parameter -Wall -Wextra
-	-I"$root/user/compat" -I"$root/include" -I"$root/user/runtime")
+	-I"$root/include" -I"$root/user/runtime" -I"$root/user/lib/io")
 cc=("zig" cc "${common_flags[@]}")
 
 compile() {
@@ -24,12 +24,20 @@ link_apc() {
 }
 
 # Runtime shared by every user program.
+compile user/runtime/ironos_native.c "$out/native.o"
 compile user/runtime/ironos_rt.c "$out/ironos_rt.o"
 compile lib/vsprintf.c "$out/vsnprintf.o"
-compile user/lib/ironos_compat.c "$out/compat.o"
 compile user/lib/crc32.c "$out/crc32.o"
 
-common_objs=("$out/ironos_rt.o" "$out/vsnprintf.o" "$out/compat.o" "$out/crc32.o")
+io_objs=()
+for src in "$root"/user/lib/io/*.c; do
+	name=$(basename "${src%.c}")
+	obj="$out/io_${name//-/_}.o"
+	compile "user/lib/io/$(basename "$src")" "$obj"
+	io_objs+=("$obj")
+done
+
+common_objs=("$out/ironos_rt.o" "$out/vsnprintf.o" "$out/native.o" "$out/crc32.o" "${io_objs[@]}")
 
 # init: root launcher for desktop and shell.
 compile user/init/init.c "$out/init.o"
@@ -74,7 +82,7 @@ link_apc desktop "${common_objs[@]}" "${desktop_objs[@]}"
 # Bundled demo apps (unchanged ring-3 runtime ABI).
 for app in edit files procs; do
 	compile "user/apps/$app.c" "$out/$app.o"
-	link_apc "$app" "$out/ironos_rt.o" "$out/$app.o"
+	link_apc "$app" "${common_objs[@]}" "$out/$app.o"
 done
 
 cc -std=gnu11 -O2 -Wall -Wextra -o "$out/mexi-pack" "$root/tools/mexi-pack.c"

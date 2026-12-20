@@ -1,83 +1,83 @@
-#include <ironos/syscall.h>
+#include <ironos/io/io.h>
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/console.h>
-#include <kernel/errno.h>
-#include <kernel/fat32.h>
-#include <kernel/fs.h>
-#include <kernel/printk.h>
-#include <kernel/sched.h>
-#include <kernel/security.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/console.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/print.h>
+#include <ironos/io/process.h>
+#include <ironos/io/auth.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #include "shell.h"
 
 static int print_dir_entry(const char *name, void *arg)
 {
-	struct inode *dir = arg;
-	struct inode *inode = vfs_lookup_child(dir, name);
+	struct io_node *dir = arg;
+	struct io_node *inode = io_fs_child(dir, name);
 
 	if (!inode)
 		return 0;
 
-	printk("%s%s\n", name, S_ISDIR(inode->mode) ? "/" : "");
+	io_print("%s%s\n", name, IO_IS_DIR(inode->mode) ? "/" : "");
 
 	return 0;
 }
 
-void cmd_ls(struct inode *cwd, int argc, char **argv)
+void cmd_ls(struct io_node *cwd, int argc, char **argv)
 {
-	struct inode *target;
+	struct io_node *target;
 	const char *path = argc > 1 ? argv[1] : ".";
 
-	target = vfs_lookup_path(path, cwd);
+	target = io_fs_lookup(path, cwd);
 
 	if (!target) {
-		printk("ls: %s: no such file or directory\n", path);
+		io_print("ls: %s: no such file or directory\n", path);
 		return;
 	}
 
-	if (S_ISDIR(target->mode))
-		vfs_readdir(target, print_dir_entry, target);
+	if (IO_IS_DIR(target->mode))
+		io_fs_readdir(target, print_dir_entry, target);
 	else
-		printk("%s\n", vfs_basename(path));
+		io_print("%s\n", io_fs_basename(path));
 }
 
-void cmd_cat(struct inode *cwd, int argc, char **argv)
+void cmd_cat(struct io_node *cwd, int argc, char **argv)
 {
-	struct inode *inode;
+	struct io_node *inode;
 	char buf[512];
 	ssize_t n;
 	u64 pos = 0;
 
 	if (argc < 2) {
-		printk("usage: cat <file>\n");
+		io_print("usage: cat <file>\n");
 		return;
 	}
 
-	inode = vfs_lookup_path(argv[1], cwd);
+	inode = io_fs_lookup(argv[1], cwd);
 	if (!inode) {
-		printk("cat: %s: no such file or directory\n", argv[1]);
+		io_print("cat: %s: no such file or directory\n", argv[1]);
 		return;
 	}
 
-	if (!S_ISREG(inode->mode)) {
-		printk("cat: %s: is a directory\n", argv[1]);
+	if (!IO_IS_FILE(inode->mode)) {
+		io_print("cat: %s: is a directory\n", argv[1]);
 		return;
 	}
 
-	while ((n = vfs_read(inode, buf, sizeof(buf), pos)) > 0) {
-		console_write(buf, (size_t)n);
+	while ((n = io_fs_read_at(inode, buf, sizeof(buf), pos)) > 0) {
+		io_console_write(buf, (size_t)n);
 		pos += (u64)n;
 	}
 
 	if (n < 0)
-		printk("cat: %s: %s\n", argv[1], strerror((int)n));
+		io_print("cat: %s: %s\n", argv[1], strerror((int)n));
 
-	printk("\n");
+	io_print("\n");
 }
 
-void cmd_echo(struct inode *cwd, int argc, char **argv)
+void cmd_echo(struct io_node *cwd, int argc, char **argv)
 {
 	char line[SHELL_LINE_MAX];
 	char *outfile = NULL;
@@ -88,7 +88,7 @@ void cmd_echo(struct inode *cwd, int argc, char **argv)
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], ">") || !strcmp(argv[i], ">>")) {
 			if (i + 1 >= argc) {
-				printk("echo: missing redirection target\n");
+				io_print("echo: missing redirection target\n");
 				return;
 			}
 			append = !strcmp(argv[i], ">>");
@@ -114,20 +114,20 @@ void cmd_echo(struct inode *cwd, int argc, char **argv)
 	line[len] = '\0';
 
 	if (outfile) {
-		struct inode *inode = vfs_lookup_path(outfile, cwd);
+		struct io_node *inode = io_fs_lookup(outfile, cwd);
 		ssize_t ret;
 		u64 write_pos = 0;
 
 		if (!inode)
-			inode = vfs_create_file(cwd, outfile);
+			inode = io_fs_create_file(cwd, outfile);
 		if (!inode) {
-			printk("echo: cannot create %s\n", outfile);
+			io_print("echo: cannot create %s\n", outfile);
 			return;
 		}
 		if (!append) {
-			ret = vfs_truncate(inode, 0);
+			ret = io_fs_truncate(inode, 0);
 			if (ret < 0) {
-				printk("echo: %s: %s\n", outfile,
+				io_print("echo: %s: %s\n", outfile,
 				       strerror((int)ret));
 				return;
 			}
@@ -135,101 +135,101 @@ void cmd_echo(struct inode *cwd, int argc, char **argv)
 			write_pos = inode->size;
 		}
 		line[len++] = '\n';
-		ret = vfs_write(inode, line, len, write_pos);
+		ret = io_fs_write_at(inode, line, len, write_pos);
 		if (ret != (ssize_t)len) {
-			printk("echo: %s: %s\n", outfile,
+			io_print("echo: %s: %s\n", outfile,
 			       strerror(ret < 0 ? (int)ret : -EIO));
 			return;
 		}
 	} else {
-		printk("%s\n", line);
+		io_print("%s\n", line);
 	}
 }
 
-void cmd_mkdir(struct inode *cwd, int argc, char **argv)
+void cmd_mkdir(struct io_node *cwd, int argc, char **argv)
 {
 	int ret;
 
 	if (argc < 2) {
-		printk("usage: mkdir <dir>\n");
+		io_print("usage: mkdir <dir>\n");
 		return;
 	}
 
-	ret = vfs_mkdir(cwd, argv[1]);
+	ret = io_fs_mkdir(cwd, argv[1]);
 	if (ret < 0)
-		printk("mkdir: %s: %s\n", argv[1], strerror(ret));
+		io_print("mkdir: %s: %s\n", argv[1], strerror(ret));
 }
 
-void cmd_touch(struct inode *cwd, int argc, char **argv)
+void cmd_touch(struct io_node *cwd, int argc, char **argv)
 {
-	struct inode *inode;
+	struct io_node *inode;
 
 	if (argc < 2) {
-		printk("usage: touch <file>\n");
+		io_print("usage: touch <file>\n");
 		return;
 	}
 
-	inode = vfs_lookup_path(argv[1], cwd);
+	inode = io_fs_lookup(argv[1], cwd);
 	if (!inode)
-		inode = vfs_create_file(cwd, argv[1]);
+		inode = io_fs_create_file(cwd, argv[1]);
 
 	if (!inode)
-		printk("touch: cannot create %s\n", argv[1]);
+		io_print("touch: cannot create %s\n", argv[1]);
 }
 
-void cmd_rm(struct inode *cwd, int argc, char **argv)
+void cmd_rm(struct io_node *cwd, int argc, char **argv)
 {
-	struct inode *target;
+	struct io_node *target;
 	int ret;
 
 	if (argc < 2) {
-		printk("usage: rm <file>\n");
+		io_print("usage: rm <file>\n");
 		return;
 	}
 
-	target = vfs_lookup_path(argv[1], cwd);
-	if (target && S_ISDIR(target->mode))
-		ret = vfs_rmdir(cwd, argv[1]);
+	target = io_fs_lookup(argv[1], cwd);
+	if (target && IO_IS_DIR(target->mode))
+		ret = io_fs_rmdir(cwd, argv[1]);
 	else
-		ret = vfs_unlink(cwd, argv[1]);
+		ret = io_fs_unlink(cwd, argv[1]);
 	if (ret < 0)
-		printk("rm: %s: %s\n", argv[1], strerror(ret));
+		io_print("rm: %s: %s\n", argv[1], strerror(ret));
 }
 
-void cmd_rmdir(struct inode *cwd, int argc, char **argv)
+void cmd_rmdir(struct io_node *cwd, int argc, char **argv)
 {
 	int ret;
 
 	if (argc < 2) {
-		printk("usage: rmdir <dir>\n");
+		io_print("usage: rmdir <dir>\n");
 		return;
 	}
-	ret = vfs_rmdir(cwd, argv[1]);
+	ret = io_fs_rmdir(cwd, argv[1]);
 	if (ret < 0)
-		printk("rmdir: %s: %s\n", argv[1], strerror(ret));
+		io_print("rmdir: %s: %s\n", argv[1], strerror(ret));
 }
 
-void cmd_stat(struct inode *cwd, int argc, char **argv)
+void cmd_stat(struct io_node *cwd, int argc, char **argv)
 {
-	struct inode *inode;
+	struct io_node *inode;
 
 	if (argc < 2) {
-		printk("usage: stat <path>\n");
+		io_print("usage: stat <path>\n");
 		return;
 	}
 
-	inode = vfs_lookup_path(argv[1], cwd);
+	inode = io_fs_lookup(argv[1], cwd);
 	if (!inode) {
-		printk("stat: %s: no such file or directory\n", argv[1]);
+		io_print("stat: %s: no such file or directory\n", argv[1]);
 		return;
 	}
 
-	printk("inode: %llu\n", (unsigned long long)inode->ino);
-	printk("mode: %04o (%s)\n", inode->mode & 07777,
-	       S_ISDIR(inode->mode) ? "directory" : "regular");
-	printk("owner: %u:%u\n", inode->uid, inode->gid);
-	printk("label: %s\n", inode->label);
-	printk("size: %llu bytes\n", (unsigned long long)inode->size);
+	io_print("inode: %llu\n", (unsigned long long)inode->ino);
+	io_print("mode: %04o (%s)\n", inode->mode & 07777,
+	       IO_IS_DIR(inode->mode) ? "directory" : "regular");
+	io_print("owner: %u:%u\n", inode->uid, inode->gid);
+	io_print("label: %s\n", inode->label);
+	io_print("size: %llu bytes\n", (unsigned long long)inode->size);
 }
 
 static int parse_octal_mode(const char *text, u16 *mode)
@@ -249,29 +249,29 @@ static int parse_octal_mode(const char *text, u16 *mode)
 	return 0;
 }
 
-void cmd_chmod(struct inode *cwd, int argc, char **argv)
+void cmd_chmod(struct io_node *cwd, int argc, char **argv)
 {
-	struct inode *inode;
+	struct io_node *inode;
 	u16 mode;
 	int ret;
 
 	if (argc < 3 || parse_octal_mode(argv[1], &mode) < 0) {
-		printk("usage: chmod <octal-mode> <path>\n");
+		io_print("usage: chmod <octal-mode> <path>\n");
 		return;
 	}
-	inode = vfs_lookup_path(argv[2], cwd);
+	inode = io_fs_lookup(argv[2], cwd);
 	if (!inode) {
-		printk("chmod: %s: no such file or permission denied\n", argv[2]);
+		io_print("chmod: %s: no such file or permission denied\n", argv[2]);
 		return;
 	}
-	ret = vfs_chmod(inode, mode);
+	ret = io_fs_chmod(inode, mode);
 	if (ret < 0)
-		printk("chmod: %s: %s\n", argv[2], strerror(ret));
+		io_print("chmod: %s: %s\n", argv[2], strerror(ret));
 }
 
-void cmd_chown(struct inode *cwd, int argc, char **argv)
+void cmd_chown(struct io_node *cwd, int argc, char **argv)
 {
-	struct inode *inode;
+	struct io_node *inode;
 	char owner_group[32];
 	char *separator;
 	u32 uid;
@@ -279,7 +279,7 @@ void cmd_chown(struct inode *cwd, int argc, char **argv)
 	int ret;
 
 	if (argc < 3 || strlen(argv[1]) >= sizeof(owner_group)) {
-		printk("usage: chown <uid[:gid]> <path>\n");
+		io_print("usage: chown <uid[:gid]> <path>\n");
 		return;
 	}
 	strcpy(owner_group, argv[1]);
@@ -287,36 +287,36 @@ void cmd_chown(struct inode *cwd, int argc, char **argv)
 	if (separator)
 		*separator++ = '\0';
 	if (shell_parse_uint(owner_group, &uid) < 0) {
-		printk("chown: invalid uid\n");
+		io_print("chown: invalid uid\n");
 		return;
 	}
-	inode = vfs_lookup_path(argv[2], cwd);
+	inode = io_fs_lookup(argv[2], cwd);
 	if (!inode) {
-		printk("chown: %s: no such file or permission denied\n", argv[2]);
+		io_print("chown: %s: no such file or permission denied\n", argv[2]);
 		return;
 	}
 	gid = inode->gid;
 	if (separator && shell_parse_uint(separator, &gid) < 0) {
-		printk("chown: invalid gid\n");
+		io_print("chown: invalid gid\n");
 		return;
 	}
-	ret = vfs_chown(inode, uid, gid);
+	ret = io_fs_chown(inode, uid, gid);
 	if (ret < 0)
-		printk("chown: %s: %s\n", argv[2], strerror(ret));
+		io_print("chown: %s: %s\n", argv[2], strerror(ret));
 }
 
 void cmd_id(void)
 {
-	struct security_cred *cred = security_current_cred();
+	struct io_cred *cred = io_auth_cred();
 	u32 i;
 
 	if (!cred)
 		return;
-	printk("uid=%u gid=%u groups=", cred->uid, cred->gid);
-	printk("%u", cred->gid);
+	io_print("uid=%u gid=%u groups=", cred->uid, cred->gid);
+	io_print("%u", cred->gid);
 	for (i = 0; i < cred->group_count; i++)
-		printk(",%u", cred->groups[i]);
-	printk(" domain=%s\n", cred->domain);
+		io_print(",%u", cred->groups[i]);
+	io_print(" domain=%s\n", cred->domain);
 }
 
 void cmd_umask(int argc, char **argv)
@@ -325,113 +325,113 @@ void cmd_umask(int argc, char **argv)
 	u32 value = 0;
 
 	if (argc == 1) {
-		printk("%04o\n", security_current_umask());
+		io_print("%04o\n", io_auth_umask());
 		return;
 	}
 	if (strlen(argv[1]) > 4) {
-		printk("umask: expected octal mode\n");
+		io_print("umask: expected octal mode\n");
 		return;
 	}
 	for (i = 0; argv[1][i]; i++) {
 		if (argv[1][i] < '0' || argv[1][i] > '7') {
-			printk("umask: expected octal mode\n");
+			io_print("umask: expected octal mode\n");
 			return;
 		}
 		value = value * 8 + (u32)(argv[1][i] - '0');
 	}
 	if (value > 0777) {
-		printk("umask: mode out of range\n");
+		io_print("umask: mode out of range\n");
 		return;
 	}
-	(void)ironos_umask(value);
+	(void)io_umask(value);
 }
 
-void cmd_label(struct inode *cwd, int argc, char **argv)
+void cmd_label(struct io_node *cwd, int argc, char **argv)
 {
-	struct inode *inode;
+	struct io_node *inode;
 	int ret;
 
 	if (argc < 2) {
-		printk("usage: label <path> [type]\n");
+		io_print("usage: label <path> [type]\n");
 		return;
 	}
-	inode = vfs_lookup_path(argv[1], cwd);
+	inode = io_fs_lookup(argv[1], cwd);
 	if (!inode) {
-		printk("label: %s: no such file or permission denied\n", argv[1]);
+		io_print("label: %s: no such file or permission denied\n", argv[1]);
 		return;
 	}
 	if (argc == 2) {
-		printk("%s\n", inode->label);
+		io_print("%s\n", inode->label);
 		return;
 	}
-	ret = vfs_set_label(inode, argv[2]);
+	ret = io_fs_set_label(inode, argv[2]);
 	if (ret < 0)
-		printk("label: %s: %s\n", argv[1], strerror(ret));
+		io_print("label: %s: %s\n", argv[1], strerror(ret));
 }
 
-void cmd_policy(struct inode *cwd, int argc, char **argv)
+void cmd_policy(struct io_node *cwd, int argc, char **argv)
 {
-	char path[PATH_MAX];
+	char path[IO_PATH_MAX];
 	long ret;
 
 	(void)cwd;
 	if (argc == 2 && !strcmp(argv[1], "status")) {
-		ret = ironos_sysctl(IRONOS_SYSCTL_POLICY_STATUS, NULL, NULL, 0);
-		printk("policy: %s\n", ret > 0 ? "enforcing" :
+		ret = io_sysctl(IO_SYSCTL_POLICY_STATUS, NULL, NULL, 0);
+		io_print("policy: %s\n", ret > 0 ? "enforcing" :
 		       "invalid (fail-closed)");
 		return;
 	}
 	if (argc != 3 || strcmp(argv[1], "load")) {
-		printk("usage: policy status | policy load <path>\n");
+		io_print("usage: policy status | policy load <path>\n");
 		return;
 	}
 	strncpy(path, argv[2], sizeof(path) - 1);
 	path[sizeof(path) - 1] = '\0';
-	ret = ironos_sysctl(IRONOS_SYSCTL_POLICY_LOAD, path, NULL, 0);
+	ret = io_sysctl(IO_SYSCTL_POLICY_LOAD, path, NULL, 0);
 	if (ret < 0)
-		printk("policy: rejected (%s)\n", strerror((int)ret));
+		io_print("policy: rejected (%s)\n", strerror((int)ret));
 	else
-		printk("policy: loaded and enforcing\n");
+		io_print("policy: loaded and enforcing\n");
 }
 
-void cmd_cd(struct inode *cwd, int argc, char **argv)
+void cmd_cd(struct io_node *cwd, int argc, char **argv)
 {
-	struct inode *target;
+	struct io_node *target;
 
 	if (argc < 2 || !strcmp(argv[1], "/")) {
-		shell_cwd = ramfs_root();
+		shell_cwd = io_fs_root();
 		return;
 	}
 
-	target = vfs_lookup_path(argv[1], cwd);
+	target = io_fs_lookup(argv[1], cwd);
 	if (!target) {
-		printk("cd: %s: no such file or directory\n", argv[1]);
+		io_print("cd: %s: no such file or directory\n", argv[1]);
 		return;
 	}
 
-	if (!S_ISDIR(target->mode)) {
-		printk("cd: %s: not a directory\n", argv[1]);
+	if (!IO_IS_DIR(target->mode)) {
+		io_print("cd: %s: not a directory\n", argv[1]);
 		return;
 	}
-	if (security_inode_permission(target, MAY_EXEC) < 0) {
-		printk("cd: %s: permission denied\n", argv[1]);
+	if (io_auth_permission(target, IO_MAY_EXEC) < 0) {
+		io_print("cd: %s: permission denied\n", argv[1]);
 		return;
 	}
 
 	shell_cwd = target;
 }
 
-void cmd_pwd(struct inode *cwd)
+void cmd_pwd(struct io_node *cwd)
 {
-	char path[PATH_MAX];
+	char path[IO_PATH_MAX];
 
 	path_of(cwd, path, sizeof(path));
-	printk("%s\n", path);
+	io_print("%s\n", path);
 }
 
 static int fat_list_cb(const char *name, u64 size, u8 attr, void *arg)
 {
-	printk("  %s%s  %llu bytes\n", name, (attr & 0x10) ? "/" : "",
+	io_print("  %s%s  %llu bytes\n", name, (attr & 0x10) ? "/" : "",
 	       (unsigned long long)size);
 	return 0;
 }
@@ -439,15 +439,15 @@ static int fat_list_cb(const char *name, u64 size, u8 attr, void *arg)
 void cmd_fatls(void)
 {
 	if (!fat32_ready()) {
-		printk("fatls: no fat32 volume\n");
+		io_print("fatls: no fat32 volume\n");
 		return;
 	}
 
-	printk("/\n");
+	io_print("/\n");
 	fat32_list("/", fat_list_cb, 0);
 }
 
-void cmd_fatcat(struct inode *cwd, int argc, char **argv)
+void cmd_fatcat(struct io_node *cwd, int argc, char **argv)
 {
 	char buf[1024];
 	int n;
@@ -455,18 +455,18 @@ void cmd_fatcat(struct inode *cwd, int argc, char **argv)
 	(void)cwd;
 
 	if (argc < 2) {
-		printk("usage: fatcat <file>\n");
+		io_print("usage: fatcat <file>\n");
 		return;
 	}
 
 	n = fat32_read(argv[1], buf, sizeof(buf) - 1);
 	if (n < 0) {
-		printk("fatcat: %s: %s\n", argv[1], strerror(n));
+		io_print("fatcat: %s: %s\n", argv[1], strerror(n));
 		return;
 	}
 
 	buf[n] = '\0';
-	printk("%s\n", buf);
+	io_print("%s\n", buf);
 }
 
 void cmd_fatput(int argc, char **argv)
@@ -477,12 +477,12 @@ void cmd_fatput(int argc, char **argv)
 	int n;
 
 	if (argc < 3) {
-		printk("usage: fatput <file> <text>\n");
+		io_print("usage: fatput <file> <text>\n");
 		return;
 	}
 
 	if (!fat32_ready()) {
-		printk("fatput: no fat32 volume\n");
+		io_print("fatput: no fat32 volume\n");
 		return;
 	}
 
@@ -500,9 +500,9 @@ void cmd_fatput(int argc, char **argv)
 
 	n = fat32_write(argv[1], text, (u32)len);
 	if (n < 0)
-		printk("fatput: %s: %s\n", argv[1], strerror(n));
+		io_print("fatput: %s: %s\n", argv[1], strerror(n));
 	else
-		printk("fatput: wrote %u bytes to %s\n", (unsigned int)len, argv[1]);
+		io_print("fatput: wrote %u bytes to %s\n", (unsigned int)len, argv[1]);
 }
 
 struct fatfs_scan {
@@ -521,84 +521,84 @@ static int fatfs_scan_cb(const char *name, void *arg)
 
 void cmd_fatfs(void)
 {
-	struct inode *disk;
-	struct inode *dir;
-	struct inode *file;
+	struct io_node *disk;
+	struct io_node *dir;
+	struct io_node *file;
 	struct fatfs_scan scan;
 	char text[] = "hello";
 	char buf[16];
 	int ret = 0;
 
-	disk = vfs_lookup_path("/disk", shell_cwd);
-	if (!disk || !S_ISDIR(disk->mode)) {
-		printk("fatfs: /disk is not mounted\n");
+	disk = io_fs_lookup("/disk", shell_cwd);
+	if (!disk || !IO_IS_DIR(disk->mode)) {
+		io_print("fatfs: /disk is not mounted\n");
 		return;
 	}
 
-	if (vfs_mkdir(disk, "FSTEST") < 0)
+	if (io_fs_mkdir(disk, "FSTEST") < 0)
 		ret = -1;
-	dir = vfs_lookup_path("/disk/FSTEST", shell_cwd);
-	if (!dir || vfs_mkdir(dir, "SUB") < 0)
+	dir = io_fs_lookup("/disk/FSTEST", shell_cwd);
+	if (!dir || io_fs_mkdir(dir, "SUB") < 0)
 		ret = -2;
-	if (vfs_mkdir(disk, "FSTEST/Long Folder Name") < 0)
+	if (io_fs_mkdir(disk, "FSTEST/Long Folder Name") < 0)
 		ret = -7;
 
-	file = vfs_create_file(shell_cwd, "/disk/FSTEST/A.TXT");
-	if (!file || vfs_write(file, text, 5, 0) != 5)
+	file = io_fs_create_file(shell_cwd, "/disk/FSTEST/A.TXT");
+	if (!file || io_fs_write_at(file, text, 5, 0) != 5)
 		ret = -3;
-	if (vfs_unlink(shell_cwd, "/disk/FSTEST/A.TXT") < 0)
+	if (io_fs_unlink(shell_cwd, "/disk/FSTEST/A.TXT") < 0)
 		ret = -4;
 
-	file = vfs_create_file(shell_cwd, "/disk/FSTEST/R.TXT");
-	if (!file || vfs_write(file, "rename", 6, 0) != 6)
+	file = io_fs_create_file(shell_cwd, "/disk/FSTEST/R.TXT");
+	if (!file || io_fs_write_at(file, "rename", 6, 0) != 6)
 		ret = -16;
-	if (vfs_rename(shell_cwd, "/disk/FSTEST/R.TXT",
+	if (io_fs_rename(shell_cwd, "/disk/FSTEST/R.TXT",
 		       "/disk/FSTEST/Renamed File.txt") < 0)
 		ret = -17;
-	if (vfs_lookup_path("/disk/FSTEST/R.TXT", shell_cwd))
+	if (io_fs_lookup("/disk/FSTEST/R.TXT", shell_cwd))
 		ret = -18;
-	file = vfs_lookup_path("/disk/FSTEST/Renamed File.txt", shell_cwd);
+	file = io_fs_lookup("/disk/FSTEST/Renamed File.txt", shell_cwd);
 	if (!file) {
 		ret = -19;
 	} else {
 		memset(buf, 0, sizeof(buf));
-		if (vfs_read(file, buf, sizeof(buf), 0) != 6 ||
+		if (io_fs_read_at(file, buf, sizeof(buf), 0) != 6 ||
 		    memcmp(buf, "rename", 6))
 			ret = -19;
 	}
-	if (vfs_rename(shell_cwd, "/disk/FSTEST/Renamed File.txt",
+	if (io_fs_rename(shell_cwd, "/disk/FSTEST/Renamed File.txt",
 		       "/disk/FSTEST/Long Folder Name/R2.TXT") < 0)
 		ret = -20;
-	if (!vfs_lookup_path("/disk/FSTEST/Long Folder Name/R2.TXT",
+	if (!io_fs_lookup("/disk/FSTEST/Long Folder Name/R2.TXT",
 			     shell_cwd))
 		ret = -21;
-	if (vfs_rename(shell_cwd, "/disk/FSTEST/SUB",
+	if (io_fs_rename(shell_cwd, "/disk/FSTEST/SUB",
 		       "/disk/FSTEST/Long Folder Name/SUB2") < 0)
 		ret = -22;
-	if (!vfs_lookup_path("/disk/FSTEST/Long Folder Name/SUB2",
+	if (!io_fs_lookup("/disk/FSTEST/Long Folder Name/SUB2",
 			     shell_cwd))
 		ret = -23;
-	if (vfs_lookup_path("/disk/FSTEST/SUB", shell_cwd))
+	if (io_fs_lookup("/disk/FSTEST/SUB", shell_cwd))
 		ret = -24;
-	if (vfs_rename(shell_cwd, "/disk/FSTEST/Long Folder Name/SUB2",
+	if (io_fs_rename(shell_cwd, "/disk/FSTEST/Long Folder Name/SUB2",
 		       "/disk/FSTEST/SUB") < 0)
 		ret = -25;
-	if (vfs_rename(shell_cwd, "/disk/FSTEST/Long Folder Name/R2.TXT",
+	if (io_fs_rename(shell_cwd, "/disk/FSTEST/Long Folder Name/R2.TXT",
 		       "/disk/FSTEST/R2.TXT") < 0)
 		ret = -26;
-	if (vfs_unlink(shell_cwd, "/disk/FSTEST/R2.TXT") < 0)
+	if (io_fs_unlink(shell_cwd, "/disk/FSTEST/R2.TXT") < 0)
 		ret = -27;
 
-	file = vfs_create_file(shell_cwd,
+	file = io_fs_create_file(shell_cwd,
 			       "/disk/FSTEST/Long Folder Name/Deep File.txt");
-	if (!file || vfs_write(file, text, 5, 0) != 5)
+	if (!file || io_fs_write_at(file, text, 5, 0) != 5)
 		ret = -8;
-	file = vfs_lookup_path("/disk/FSTEST/Long Folder Name/Deep File.txt",
+	file = io_fs_lookup("/disk/FSTEST/Long Folder Name/Deep File.txt",
 			       shell_cwd);
 	if (!file)
 		ret = -9;
 	else {
-		struct inode *lower = vfs_lookup_path(
+		struct io_node *lower = io_fs_lookup(
 			"/disk/FSTEST/long folder name/DEEP FILE.TXT",
 			shell_cwd);
 
@@ -606,51 +606,51 @@ void cmd_fatfs(void)
 			ret = -9;
 	}
 	memset(buf, 0, sizeof(buf));
-	if (!file || vfs_read(file, buf, sizeof(buf), 0) != 5 ||
+	if (!file || io_fs_read_at(file, buf, sizeof(buf), 0) != 5 ||
 	    memcmp(buf, text, 5))
 		ret = -10;
 	scan.want = "Deep File.txt";
 	scan.found = 0;
-	dir = vfs_lookup_path("/disk/FSTEST/Long Folder Name", shell_cwd);
+	dir = io_fs_lookup("/disk/FSTEST/Long Folder Name", shell_cwd);
 	if (!dir)
 		ret = -11;
 	else
-		vfs_readdir(dir, fatfs_scan_cb, &scan);
+		io_fs_readdir(dir, fatfs_scan_cb, &scan);
 	if (!scan.found)
 		ret = -12;
-	if (vfs_unlink(shell_cwd,
+	if (io_fs_unlink(shell_cwd,
 		       "/disk/FSTEST/Long Folder Name/Deep File.txt") < 0)
 		ret = -13;
-	if (vfs_rmdir(shell_cwd, "/disk/FSTEST/Long Folder Name") < 0)
+	if (io_fs_rmdir(shell_cwd, "/disk/FSTEST/Long Folder Name") < 0)
 		ret = -14;
-	if (vfs_lookup_path("/disk/FSTEST/Long Folder Name", shell_cwd))
+	if (io_fs_lookup("/disk/FSTEST/Long Folder Name", shell_cwd))
 		ret = -15;
 
-	if (vfs_rmdir(shell_cwd, "/disk/FSTEST/SUB") < 0)
+	if (io_fs_rmdir(shell_cwd, "/disk/FSTEST/SUB") < 0)
 		ret = -5;
-	if (vfs_rmdir(shell_cwd, "/disk/FSTEST") < 0)
+	if (io_fs_rmdir(shell_cwd, "/disk/FSTEST") < 0)
 		ret = -6;
 
-	printk("fatfs: %s (mkdir/lfn/subdir/write/read/rename/unlink/rmdir)\n",
+	io_print("fatfs: %s (mkdir/lfn/subdir/write/read/rename/unlink/rmdir)\n",
 	       ret ? "FAIL" : "PASS");
 	if (ret)
-		printk("fatfs: failed step %d\n", -ret);
+		io_print("fatfs: failed step %d\n", -ret);
 }
 
-static char ntfs_test_name[NAME_MAX + 1];
+static char ntfs_test_name[IO_NAME_MAX + 1];
 
 static int ntfs_pick_file(const char *name, void *arg)
 {
-	struct inode *dir = arg;
-	struct inode *inode;
+	struct io_node *dir = arg;
+	struct io_node *inode;
 
 	if (ntfs_test_name[0])
 		return -1;
 
-	inode = vfs_lookup_child(dir, name);
-	if (inode && S_ISREG(inode->mode) && inode->size > 16) {
-		strncpy(ntfs_test_name, name, NAME_MAX);
-		ntfs_test_name[NAME_MAX] = '\0';
+	inode = io_fs_child(dir, name);
+	if (inode && IO_IS_FILE(inode->mode) && inode->size > 16) {
+		strncpy(ntfs_test_name, name, IO_NAME_MAX);
+		ntfs_test_name[IO_NAME_MAX] = '\0';
 		return -1;
 	}
 
@@ -659,9 +659,9 @@ static int ntfs_pick_file(const char *name, void *arg)
 
 void cmd_ntfsw(void)
 {
-	struct inode *dir;
-	struct inode *file;
-	char path[PATH_MAX];
+	struct io_node *dir;
+	struct io_node *file;
+	char path[IO_PATH_MAX];
 	char before[32];
 	char after[32];
 	const char mark[] = "IRONOS-NTFS";
@@ -672,52 +672,52 @@ void cmd_ntfsw(void)
 	for (i = 0; i < 3; i++) {
 		static const char *candidates[] = { "/c", "/d", "/e" };
 
-		dir = vfs_lookup_path(candidates[i], shell_cwd);
-		if (dir && S_ISDIR(dir->mode)) {
+		dir = io_fs_lookup(candidates[i], shell_cwd);
+		if (dir && IO_IS_DIR(dir->mode)) {
 			mount = candidates[i];
 			break;
 		}
 	}
 
 	if (!mount) {
-		printk("ntfsw: no NTFS mount\n");
+		io_print("ntfsw: no NTFS mount\n");
 		return;
 	}
-	if (!dir || !S_ISDIR(dir->mode)) {
-		printk("ntfsw: /c /d /e are not NTFS mounts\n");
+	if (!dir || !IO_IS_DIR(dir->mode)) {
+		io_print("ntfsw: /c /d /e are not NTFS mounts\n");
 		return;
 	}
 
 	ntfs_test_name[0] = '\0';
-	vfs_readdir(dir, ntfs_pick_file, dir);
+	io_fs_readdir(dir, ntfs_pick_file, dir);
 	if (!ntfs_test_name[0]) {
-		printk("ntfsw: no regular file larger than 16 bytes under %s\n",
+		io_print("ntfsw: no regular file larger than 16 bytes under %s\n",
 		       mount);
 		return;
 	}
 
 	snprintf(path, sizeof(path), "%s/%s", mount, ntfs_test_name);
-	file = vfs_lookup_path(path, shell_cwd);
+	file = io_fs_lookup(path, shell_cwd);
 	if (!file) {
-		printk("ntfsw: lookup failed\n");
+		io_print("ntfsw: lookup failed\n");
 		return;
 	}
 
-	n = vfs_read(file, before, sizeof(before), 0);
+	n = io_fs_read_at(file, before, sizeof(before), 0);
 	if (n < 0) {
-		printk("ntfsw: read failed: %s\n", strerror((int)n));
+		io_print("ntfsw: read failed: %s\n", strerror((int)n));
 		return;
 	}
 	if (n >= (int)sizeof(before))
 		n = sizeof(before) - 1;
 	before[n] = '\0';
 
-	if (vfs_write(file, mark, sizeof(mark) - 1, 0) != (ssize_t)(sizeof(mark) - 1)) {
-		printk("ntfsw: write failed\n");
+	if (io_fs_write_at(file, mark, sizeof(mark) - 1, 0) != (ssize_t)(sizeof(mark) - 1)) {
+		io_print("ntfsw: write failed\n");
 		return;
 	}
 
-	n = vfs_read(file, after, sizeof(after), 0);
+	n = io_fs_read_at(file, after, sizeof(after), 0);
 	if (n < 0)
 		return;
 	if (n >= (int)sizeof(after))
@@ -725,11 +725,11 @@ void cmd_ntfsw(void)
 	after[n] = '\0';
 
 	if (memcmp(after, mark, sizeof(mark) - 1)) {
-		printk("ntfsw: verification failed\n");
+		io_print("ntfsw: verification failed\n");
 		return;
 	}
 
-	printk("ntfsw: PASS %s persisted=%d size=%llu\n", ntfs_test_name,
+	io_print("ntfsw: PASS %s persisted=%d size=%llu\n", ntfs_test_name,
 	       !memcmp(before, mark, sizeof(mark) - 1),
 	       (unsigned long long)file->size);
 }

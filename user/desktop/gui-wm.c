@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <kernel/console.h>
-#include <kernel/gfx.h>
-#include <ironos/syscall.h>
-#include <kernel/gui.h>
-#include <kernel/mm.h>
-#include <kernel/string.h>
-#include <kernel/timer.h>
-#include <kernel/types.h>
+#include <ironos/io/console.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/io.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/string.h>
+#include <ironos/io/time.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 #include "gui-cursor-mask.h"
@@ -56,7 +56,7 @@ static int cursor_rect_margin(void)
 
 static u64 now_us(void)
 {
-	return get_jiffies() * 1000ULL;
+	return io_jiffies() * 1000ULL;
 }
 
 static void copy_rows(u32 *dst, const u32 *src, int x, int y, int w, int h)
@@ -96,7 +96,7 @@ static void clamp_rect(int *x, int *y, int *w, int *h)
 static int alloc_caches(void)
 {
 	u64 bytes = (u64)gfx_width() * gfx_height() * sizeof(u32);
-	u32 pages = (u32)((bytes + PAGE_SIZE - 1) >> PAGE_SHIFT);
+	u32 pages = (u32)((bytes + IO_PAGE_SIZE - 1) >> IO_PAGE_SHIFT);
 	u64 desktop_phys;
 	u64 scene_phys;
 
@@ -104,8 +104,8 @@ static int alloc_caches(void)
 		return 0;
 	if (!gfx_backed())
 		return -1;
-	desktop_phys = alloc_pages(pages);
-	scene_phys = alloc_pages(pages);
+	desktop_phys = io_pages_alloc(pages);
+	scene_phys = io_pages_alloc(pages);
 	if (!desktop_phys || !scene_phys)
 		return -1;
 	desktop_cache = (u32 *)(uintptr_t)desktop_phys;
@@ -168,9 +168,9 @@ void gui_desktop_invalidate(void)
 
 void gui_wm_init(void)
 {
-	console_register_dirty(gui_mark_terminal_dirty);
-	console_register_fb(0, 0);
-	console_disable_vga();
+	io_console_register_dirty(gui_mark_terminal_dirty);
+	io_console_register_frame(0, 0);
+	io_console_disable_vga();
 
 	layout();
 	gui_files_init();
@@ -338,7 +338,7 @@ void gui_perf_read(struct gui_perf_stats *out)
 	if (!out)
 		return;
 	*out = perf;
-	(void)ironos_desktop_cmd(IRONOS_DESKTOP_CMD_PERF, &perf, NULL, 0);
+	(void)io_desktop_cmd(IO_DESKTOP_CMD_PERF, &perf, NULL, 0);
 }
 
 void gui_launch_app(int app)

@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <kernel/fs.h>
-#include <kernel/gfx.h>
-#include <kernel/gui.h>
-#include <kernel/mm.h>
-#include <kernel/printk.h>
-#include <kernel/types.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/print.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -34,7 +34,7 @@ static u16 get_le16(const u8 *p)
 
 static int load_bmp(void)
 {
-	struct inode *inode;
+	struct io_node *inode;
 	u8 *stage;
 	u8 *pixels;
 	u32 file_size;
@@ -44,34 +44,34 @@ static int load_bmp(void)
 	u32 out_pages;
 	u32 y, x;
 
-	inode = vfs_lookup_path("/disk/WALL.BMP", ramfs_root());
-	if (!inode || S_ISDIR(inode->mode)) {
-		printk("wallpaper: /disk/WALL.BMP not found, using procedural\n");
+	inode = io_fs_lookup("/disk/WALL.BMP", io_fs_root());
+	if (!inode || IO_IS_DIR(inode->mode)) {
+		io_print("wallpaper: /disk/WALL.BMP not found, using procedural\n");
 		return -1;
 	}
 
 	file_size = (u32)inode->size;
 	if (file_size < 54) {
-		printk("wallpaper: file too small\n");
+		io_print("wallpaper: file too small\n");
 		return -1;
 	}
 
-	stage_pages = (file_size + PAGE_SIZE - 1) >> PAGE_SHIFT;
-	stage = (u8 *)(uintptr_t)alloc_pages(stage_pages);
+	stage_pages = (file_size + IO_PAGE_SIZE - 1) >> IO_PAGE_SHIFT;
+	stage = (u8 *)(uintptr_t)io_pages_alloc(stage_pages);
 	if (!stage) {
-		printk("wallpaper: no memory for image\n");
+		io_print("wallpaper: no memory for image\n");
 		return -1;
 	}
 
-	if (vfs_read(inode, stage, file_size, 0) != (ssize_t)file_size) {
-		printk("wallpaper: short read\n");
-		free_pages((u64)(uintptr_t)stage, stage_pages);
+	if (io_fs_read_at(inode, stage, file_size, 0) != (ssize_t)file_size) {
+		io_print("wallpaper: short read\n");
+		io_pages_free((u64)(uintptr_t)stage, stage_pages);
 		return -1;
 	}
 
 	if (stage[0] != 'B' || stage[1] != 'M') {
-		printk("wallpaper: not a BMP file\n");
-		free_pages((u64)(uintptr_t)stage, stage_pages);
+		io_print("wallpaper: not a BMP file\n");
+		io_pages_free((u64)(uintptr_t)stage, stage_pages);
 		return -1;
 	}
 
@@ -82,8 +82,8 @@ static int load_bmp(void)
 	comp = get_le16(stage + 30);
 
 	if (!w || !h || w > WALL_MAX_W) {
-		printk("wallpaper: unsupported size\n");
-		free_pages((u64)(uintptr_t)stage, stage_pages);
+		io_print("wallpaper: unsupported size\n");
+		io_pages_free((u64)(uintptr_t)stage, stage_pages);
 		return -1;
 	}
 
@@ -91,29 +91,29 @@ static int load_bmp(void)
 	if (!bottom_up)
 		h = (u32)(-(int)h);
 	if (h > WALL_MAX_H) {
-		printk("wallpaper: unsupported size\n");
-		free_pages((u64)(uintptr_t)stage, stage_pages);
+		io_print("wallpaper: unsupported size\n");
+		io_pages_free((u64)(uintptr_t)stage, stage_pages);
 		return -1;
 	}
 
 	if (bpp != 24 || comp != 0) {
-		printk("wallpaper: need 24-bit uncompressed BMP\n");
-		free_pages((u64)(uintptr_t)stage, stage_pages);
+		io_print("wallpaper: need 24-bit uncompressed BMP\n");
+		io_pages_free((u64)(uintptr_t)stage, stage_pages);
 		return -1;
 	}
 
 	stride = (w * 3 + 3) & ~3u;
 	if ((u64)off + (u64)stride * h > file_size) {
-		printk("wallpaper: truncated pixel data\n");
-		free_pages((u64)(uintptr_t)stage, stage_pages);
+		io_print("wallpaper: truncated pixel data\n");
+		io_pages_free((u64)(uintptr_t)stage, stage_pages);
 		return -1;
 	}
 
-	out_pages = (w * h * 4 + PAGE_SIZE - 1) >> PAGE_SHIFT;
-	wall_pixels = (u32 *)(uintptr_t)alloc_pages(out_pages);
+	out_pages = (w * h * 4 + IO_PAGE_SIZE - 1) >> IO_PAGE_SHIFT;
+	wall_pixels = (u32 *)(uintptr_t)io_pages_alloc(out_pages);
 	if (!wall_pixels) {
-		printk("wallpaper: no memory for decode buffer\n");
-		free_pages((u64)(uintptr_t)stage, stage_pages);
+		io_print("wallpaper: no memory for decode buffer\n");
+		io_pages_free((u64)(uintptr_t)stage, stage_pages);
 		return -1;
 	}
 
@@ -132,12 +132,12 @@ static int load_bmp(void)
 		}
 	}
 
-	free_pages((u64)(uintptr_t)stage, stage_pages);
+	io_pages_free((u64)(uintptr_t)stage, stage_pages);
 
 	wall_w = (int)w;
 	wall_h = (int)h;
 
-	printk("wallpaper: %ux%u BMP loaded from /disk\n",
+	io_print("wallpaper: %ux%u BMP loaded from /disk\n",
 	       (unsigned int)w, (unsigned int)h);
 	return 0;
 }
@@ -223,7 +223,7 @@ void wallpaper_rebuild(void)
 	int x, y;
 
 	if (proc_pixels) {
-		free_pages((u64)(uintptr_t)proc_pixels, proc_pages);
+		io_pages_free((u64)(uintptr_t)proc_pixels, proc_pages);
 		proc_pixels = 0;
 		proc_w = 0;
 		proc_h = 0;
@@ -232,8 +232,8 @@ void wallpaper_rebuild(void)
 	if (w <= 0 || h <= 0)
 		return;
 
-	proc_pages = ((u32)w * (u32)h * 4 + PAGE_SIZE - 1) >> PAGE_SHIFT;
-	proc_pixels = (u32 *)(uintptr_t)alloc_pages(proc_pages);
+	proc_pages = ((u32)w * (u32)h * 4 + IO_PAGE_SIZE - 1) >> IO_PAGE_SHIFT;
+	proc_pixels = (u32 *)(uintptr_t)io_pages_alloc(proc_pages);
 	if (!proc_pixels) {
 		proc_pages = 0;
 		return;
@@ -277,7 +277,7 @@ void wallpaper_rebuild(void)
 
 	proc_w = w;
 	proc_h = h;
-	printk("wallpaper: procedural %ux%u %s/%s\n", (unsigned int)w,
+	io_print("wallpaper: procedural %ux%u %s/%s\n", (unsigned int)w,
 	       (unsigned int)h, dark ? "dark" : "light",
 	       aurora ? "aurora" : "solid");
 }
@@ -308,12 +308,12 @@ void wallpaper_draw(void)
 	static int bad_reported;
 
 	if (wall_pixels &&
-	    ((u64)(uintptr_t)wall_pixels < PAGE_SIZE ||
+	    ((u64)(uintptr_t)wall_pixels < IO_PAGE_SIZE ||
 	     (u64)(uintptr_t)wall_pixels >= 0x0000800000000000ULL ||
 	     wall_w <= 0 || wall_h <= 0 || wall_w > WALL_MAX_W ||
 	     wall_h > WALL_MAX_H)) {
 		if (!bad_reported) {
-			printk("wallpaper: bad wall ptr %lx w=%d h=%d\n",
+			io_print("wallpaper: bad wall ptr %lx w=%d h=%d\n",
 			       (unsigned long)(uintptr_t)wall_pixels,
 			       wall_w, wall_h);
 			bad_reported = 1;
@@ -329,11 +329,11 @@ void wallpaper_draw(void)
 		return;
 	}
 	if (proc_pixels) {
-		if ((u64)(uintptr_t)proc_pixels < PAGE_SIZE ||
+		if ((u64)(uintptr_t)proc_pixels < IO_PAGE_SIZE ||
 		    (u64)(uintptr_t)proc_pixels >= 0x0000800000000000ULL ||
 		    proc_w <= 0 || proc_h <= 0 || proc_w > 4096 || proc_h > 4096) {
 			if (!bad_reported) {
-				printk("wallpaper: bad proc ptr %lx w=%d h=%d\n",
+				io_print("wallpaper: bad proc ptr %lx w=%d h=%d\n",
 				       (unsigned long)(uintptr_t)proc_pixels,
 				       proc_w, proc_h);
 				bad_reported = 1;

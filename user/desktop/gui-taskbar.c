@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <kernel/gfx.h>
-#include <kernel/printk.h>
-#include <kernel/rtc.h>
-#include <kernel/timer.h>
-#include <kernel/types.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/print.h>
+#include <ironos/io/time.h>
+#include <ironos/io/time.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -147,9 +147,9 @@ void draw_taskbar(void)
 	draw_tray_icons(y, w - gui_scale_px(100));
 
 	{
-		struct rtc_time t;
+		struct io_rtc t;
 
-		if (rtc_read(&t) == 0) {
+		if (io_rtc_read(&t) == 0) {
 			if (gui_clock_is_24h()) {
 				snprintf(timebuf, sizeof(timebuf), "%02u:%02u",
 					 t.hour, t.min);
@@ -168,7 +168,7 @@ void draw_taskbar(void)
 				snprintf(datebuf, sizeof(datebuf), "%04u/%u/%u",
 					 (unsigned int)t.year, t.month, t.day);
 		} else {
-			u32 up = (u32)get_uptime_seconds();
+			u32 up = (u32)io_uptime_seconds();
 
 			snprintf(timebuf, sizeof(timebuf), "%02u:%02u",
 				 up / 3600, (up / 60) % 60);

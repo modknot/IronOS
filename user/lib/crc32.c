@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/crc32.h>
-#include <kernel/types.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/types.h>
 
 u32 crc32_update(u32 crc, const void *buf, size_t len)
 {

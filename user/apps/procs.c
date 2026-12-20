@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "ironos_rt.h"
+#include <ironos/io/io.h>
 
 static const char *procs_state(unsigned int state)
 {
@@ -19,18 +20,18 @@ static const char *procs_state(unsigned int state)
 
 static int procs_dump(void)
 {
-	struct ironos_proc_info list[32];
+	struct io_proc_info list[32];
 	long count;
 	long i;
 
-	count = ironos_procs(list, 32);
+	count = io_process_list(list, 32);
 	if (count < 0) {
 		rt_printf("procs: failed (%ld)\n", count);
 		return -1;
 	}
 	rt_puts("  PID  PPID STATE FLAGS NAME\n");
 	for (i = 0; i < count; i++) {
-		struct ironos_proc_info *p = &list[i];
+		struct io_proc_info *p = &list[i];
 
 		rt_printf("%5lu %5lu ", (unsigned long)p->pid,
 			  (unsigned long)p->parent_pid);
@@ -65,7 +66,7 @@ int ironos_main(int argc, char **argv)
 		round++;
 		if (!watch || (limit && round >= limit))
 			break;
-		(void)ironos_sleep(1000);
+		(void)io_sleep(1000);
 	}
 	return 0;
 }

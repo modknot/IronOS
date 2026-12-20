@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/errno.h>
-#include <kernel/fs.h>
-#include <kernel/mexi.h>
-#include <kernel/mm.h>
-#include <kernel/net.h>
-#include <kernel/printk.h>
-#include <kernel/security.h>
-#include <kernel/sha256.h>
-#include <kernel/string.h>
-#include <kernel/tls.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/mexi.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/net.h>
+#include <ironos/io/print.h>
+#include <ironos/io/auth.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/string.h>
+#include <ironos/io/crypto.h>
 
 #include "shell.h"
 
@@ -22,14 +22,14 @@ struct fetch_url {
 	char host[FETCH_HOST_MAX + 1];
 	char host_header[FETCH_HOST_MAX + 8];
 	char path[FETCH_PATH_MAX + 1];
-	char filename[NAME_MAX + 1];
+	char filename[IO_NAME_MAX + 1];
 	int https;
 	u32 ip;
 	u16 port;
 };
 
 struct http_download {
-	struct inode *file;
+	struct io_node *file;
 	struct iron_sha256_ctx sha;
 	u8 expected_sha[32];
 	char headers[FETCH_HEADER_MAX + 1];
@@ -71,7 +71,7 @@ static int safe_filename(const char *name)
 	size_t length = strlen(name);
 	size_t i;
 
-	if (!length || length > NAME_MAX || length < 6 ||
+	if (!length || length > IO_NAME_MAX || length < 6 ||
 	    (strcmp(name + length - 5, ".mexi") &&
 	     strcmp(name + length - 5, ".meta")))
 		return 0;
@@ -159,7 +159,7 @@ static int parse_url(const char *url, struct fetch_url *parsed)
 		while (name > path && name[-1] != '/')
 			name--;
 		filename_len = (size_t)(path + path_len - name);
-		if (!filename_len || filename_len > NAME_MAX)
+		if (!filename_len || filename_len > IO_NAME_MAX)
 			return -EINVAL;
 		memcpy(parsed->filename, name, filename_len);
 		parsed->filename[filename_len] = '\0';
@@ -337,7 +337,7 @@ static int consume_body(struct http_download *download,
 	    (download->body_received > download->content_length ||
 	     len > download->content_length - download->body_received))
 		return -EFBIG;
-	if (vfs_write(download->file, data, len,
+	if (io_fs_write_at(download->file, data, len,
 		      download->body_received) != (ssize_t)len)
 		return -EIO;
 	iron_sha256_update(&download->sha, data, len);
@@ -492,11 +492,11 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 {
 	struct fetch_url parsed;
 	static struct http_download download;
-	struct inode *file;
+	struct io_node *file;
 	static char request[1024];
 	static char current_url[FETCH_URL_MAX];
 	static char next_url[FETCH_URL_MAX];
-	char generated_target[NAME_MAX + sizeof("/iron/work/")];
+	char generated_target[IO_NAME_MAX + sizeof("/iron/work/")];
 	u8 digest[32];
 	u8 difference = 0;
 	u32 i;
@@ -505,21 +505,21 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 	int attempt;
 	int final_ok = 0;
 
-	if (security_current_cred()->uid != 0) {
-		printk("pkg: fetch requires root\n");
+	if (io_auth_cred()->uid != 0) {
+		io_print("pkg: fetch requires root\n");
 		return -EPERM;
 	}
 	memset(&parsed, 0, sizeof(parsed));
 	if (sha256_text) {
 		ret = parse_sha256(sha256_text, digest);
 		if (ret < 0) {
-			printk("pkg: SHA-256 must be 64 hexadecimal characters\n");
+			io_print("pkg: SHA-256 must be 64 hexadecimal characters\n");
 			return ret;
 		}
 	}
 	ret = parse_url(url, &parsed);
 	if (ret < 0) {
-		printk("pkg: invalid HTTP package URL (%d)\n", ret);
+		io_print("pkg: invalid HTTP package URL (%d)\n", ret);
 		return ret;
 	}
 	if (!target) {
@@ -527,26 +527,26 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 			 "/iron/work/%s", parsed.filename);
 		target = generated_target;
 	}
-	if (vfs_lookup_path(target, ramfs_root())) {
-		printk("pkg: %s already exists\n", target);
+	if (io_fs_lookup(target, io_fs_root())) {
+		io_print("pkg: %s already exists\n", target);
 		return -EEXIST;
 	}
-	if (!vfs_lookup_path("/iron/work", ramfs_root())) {
-		ret = vfs_mkdir(ramfs_root(), "/iron/work");
+	if (!io_fs_lookup("/iron/work", io_fs_root())) {
+		ret = io_fs_mkdir(io_fs_root(), "/iron/work");
 		if (ret < 0 && ret != -EEXIST) {
-			printk("pkg: temporary storage unavailable (%d)\n", ret);
+			io_print("pkg: temporary storage unavailable (%d)\n", ret);
 			return ret;
 		}
 	}
-	file = vfs_create_file(ramfs_root(), target);
+	file = io_fs_create_file(io_fs_root(), target);
 	if (!file) {
-		printk("pkg: cannot create %s\n", target);
+		io_print("pkg: cannot create %s\n", target);
 		return -EIO;
 	}
-	if (vfs_chmod(file, 0600) < 0 ||
-	    vfs_set_label(file, "system_conf_t") < 0) {
-		(void)vfs_unlink(ramfs_root(), target);
-		printk("pkg: cannot protect temporary download\n");
+	if (io_fs_chmod(file, 0600) < 0 ||
+	    io_fs_set_label(file, "system_conf_t") < 0) {
+		(void)io_fs_unlink(io_fs_root(), target);
+		io_print("pkg: cannot protect temporary download\n");
 		return -EIO;
 	}
 	strncpy(current_url, url, sizeof(current_url) - 1);
@@ -597,18 +597,18 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 					 parsed.host_header, (int)dir_len,
 					 parsed.path, loc);
 			}
-			(void)vfs_unlink(ramfs_root(), target);
+			(void)io_fs_unlink(io_fs_root(), target);
 			memset(&parsed, 0, sizeof(parsed));
 			if (parse_url(next_url, &parsed) < 0)
 				break;
-			file = vfs_create_file(ramfs_root(), target);
+			file = io_fs_create_file(io_fs_root(), target);
 			if (!file) {
 				ret = -EIO;
 				goto failed;
 			}
-			if (vfs_chmod(file, 0600) < 0 ||
-			    vfs_set_label(file, "system_conf_t") < 0) {
-				(void)vfs_unlink(ramfs_root(), target);
+			if (io_fs_chmod(file, 0600) < 0 ||
+			    io_fs_set_label(file, "system_conf_t") < 0) {
+				(void)io_fs_unlink(io_fs_root(), target);
 				ret = -EIO;
 				goto failed;
 			}
@@ -645,17 +645,17 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 			goto failed;
 		}
 	}
-	if (vfs_chmod(file, 0600) < 0 ||
-	    vfs_set_label(file, "public_content_t") < 0) {
+	if (io_fs_chmod(file, 0600) < 0 ||
+	    io_fs_set_label(file, "public_content_t") < 0) {
 		ret = -EIO;
 		goto failed;
 	}
-	printk("pkg: downloaded and SHA-256 verified %s\n", target);
+	io_print("pkg: downloaded and SHA-256 verified %s\n", target);
 	return 0;
 
 failed:
-	(void)vfs_unlink(ramfs_root(), target);
-	printk("pkg: download rejected or failed (%d)\n", ret);
+	(void)io_fs_unlink(io_fs_root(), target);
+	io_print("pkg: download rejected or failed (%d)\n", ret);
 	return ret;
 }
 

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <ironos/start.h>
-#include <ironos/syscall.h>
+#include <ironos/native.h>
 
 #define WORK_FILE "/iron/work/crash.dat"
 #define FAT_FILE "/disk/CRASHF.BIN"

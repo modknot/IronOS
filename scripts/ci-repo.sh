@@ -6,12 +6,14 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/build/ci-repo"
-disk="$root/build/ci-install/target.img"
+src_disk="$root/build/ci-install/target.img"
 www="$out/www"
 
-[ -f "$disk" ] || { echo "repo: missing installed image $disk"; exit 1; }
+[ -f "$src_disk" ] || { echo "repo: missing installed image $src_disk"; exit 1; }
 mkdir -p "$out" "$www/pkgs/depdemo/1.0" "$www/pkgs/depdemo/2.0" \
 	"$www/pkgs/appdemo/1.0" "$www/pkgs/appdemo/2.0" "$www/pkgs/appdemo/3.0"
+disk="$out/disk.img"
+cp -f "$src_disk" "$disk"
 
 fw=""
 for f in /usr/share/qemu/edk2-x86_64-code.fd \
@@ -40,8 +42,12 @@ build_apc() {
 
 	zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib \
 		-I"$root/include" "$@" -c -o "$out/$dst.o" "$root/$src"
-	zig ld.lld -shared --hash-style=sysv -e _start -o "$out/$dst" "$out/$dst.o"
+	zig ld.lld -shared --hash-style=sysv -e _start -o "$out/$dst" \
+		"$out/$dst.o" "$out/native.o"
 }
+
+zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib \
+	-I"$root/include" -c -o "$out/native.o" "$root/user/runtime/ironos_native.c"
 
 build_apc tests/repo_dep.c depdemo.apc
 build_apc tests/repo_app.c appdemo-1.apc -DREPO_VERSION=1

@@ -1,17 +1,17 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <ironos/syscall.h>
-#include <kernel/console.h>
-#include <kernel/display.h>
-#include <kernel/gfx.h>
-#include <kernel/gui.h>
-#include <kernel/input.h>
-#include <kernel/persist.h>
-#include <kernel/printk.h>
-#include <kernel/string.h>
-#include <kernel/timer.h>
-#include <kernel/types.h>
-#include <kernel/usb.h>
+#include <ironos/io/io.h>
+#include <ironos/io/console.h>
+#include <ironos/io/display.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/display.h>
+#include <ironos/io/persist.h>
+#include <ironos/io/print.h>
+#include <ironos/io/string.h>
+#include <ironos/io/time.h>
+#include <ironos/io/types.h>
+#include <ironos/io/usb.h>
 
 #include "gui.h"
 
@@ -107,33 +107,33 @@ void gui_run(void)
 	u64 last_draw = 0;
 	u32 last_console_gen;
 
-	(void)ironos_desktop_cmd(IRONOS_DESKTOP_CMD_ACTIVE, (const void *)1,
+	(void)io_desktop_cmd(IO_DESKTOP_CMD_ACTIVE, (const void *)1,
 				 NULL, 0);
-	if (ironos_sysctl(100, NULL, NULL, 0) > 0)
+	if (io_sysctl(100, NULL, NULL, 0) > 0)
 		gui_launch_app(0);
-	last_second = (u32)(get_jiffies() / HZ);
+	last_second = (u32)(io_jiffies() / IO_HZ);
 	last_minute = last_second / 60;
-	last_console_gen = ironos_console_generation();
+	last_console_gen = io_console_generation();
 
 	for (;;) {
-		struct ironos_input_event events[64];
+		struct io_input_event events[64];
 		long n;
 		long i;
 		int waited = 0;
 
-		if (ironos_desktop_cmd(IRONOS_DESKTOP_CMD_LOCK, NULL, NULL, 0) > 0) {
+		if (io_desktop_cmd(IO_DESKTOP_CMD_LOCK, NULL, NULL, 0) > 0) {
 			gui_lock_screen();
 			gui_mark_dirty();
 		}
 		if (!dirty && !gui_anim_active()) {
-			u32 wait_ms = 1000 - (u32)(get_jiffies() % HZ);
+			u32 wait_ms = 1000 - (u32)(io_jiffies() % IO_HZ);
 
 			if (!wait_ms)
 				wait_ms = 1;
-			n = ironos_input_wait(events, 64, wait_ms);
+			n = io_input_wait(events, 64, wait_ms);
 			waited = 1;
 		} else {
-			n = ironos_input_poll(events, 64);
+			n = io_input_poll(events, 64);
 		}
 		for (i = 0; i < n; i++) {
 			if (events[i].type == 0) {
@@ -149,12 +149,12 @@ void gui_run(void)
 			}
 			if (!term_win.visible)
 				continue;
-			ironos_tty_feed(c);
+			io_tty_feed(c);
 			gui_mark_terminal_dirty();
 		}
 
 		{
-			u32 gen = ironos_console_generation();
+			u32 gen = io_console_generation();
 
 			if (gen != last_console_gen) {
 				last_console_gen = gen;
@@ -162,7 +162,7 @@ void gui_run(void)
 			}
 		}
 		{
-			u32 sec = (u32)(get_jiffies() / HZ);
+			u32 sec = (u32)(io_jiffies() / IO_HZ);
 
 			if (sec != last_second) {
 				last_second = sec;
@@ -177,7 +177,7 @@ void gui_run(void)
 			gui_mark_dirty();
 
 		if (dirty) {
-			u64 now = get_jiffies();
+			u64 now = io_jiffies();
 
 			if (now - last_draw >= 8) {
 				u32 pending = dirty;
@@ -199,20 +199,20 @@ void gui_run(void)
 		}
 
 		if (!waited && n <= 0)
-			ironos_sleep(8);
+			io_sleep(8);
 	}
 }
 
 int ironos_main(int argc, char **argv)
 {
-	struct ironos_display disp;
+	struct io_display disp;
 
 	(void)argc;
 	(void)argv;
-	if (ironos_display_info(&disp) < 0)
+	if (io_display_info(&disp) < 0)
 		return 1;
 	if (gfx_init(0, disp.width, disp.height, disp.stride, disp.format) < 0) {
-		printk("desktop: display map failed\n");
+		io_print("desktop: display map failed\n");
 		return 1;
 	}
 	gui_init();

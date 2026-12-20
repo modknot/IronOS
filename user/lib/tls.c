@@ -6,17 +6,17 @@
  * kernel stack is small.
  */
 
-#include <kernel/aes.h>
-#include <kernel/printk.h>
-#include <kernel/rtc.h>
-#include <kernel/rsa.h>
-#include <kernel/sha256.h>
-#include <kernel/sha512.h>
-#include <kernel/string.h>
-#include <kernel/timer.h>
-#include <kernel/tls.h>
-#include <kernel/x25519.h>
-#include <kernel/net.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/print.h>
+#include <ironos/io/time.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/string.h>
+#include <ironos/io/time.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/net.h>
 
 #define TLS_VERSION 0x0303
 #define TLS_MAX_RECORD 18432
@@ -77,7 +77,7 @@ static u16 rd16(const u8 *p)
 
 static int tls_fail(const char *why)
 {
-	printk("tls: %s\n", why);
+	io_print("tls: %s\n", why);
 	if (tls.tcp >= 0)
 		net_tcp_close(tls.tcp);
 	tls.tcp = -1;
@@ -112,13 +112,13 @@ static void random_bytes(u8 *out, u32 len)
 		if (!ok) {
 			struct iron_sha256_ctx ctx;
 			u8 digest[32];
-			struct rtc_time rt;
-			u64 j = get_jiffies();
+			struct io_rtc rt;
+			u64 j = io_jiffies();
 			u32 ctr = ++rng_counter;
 			u64 stack_addr = (u64)&ctx;
 
 			memset(&rt, 0, sizeof(rt));
-			rtc_read(&rt);
+			io_rtc_read(&rt);
 			iron_sha256_init(&ctx);
 			iron_sha256_update(&ctx, &rt, sizeof(rt));
 			iron_sha256_update(&ctx, &j, sizeof(j));
@@ -223,7 +223,7 @@ static int tls_record_read_raw(u8 *type, u8 *payload, u32 *len, u32 timeout_ms)
 		return -1;
 	*type = hdr[0];
 	if (hdr[1] != 0x03 || hdr[2] > 0x03) {
-		printk("tls: bad record version %02x%02x\n", hdr[1], hdr[2]);
+		io_print("tls: bad record version %02x%02x\n", hdr[1], hdr[2]);
 		return -1;
 	}
 	plen = rd16(hdr + 3);
@@ -249,7 +249,7 @@ static int tls_record_read(u8 *type, u8 *out, u32 *out_len, u32 timeout_ms)
 		return 0;
 	}
 	if (plen < 8 + 16 || plen > TLS_MAX_RECORD) {
-		printk("tls: short encrypted record\n");
+		io_print("tls: short encrypted record\n");
 		return -1;
 	}
 	u32 clen = plen - 8 - 16;
@@ -266,7 +266,7 @@ static int tls_record_read(u8 *type, u8 *out, u32 *out_len, u32 timeout_ms)
 	if (iron_gcm_decrypt(tls.server_key, nonce, aad, 13,
 			     tls.rec_buf + 8, clen, out,
 			     tls.rec_buf + 8 + clen) < 0) {
-		printk("tls: record authentication failed\n");
+		io_print("tls: record authentication failed\n");
 		return -1;
 	}
 	tls.recv_seq++;
@@ -451,7 +451,7 @@ static int parse_server_hello(const u8 *body, u32 len)
 		return -1;
 	off += sid_len;
 	if (rd16(body + off) != 0xc02f) {
-		printk("tls: server chose cipher %04x\n", rd16(body + off));
+		io_print("tls: server chose cipher %04x\n", rd16(body + off));
 		return -1;
 	}
 	off += 2;
@@ -516,7 +516,7 @@ static int parse_ske(const u8 *body, u32 len, const struct tls_rsa_key *leaf,
 		iron_sha384_final(&ctx, digest);
 		dlen = 48;
 	} else {
-		printk("tls: unsupported server signature %04x\n", sig_alg);
+		io_print("tls: unsupported server signature %04x\n", sig_alg);
 		return -1;
 	}
 	(void)signed_data;
@@ -561,7 +561,7 @@ int tls_connect(const char *hostname, u32 ip, u16 port, u32 timeout_ms)
 	tls.tcp = -1;
 	tls.tcp = net_tcp_open(ip, port, timeout_ms ? timeout_ms : 5000);
 	if (tls.tcp < 0) {
-		printk("tls: TCP connect failed\n");
+		io_print("tls: TCP connect failed\n");
 		return -1;
 	}
 	iron_sha256_init(&tls.transcript);
@@ -684,7 +684,7 @@ int tls_connect(const char *hostname, u32 ip, u16 port, u32 timeout_ms)
 		transcript_add(tls.rec_buf, 16);
 	}
 	tls.ready = 1;
-	printk("tls: connected to %s (TLS 1.2 ECDHE-RSA-AES128-GCM-SHA256)\n",
+	io_print("tls: connected to %s (TLS 1.2 ECDHE-RSA-AES128-GCM-SHA256)\n",
 	       hostname);
 	return 0;
 }
@@ -728,7 +728,7 @@ int tls_read(void *buf, u32 max, u32 timeout_ms)
 		if (tls_record_read(&type, tls.app_buf, &len, timeout_ms) < 0)
 			return -1;
 		if (type == 21) {
-			printk("tls: server alert\n");
+			io_print("tls: server alert\n");
 			return -1;
 		}
 		if (type == 22)

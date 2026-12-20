@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /* Curve25519 scalar multiplication (X25519, RFC 7748). */
 
-#include <kernel/x25519.h>
-#include <kernel/string.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/string.h>
 
 typedef s64 gf[16];
 

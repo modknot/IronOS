@@ -4,14 +4,14 @@
  * contiguous buffer available, drawing goes to the visible framebuffer.
  */
 
-#include <ironos/syscall.h>
-#include <kernel/gfx.h>
-#include <kernel/font.h>
-#include <kernel/printk.h>
-#include <kernel/mm.h>
-#include <kernel/string.h>
+#include <ironos/io/io.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/font.h>
+#include <ironos/io/print.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/string.h>
 
-#include <kernel/font8x16.h>
+#include <ironos/io/font8x16.h>
 
 static u32 *front;
 static u32 *volatile back;
@@ -52,7 +52,7 @@ int gfx_init(u64 fb_base, u32 width, u32 height, u32 stride, u32 format)
 	u64 back_phys;
 
 	(void)fb_base;
-	front = (u32 *)ironos_display_map();
+	front = (u32 *)io_display_map();
 	if (!front)
 		return -1;
 	out_w = width;
@@ -73,12 +73,12 @@ int gfx_init(u64 fb_base, u32 width, u32 height, u32 stride, u32 format)
 	fb_h = height;
 
 	bytes = (u64)fb_w * fb_h * 4;
-	pages = (u32)((bytes + PAGE_SIZE - 1) >> PAGE_SHIFT);
-	back_phys = alloc_pages(pages);
+	pages = (u32)((bytes + IO_PAGE_SIZE - 1) >> IO_PAGE_SHIFT);
+	back_phys = io_pages_alloc(pages);
 
 	if (back_phys) {
 		back = (u32 *)(uintptr_t)back_phys;
-		printk("gfx: back=%p front=%p pages=%u\n", back, front,
+		io_print("gfx: back=%p front=%p pages=%u\n", back, front,
 		       (unsigned int)pages);
 	} else {
 		/* No back buffer: draw straight to scanout at the 100% tier. */

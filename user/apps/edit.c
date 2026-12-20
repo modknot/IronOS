@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "ironos_rt.h"
+#include <ironos/io/io.h>
 
 #define EDIT_MAX_LINES 128
 #define EDIT_LINE_MAX 96
@@ -28,12 +29,12 @@ static void edit_load(void)
 	int line = 0;
 	size_t used = 0;
 
-	handle = ironos_file_open(edit_path, IRONOS_OPEN_READ);
+	handle = io_file_open(edit_path, IO_OPEN_READ);
 	if (handle < 0) {
 		rt_printf("edit: new file %s\n", edit_path);
 		return;
 	}
-	while ((n = ironos_file_read(handle, chunk, sizeof(chunk))) > 0) {
+	while ((n = io_file_read(handle, chunk, sizeof(chunk))) > 0) {
 		long i;
 
 		for (i = 0; i < n; i++) {
@@ -56,7 +57,7 @@ static void edit_load(void)
 	edit_count = line;
 	if (used && edit_count < EDIT_MAX_LINES)
 		edit_count++;
-	(void)ironos_file_close(handle);
+	(void)io_file_close(handle);
 	rt_printf("edit: loaded %d lines from %s\n", edit_count, edit_path);
 }
 
@@ -76,8 +77,8 @@ static int edit_save(void)
 	int i;
 	size_t total = 0;
 
-	handle = ironos_file_open(edit_path, IRONOS_OPEN_WRITE |
-				  IRONOS_OPEN_CREATE | IRONOS_OPEN_TRUNC);
+	handle = io_file_open(edit_path, IO_OPEN_WRITE |
+				  IO_OPEN_CREATE | IO_OPEN_TRUNC);
 	if (handle < 0) {
 		rt_printf("edit: cannot write %s\n", edit_path);
 		return -1;
@@ -86,24 +87,24 @@ static int edit_save(void)
 		size_t length = rt_strlen(edit_lines[i]);
 
 		if (length) {
-			long written = ironos_file_write(handle, edit_lines[i],
+			long written = io_file_write(handle, edit_lines[i],
 							 length);
 
 			if (written != (long)length) {
 				rt_printf("edit: write failed\n");
-				(void)ironos_file_close(handle);
+				(void)io_file_close(handle);
 				return -1;
 			}
 			total += (size_t)written;
 		}
-		if (ironos_file_write(handle, "\n", 1) != 1) {
+		if (io_file_write(handle, "\n", 1) != 1) {
 			rt_printf("edit: write failed\n");
-			(void)ironos_file_close(handle);
+			(void)io_file_close(handle);
 			return -1;
 		}
 		total++;
 	}
-	(void)ironos_file_close(handle);
+	(void)io_file_close(handle);
 	edit_dirty = 0;
 	rt_printf("edit: wrote %lu bytes to %s\n",
 		  (unsigned long)total, edit_path);

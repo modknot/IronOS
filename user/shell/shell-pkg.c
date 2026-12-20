@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <ironos/syscall.h>
-#include <kernel/errno.h>
-#include <kernel/fs.h>
-#include <kernel/mexi.h>
-#include <kernel/pkgdb.h>
-#include <kernel/printk.h>
-#include <kernel/proc.h>
-#include <kernel/sched.h>
-#include <kernel/security.h>
-#include <kernel/string.h>
+#include <ironos/io/io.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/mexi.h>
+#include <ironos/io/pkgdb.h>
+#include <ironos/io/print.h>
+#include <ironos/io/process.h>
+#include <ironos/io/process.h>
+#include <ironos/io/auth.h>
+#include <ironos/io/string.h>
 
 #include "shell.h"
 
@@ -20,7 +20,7 @@ static int package_name_valid(const char *name)
 	if (!name || !*name)
 		return 0;
 	length = strlen(name);
-	if (length > NAME_MAX || !strcmp(name, ".") || !strcmp(name, ".."))
+	if (length > IO_NAME_MAX || !strcmp(name, ".") || !strcmp(name, ".."))
 		return 0;
 	for (i = 0; i < length; i++) {
 		char c = name[i];
@@ -35,56 +35,56 @@ static int package_name_valid(const char *name)
 
 static int ensure_package_dir(const char *path)
 {
-	struct inode *dir = vfs_lookup_path(path, ramfs_root());
+	struct io_node *dir = io_fs_lookup(path, io_fs_root());
 	int ret;
 
 	if (dir)
-		return S_ISDIR(dir->mode) ? 0 : -ENOTDIR;
-	ret = vfs_mkdir(ramfs_root(), path);
+		return IO_IS_DIR(dir->mode) ? 0 : -ENOTDIR;
+	ret = io_fs_mkdir(io_fs_root(), path);
 	if (ret < 0 && ret != -EEXIST)
 		return ret;
-	dir = vfs_lookup_path(path, ramfs_root());
-	if (!dir || !S_ISDIR(dir->mode))
+	dir = io_fs_lookup(path, io_fs_root());
+	if (!dir || !IO_IS_DIR(dir->mode))
 		return -ENOENT;
-	return vfs_chmod(dir, 0755);
+	return io_fs_chmod(dir, 0755);
 }
 
-void cmd_install(struct inode *cwd, int argc, char **argv)
+void cmd_install(struct io_node *cwd, int argc, char **argv)
 {
-	struct inode *source;
-	struct inode *dest;
-	char dest_path[PATH_MAX];
-	char parent_path[PATH_MAX];
+	struct io_node *source;
+	struct io_node *dest;
+	char dest_path[IO_PATH_MAX];
+	char parent_path[IO_PATH_MAX];
 	const char *kind = "app";
 	const char *name;
 	u64 pos = 0;
 	char buffer[1024];
 	int ret;
 
-	if (security_current_cred()->uid != 0) {
-		printk("install: requires root\n");
+	if (io_auth_cred()->uid != 0) {
+		io_print("install: requires root\n");
 		return;
 	}
 	if (argc < 2 || argc > 3 ||
 	    (argc == 3 && strcmp(argv[2], "app") &&
 	     strcmp(argv[2], "lib"))) {
-		printk("usage: install <source-file> [app|lib]\n");
+		io_print("usage: install <source-file> [app|lib]\n");
 		return;
 	}
 	if (argc == 3)
 		kind = argv[2];
-	source = vfs_lookup_path(argv[1], cwd);
-	if (!source || !S_ISREG(source->mode)) {
-		printk("install: source is not a regular file\n");
+	source = io_fs_lookup(argv[1], cwd);
+	if (!source || !IO_IS_FILE(source->mode)) {
+		io_print("install: source is not a regular file\n");
 		return;
 	}
 	if (!source->size) {
-		printk("install: source file is empty\n");
+		io_print("install: source file is empty\n");
 		return;
 	}
-	name = vfs_basename(argv[1]);
+	name = io_fs_basename(argv[1]);
 	if (!package_name_valid(name)) {
-		printk("install: invalid file name\n");
+		io_print("install: invalid file name\n");
 		return;
 	}
 	if (!strcmp(kind, "app"))
@@ -93,17 +93,17 @@ void cmd_install(struct inode *cwd, int argc, char **argv)
 		strcpy(parent_path, "/iron/libs");
 	ret = ensure_package_dir(parent_path);
 	if (ret < 0) {
-		printk("install: package storage unavailable (%d)\n", ret);
+		io_print("install: package storage unavailable (%d)\n", ret);
 		return;
 	}
 	snprintf(dest_path, sizeof(dest_path), "%s/%s", parent_path, name);
-	if (vfs_lookup_path(dest_path, ramfs_root())) {
-		printk("install: %s already exists\n", dest_path);
+	if (io_fs_lookup(dest_path, io_fs_root())) {
+		io_print("install: %s already exists\n", dest_path);
 		return;
 	}
-	dest = vfs_create_file(ramfs_root(), dest_path);
+	dest = io_fs_create_file(io_fs_root(), dest_path);
 	if (!dest) {
-		printk("install: cannot create %s\n", dest_path);
+		io_print("install: cannot create %s\n", dest_path);
 		return;
 	}
 	while (pos < source->size) {
@@ -112,55 +112,55 @@ void cmd_install(struct inode *cwd, int argc, char **argv)
 
 		if (count > source->size - pos)
 			count = (size_t)(source->size - pos);
-		n = vfs_read(source, buffer, count, pos);
+		n = io_fs_read_at(source, buffer, count, pos);
 		if (n <= 0) {
 			ret = n < 0 ? (int)n : -EIO;
 			goto rollback;
 		}
-		if (vfs_write(dest, buffer, (size_t)n, pos) != n) {
+		if (io_fs_write_at(dest, buffer, (size_t)n, pos) != n) {
 			ret = -EIO;
 			goto rollback;
 		}
 		pos += (u64)n;
 	}
-	ret = vfs_chmod(dest, !strcmp(kind, "app") ? 0755 : 0644);
+	ret = io_fs_chmod(dest, !strcmp(kind, "app") ? 0755 : 0644);
 	if (ret < 0)
 		goto rollback;
-	ret = vfs_set_label(dest, "public_content_t");
+	ret = io_fs_set_label(dest, "public_content_t");
 	if (ret < 0)
 		goto rollback;
-	printk("installed %s to %s\n", name, dest_path);
+	io_print("installed %s to %s\n", name, dest_path);
 	return;
 
 rollback:
-	(void)vfs_unlink(ramfs_root(), dest_path);
-	printk("install: failed to write %s (%d)\n", dest_path, ret);
+	(void)io_fs_unlink(io_fs_root(), dest_path);
+	io_print("install: failed to write %s (%d)\n", dest_path, ret);
 }
 
 static int list_package(const char *name, void *arg)
 {
 	const char *kind = arg;
-	struct inode *dir = vfs_lookup_path(
+	struct io_node *dir = io_fs_lookup(
 		!strcmp(kind, "app") ? "/iron/apps" : "/iron/libs",
-		ramfs_root());
-	struct inode *inode = dir ? vfs_lookup_child(dir, name) : NULL;
+		io_fs_root());
+	struct io_node *inode = dir ? io_fs_child(dir, name) : NULL;
 
-	if (inode && S_ISREG(inode->mode))
-		printk("  %s/%s (%llu bytes)\n", kind, name,
+	if (inode && IO_IS_FILE(inode->mode))
+		io_print("  %s/%s (%llu bytes)\n", kind, name,
 		       (unsigned long long)inode->size);
 	return 0;
 }
 
 static void package_list_dir(const char *path, const char *kind)
 {
-	struct inode *dir = vfs_lookup_path(path, ramfs_root());
+	struct io_node *dir = io_fs_lookup(path, io_fs_root());
 
 	if (!dir) {
-		printk("  %s: empty\n", kind);
+		io_print("  %s: empty\n", kind);
 		return;
 	}
-	if (vfs_readdir(dir, list_package, (void *)kind) < 0)
-		printk("  %s: cannot read directory\n", kind);
+	if (io_fs_readdir(dir, list_package, (void *)kind) < 0)
+		io_print("  %s: cannot read directory\n", kind);
 }
 
 static void package_list_database(void)
@@ -169,13 +169,13 @@ static void package_list_database(void)
 	u64 i;
 
 	if (pkgdb_load(&db) < 0) {
-		printk("pkg: cannot load package database\n");
+		io_print("pkg: cannot load package database\n");
 		return;
 	}
 	if (!db.count)
-		printk("  no packages\n");
+		io_print("  no packages\n");
 	for (i = 0; i < db.count; i++) {
-		printk("  %s %s (%llu files, %llu dependencies)\n",
+		io_print("  %s %s (%llu files, %llu dependencies)\n",
 		       db.packages[i].name, db.packages[i].version,
 		       (unsigned long long)db.packages[i].file_count,
 		       (unsigned long long)db.packages[i].dependency_count);
@@ -203,13 +203,13 @@ static int package_remove(const char *name)
 		return -EBUSY;
 	}
 	for (i = 0; i < package->file_count; i++) {
-		char path[PATH_MAX];
+		char path[IO_PATH_MAX];
 
 		snprintf(path, sizeof(path), "%s%s",
 			 package->files[i].kind == 1 ?
 			 "/iron/apps/" : "/iron/libs/",
 			 package->files[i].name);
-		ret = vfs_unlink(ramfs_root(), path);
+		ret = io_fs_unlink(io_fs_root(), path);
 		if (ret < 0 && ret != -ENOENT) {
 			pkgdb_free(&db);
 			return ret;
@@ -240,35 +240,35 @@ static int package_info(const char *name)
 		pkgdb_free(&db);
 		return -ENOENT;
 	}
-	printk("package: %s %s\n", package->name, package->version);
+	io_print("package: %s %s\n", package->name, package->version);
 	for (i = 0; i < package->file_count; i++) {
-		printk("  %s %s\n",
+		io_print("  %s %s\n",
 		       package->files[i].kind == MEXI_FILE_APP ? "app" : "lib",
 		       package->files[i].name);
 	}
 	for (i = 0; i < package->dependency_count; i++) {
-		printk("  depends %s %s\n", package->dependencies[i].name,
+		io_print("  depends %s %s\n", package->dependencies[i].name,
 		       package->dependencies[i].version);
 	}
 	pkgdb_free(&db);
 	return 0;
 }
 
-void cmd_pkg(struct inode *cwd, int argc, char **argv)
+void cmd_pkg(struct io_node *cwd, int argc, char **argv)
 {
-	char path[PATH_MAX];
+	char path[IO_PATH_MAX];
 	int ret;
 
 	(void)cwd;
 	if (argc == 3 && !strcmp(argv[1], "install")) {
-		if (argv[2][0] == '/' || vfs_lookup_path(argv[2], cwd))
+		if (argv[2][0] == '/' || io_fs_lookup(argv[2], cwd))
 			cmd_mexi_install(cwd, argv[2]);
 		else
 			(void)pkg_repo_install(argv[2], NULL);
 		return;
 	}
 	if (argc == 4 && !strcmp(argv[1], "install") &&
-	    argv[2][0] != '/' && !vfs_lookup_path(argv[2], cwd)) {
+	    argv[2][0] != '/' && !io_fs_lookup(argv[2], cwd)) {
 		(void)pkg_repo_install(argv[2], argv[3]);
 		return;
 	}
@@ -300,41 +300,41 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 			return;
 		ret = pkg_repo_show_entry(argv[2], NULL);
 		if (ret < 0)
-			printk("pkg: package %s is not installed or listed\n",
+			io_print("pkg: package %s is not installed or listed\n",
 			       argv[2]);
 		return;
 	}
 	if (argc == 2 && !strcmp(argv[1], "policy")) {
-		printk("package policy:\n");
-		printk("  formats: only app and lib records; no scripts or hooks\n");
-		printk("  paths: single file names, no directories or dot entries\n");
-		printk("  modes: apps 0755, libraries 0644, label public_content_t\n");
-		printk("  privilege: install/remove/repo changes require root\n");
-		printk("  integrity: CRC32 payload, Ed25519 metadata, SHA-256 fetch\n");
+		io_print("package policy:\n");
+		io_print("  formats: only app and lib records; no scripts or hooks\n");
+		io_print("  paths: single file names, no directories or dot entries\n");
+		io_print("  modes: apps 0755, libraries 0644, label public_content_t\n");
+		io_print("  privilege: install/remove/repo changes require root\n");
+		io_print("  integrity: CRC32 payload, Ed25519 metadata, SHA-256 fetch\n");
 		return;
 	}
 	if (argc == 2 && !strcmp(argv[1], "list")) {
-		printk("installed packages:\n");
+		io_print("installed packages:\n");
 		package_list_database();
 		return;
 	}
 	if (argc == 3 && !strcmp(argv[1], "remove") &&
 	    package_name_valid(argv[2])) {
-		if (security_current_cred()->uid != 0) {
-			printk("pkg: remove requires root\n");
+		if (io_auth_cred()->uid != 0) {
+			io_print("pkg: remove requires root\n");
 			return;
 		}
 		ret = package_remove(argv[2]);
 		if (ret < 0)
-			printk("pkg: cannot remove %s (%d)\n", argv[2], ret);
+			io_print("pkg: cannot remove %s (%d)\n", argv[2], ret);
 		else
-			printk("removed package %s\n", argv[2]);
+			io_print("removed package %s\n", argv[2]);
 		return;
 	}
 	if (argc != 4 || strcmp(argv[1], "remove") ||
 	    (strcmp(argv[2], "app") && strcmp(argv[2], "lib")) ||
 	    !package_name_valid(argv[3])) {
-		printk("usage: pkg create <name> <version> <manifest> <output> | "
+		io_print("usage: pkg create <name> <version> <manifest> <output> | "
 		       "pkg list | pkg install <archive|name> [version] | "
 		       "pkg fetch <http-url> <sha256> | "
 		       "pkg search [text] | pkg info <name> | pkg upgrade | "
@@ -346,15 +346,15 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 		       "pkg remove <app|lib> <name>\n");
 		return;
 	}
-	if (security_current_cred()->uid != 0) {
-		printk("pkg: remove requires root\n");
+	if (io_auth_cred()->uid != 0) {
+		io_print("pkg: remove requires root\n");
 		return;
 	}
 	snprintf(path, sizeof(path), "/iron/%s/%s",
 			 !strcmp(argv[2], "app") ? "apps" : "libs", argv[3]);
-	ret = vfs_unlink(ramfs_root(), path);
+	ret = io_fs_unlink(io_fs_root(), path);
 	if (ret < 0 && ret != -ENOENT) {
-		printk("pkg: cannot remove %s (%d)\n", path, ret);
+		io_print("pkg: cannot remove %s (%d)\n", path, ret);
 		return;
 	}
 	{
@@ -365,19 +365,19 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 		if (pkgdb_load(&db) == 0) {
 			if (pkgdb_remove_file(&db, kind, argv[3]) == 0 &&
 			    pkgdb_save(&db) < 0)
-				printk("pkg: package database update failed\n");
+				io_print("pkg: package database update failed\n");
 			pkgdb_free(&db);
 		}
 	}
-	printk("removed %s\n", path);
+	io_print("removed %s\n", path);
 }
 
 void cmd_run(int argc, char **argv)
 {
 	static const char prefix[] = "/iron/apps/";
 	static const char builtin_prefix[] = "/bin/";
-	char path[PATH_MAX];
-	char builtin_path[PATH_MAX];
+	char path[IO_PATH_MAX];
+	char builtin_path[IO_PATH_MAX];
 	const char *exec_path;
 	size_t length;
 	size_t i;
@@ -391,7 +391,7 @@ void cmd_run(int argc, char **argv)
 		argc--;
 	}
 	if (argc < 2) {
-		printk("usage: run <program> [args...] [&]\n");
+		io_print("usage: run <program> [args...] [&]\n");
 		return;
 	}
 	for (i = 0; argv[1][i]; i++) {
@@ -403,22 +403,22 @@ void cmd_run(int argc, char **argv)
 	if (has_slash) {
 		length = strlen(argv[1]);
 		if (length >= sizeof(path)) {
-			printk("run: path too long\n");
+			io_print("run: path too long\n");
 			return;
 		}
 		memcpy(path, argv[1], length + 1);
 	} else {
 		length = strlen(argv[1]);
 		if (sizeof(prefix) - 1 + length >= sizeof(path)) {
-			printk("run: name too long\n");
+			io_print("run: name too long\n");
 			return;
 		}
 		memcpy(path, prefix, sizeof(prefix) - 1);
 		memcpy(path + sizeof(prefix) - 1, argv[1], length + 1);
-		if (!vfs_lookup_path(path, ramfs_root())) {
+		if (!io_fs_lookup(path, io_fs_root())) {
 			if (sizeof(builtin_prefix) - 1 + length >=
 			    sizeof(builtin_path)) {
-				printk("run: name too long\n");
+				io_print("run: name too long\n");
 				return;
 			}
 			memcpy(builtin_path, builtin_prefix, sizeof(builtin_prefix) - 1);
@@ -429,24 +429,24 @@ void cmd_run(int argc, char **argv)
 	}
 	exec_path = use_builtin ? builtin_path : path;
 	{
-		struct task *self = task_current();
-		u32 parent = self ? self->pid : TASK_PARENT_NONE;
+		struct io_process *self = io_process_self();
+		u32 parent = self ? self->pid : IO_PARENT_NONE;
 
 		if (background) {
-			ret = user_exec(exec_path, argc - 1, argv + 1);
+			ret = io_exec(exec_path, argc - 1, argv + 1);
 			if (ret < 0)
-				printk("run: cannot start %s (%d)\n", exec_path, ret);
+				io_print("run: cannot start %s (%d)\n", exec_path, ret);
 			else
-				printk("run: %s started in background (pid %d)\n",
+				io_print("run: %s started in background (pid %d)\n",
 				       argv[1], ret);
 			return;
 		}
-		ironos_tty_set_fg(0);
+		io_tty_set_foreground(0);
 		shell_job_prepare();
-		ret = user_exec_waited(exec_path, argc - 1, argv + 1, parent);
+		ret = io_exec_wait(exec_path, argc - 1, argv + 1, parent);
 		if (ret < 0) {
 			shell_job_cancel();
-			printk("run: cannot start %s (%d)\n", exec_path, ret);
+			io_print("run: cannot start %s (%d)\n", exec_path, ret);
 			return;
 		}
 		shell_job_start((u32)ret, argv[1]);

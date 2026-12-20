@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <kernel/gfx.h>
-#include <kernel/gui.h>
-#include <kernel/net.h>
-#include <kernel/printk.h>
-#include <kernel/types.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/net.h>
+#include <ironos/io/print.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 

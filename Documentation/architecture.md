@@ -299,6 +299,13 @@ a task created by `SPAWN` stays waitable until its parent collects it with
 `SYS_WAIT`, otherwise the next `schedule()` reaps it and releases the address
 space.
 
+Userland is layered like a libc-less runtime: `include/ironos/syscall.h`
+holds only constants and ABI structs; `user/runtime/ironos_native.c` implements
+every `ironos_*` wrapper and is the single ring-3 file with `int $0x80`;
+`include/ironos/io/` declares the `io_*` API and `user/lib/io/` implements it.
+The init, shell, desktop and bundled apps call `io_*` only, with no kernel
+headers on their include path. Test probes link `ironos_native.o` directly.
+
 The syscall table is defined in `include/ironos/syscall.h`: exit (with code),
 write, getpid, sleep, time, uptime, mem_alloc, file open/read/write/close,
 file seek, unlink, mkdir, stat, readdir, spawn, chdir, getcwd, rename, wait,

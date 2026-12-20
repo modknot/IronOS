@@ -2,8 +2,8 @@
 #ifndef _IRONOS_GUI_INTERNAL_H
 #define _IRONOS_GUI_INTERNAL_H
 
-#include <kernel/font.h>
-#include <kernel/types.h>
+#include <ironos/io/font.h>
+#include <ironos/io/types.h>
 
 #include "gui-tokens.h"
 
@@ -231,13 +231,13 @@ void paint_editor(const struct window *w);
 void paint_viewer(const struct window *w);
 void paint_packages(const struct window *w);
 
-struct inode;
+struct io_node;
 int gui_files_click(int x, int y);
 void gui_files_init(void);
-int gui_editor_open(struct inode *file);
+int gui_editor_open(struct io_node *file);
 int gui_editor_click(int x, int y);
 int gui_editor_key(char c);
-int gui_viewer_open(struct inode *file);
+int gui_viewer_open(struct io_node *file);
 int gui_viewer_click(int x, int y);
 int gui_pkg_click(int x, int y);
 void gui_pkg_init(void);

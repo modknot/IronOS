@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/crc32.h>
-#include <kernel/errno.h>
-#include <kernel/fs.h>
-#include <kernel/mm.h>
-#include <kernel/pkgdb.h>
-#include <kernel/string.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/pkgdb.h>
+#include <ironos/io/string.h>
 
 #define PKGDB_MAGIC "MEXIDB01"
 #define PKGDB_VERSION 1
@@ -34,13 +34,13 @@ struct pkgdb_dependency_record {
 	char version[PKGDB_VERSION_MAX];
 } __attribute__((packed));
 
-static int read_exact(struct inode *inode, void *buffer, size_t size, u64 pos)
+static int read_exact(struct io_node *inode, void *buffer, size_t size, u64 pos)
 {
 	u8 *out = buffer;
 	size_t done = 0;
 
 	while (done < size) {
-		ssize_t n = vfs_read(inode, out + done, size - done,
+		ssize_t n = io_fs_read_at(inode, out + done, size - done,
 				     pos + done);
 
 		if (n <= 0)
@@ -50,10 +50,10 @@ static int read_exact(struct inode *inode, void *buffer, size_t size, u64 pos)
 	return 0;
 }
 
-static int write_exact(struct inode *inode, const void *buffer, size_t size,
+static int write_exact(struct io_node *inode, const void *buffer, size_t size,
 		       u64 pos)
 {
-	ssize_t n = vfs_write(inode, buffer, size, pos);
+	ssize_t n = io_fs_write_at(inode, buffer, size, pos);
 
 	return n == (ssize_t)size ? 0 : n < 0 ? (int)n : -EIO;
 }
@@ -78,7 +78,7 @@ static int valid_field(const char *value, size_t size)
 	return strcmp(value, ".") && strcmp(value, "..");
 }
 
-static int crc_range(struct inode *inode, u64 pos, u64 size, u32 *crc_out)
+static int crc_range(struct io_node *inode, u64 pos, u64 size, u32 *crc_out)
 {
 	u8 buffer[PKGDB_IO_SIZE];
 	u32 crc = CRC32_INITIAL;
@@ -105,27 +105,27 @@ void pkgdb_free(struct pkgdb *db)
 	if (!db)
 		return;
 	for (i = 0; i < db->count; i++) {
-		kfree(db->packages[i].files);
-		kfree(db->packages[i].dependencies);
+		io_mem_free(db->packages[i].files);
+		io_mem_free(db->packages[i].dependencies);
 	}
-	kfree(db->packages);
+	io_mem_free(db->packages);
 	memset(db, 0, sizeof(*db));
 }
 
 int pkgdb_load(struct pkgdb *db)
 {
 	struct pkgdb_header header;
-	struct inode *inode;
+	struct io_node *inode;
 	u64 pos = sizeof(header);
 	u64 i;
 	u32 crc;
 	int ret;
 
 	memset(db, 0, sizeof(*db));
-	inode = vfs_lookup_path(PKGDB_PATH, ramfs_root());
+	inode = io_fs_lookup(PKGDB_PATH, io_fs_root());
 	if (!inode)
 		return 0;
-	if (!S_ISREG(inode->mode) || inode->size < sizeof(header))
+	if (!IO_IS_FILE(inode->mode) || inode->size < sizeof(header))
 		return -EIO;
 	ret = read_exact(inode, &header, sizeof(header), 0);
 	if (ret < 0 || memcmp(header.magic, PKGDB_MAGIC, 8) ||
@@ -140,7 +140,7 @@ int pkgdb_load(struct pkgdb *db)
 		return -EIO;
 	if (header.count > (u64)(~(size_t)0) / sizeof(*db->packages))
 		return -EFBIG;
-	db->packages = kzalloc((size_t)header.count *
+	db->packages = io_mem_zalloc((size_t)header.count *
 			       sizeof(*db->packages));
 	if (header.count && !db->packages)
 		return -ENOMEM;
@@ -168,7 +168,7 @@ int pkgdb_load(struct pkgdb *db)
 		       sizeof(package->version));
 		package->file_count = record.file_count;
 		package->dependency_count = record.dependency_count;
-		package->files = kzalloc((size_t)record.file_count *
+		package->files = io_mem_zalloc((size_t)record.file_count *
 					 sizeof(*package->files));
 		if (!package->files)
 			goto oom;
@@ -188,7 +188,7 @@ int pkgdb_load(struct pkgdb *db)
 		}
 		if (record.dependency_count) {
 			package->dependencies =
-				kzalloc((size_t)record.dependency_count *
+				io_mem_zalloc((size_t)record.dependency_count *
 					sizeof(*package->dependencies));
 			if (!package->dependencies)
 				goto oom;
@@ -227,14 +227,14 @@ fail:
 	return ret;
 }
 
-static int update_crc(struct inode *inode, u64 pos, u64 size, u32 *crc)
+static int update_crc(struct io_node *inode, u64 pos, u64 size, u32 *crc)
 {
 	u8 buffer[PKGDB_IO_SIZE];
 
 	while (size) {
 		size_t count = size > sizeof(buffer) ?
 			       sizeof(buffer) : (size_t)size;
-		ssize_t n = vfs_read(inode, buffer, count, pos);
+		ssize_t n = io_fs_read_at(inode, buffer, count, pos);
 
 		if (n <= 0)
 			return n < 0 ? (int)n : -EIO;
@@ -248,23 +248,23 @@ static int update_crc(struct inode *inode, u64 pos, u64 size, u32 *crc)
 int pkgdb_save(const struct pkgdb *db)
 {
 	struct pkgdb_header header;
-	struct inode *inode;
+	struct io_node *inode;
 	u64 pos = sizeof(header);
 	u64 i;
 	u32 crc = CRC32_INITIAL;
 	int ret;
 
-	if (!vfs_lookup_path("/iron/cfg", ramfs_root())) {
-		ret = vfs_mkdir(ramfs_root(), "/iron/cfg");
+	if (!io_fs_lookup("/iron/cfg", io_fs_root())) {
+		ret = io_fs_mkdir(io_fs_root(), "/iron/cfg");
 		if (ret < 0 && ret != -EEXIST)
 			return ret;
 	}
-	inode = vfs_lookup_path(PKGDB_PATH, ramfs_root());
+	inode = io_fs_lookup(PKGDB_PATH, io_fs_root());
 	if (!inode)
-		inode = vfs_create_file(ramfs_root(), PKGDB_PATH);
+		inode = io_fs_create_file(io_fs_root(), PKGDB_PATH);
 	if (!inode)
 		return -EIO;
-	ret = vfs_truncate(inode, 0);
+	ret = io_fs_truncate(inode, 0);
 	if (ret < 0)
 		return ret;
 	memset(&header, 0, sizeof(header));
@@ -344,8 +344,8 @@ int pkgdb_remove(struct pkgdb *db, const char *name)
 	if (!package)
 		return -ENOENT;
 	index = (u64)(package - db->packages);
-	kfree(package->files);
-	kfree(package->dependencies);
+	io_mem_free(package->files);
+	io_mem_free(package->dependencies);
 	if (index + 1 < db->count)
 		memmove(package, package + 1,
 			(size_t)(db->count - index - 1) *
@@ -365,7 +365,7 @@ int pkgdb_add(struct pkgdb *db, const struct pkgdb_package *package)
 	if (count < db->count ||
 	    count > (u64)(~(size_t)0) / sizeof(*db->packages))
 		return -EFBIG;
-	grown = krealloc(db->packages, (size_t)count * sizeof(*db->packages));
+	grown = io_mem_realloc(db->packages, (size_t)count * sizeof(*db->packages));
 	if (!grown)
 		return -ENOMEM;
 	db->packages = grown;
@@ -376,7 +376,7 @@ int pkgdb_add(struct pkgdb *db, const struct pkgdb_package *package)
 	slot->file_count = package->file_count;
 	slot->dependency_count = package->dependency_count;
 	if (package->file_count) {
-		slot->files = kmalloc((size_t)package->file_count *
+		slot->files = io_mem_alloc((size_t)package->file_count *
 				      sizeof(*slot->files));
 		if (!slot->files)
 			goto fail;
@@ -385,7 +385,7 @@ int pkgdb_add(struct pkgdb *db, const struct pkgdb_package *package)
 	}
 	if (package->dependency_count) {
 		slot->dependencies =
-			kmalloc((size_t)package->dependency_count *
+			io_mem_alloc((size_t)package->dependency_count *
 				sizeof(*slot->dependencies));
 		if (!slot->dependencies)
 			goto fail;
@@ -396,8 +396,8 @@ int pkgdb_add(struct pkgdb *db, const struct pkgdb_package *package)
 	return 0;
 
 fail:
-	kfree(slot->files);
-	kfree(slot->dependencies);
+	io_mem_free(slot->files);
+	io_mem_free(slot->dependencies);
 	db->count--;
 	return -ENOMEM;
 }

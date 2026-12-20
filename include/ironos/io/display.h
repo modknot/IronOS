@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef _IRONOS_IO_DISPLAY_H
+#define _IRONOS_IO_DISPLAY_H
+
+#include <ironos/io/types.h>
+
+#define IO_INPUT_MOUSE 0
+#define IO_INPUT_KEY 1
+
+struct io_display {
+	u32 width;
+	u32 height;
+	u32 stride;
+	u32 format;
+	u32 scale;
+	u32 pages;
+	u64 phys;
+	u32 pixel_size;
+	u32 reserved;
+};
+
+struct io_input_event {
+	u32 type;
+	s32 a;
+	s32 b;
+	s32 c;
+};
+
+long io_display_info(struct io_display *out);
+void *io_display_map(void);
+long io_input_poll(struct io_input_event *events, size_t max);
+long io_input_wait(struct io_input_event *events, size_t max,
+		   unsigned int wait_ms);
+
+#endif /* _IRONOS_IO_DISPLAY_H */

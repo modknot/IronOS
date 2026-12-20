@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <ironos/syscall.h>
-#include <kernel/errno.h>
-#include <kernel/gui.h>
+#include <ironos/io/io.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/gui.h>
 
 int gui_lock_screen(void)
 {
-	long r = ironos_desktop_cmd(IRONOS_DESKTOP_CMD_LOCK, (const void *)1,
+	long r = io_desktop_cmd(IO_DESKTOP_CMD_LOCK, (const void *)1,
 				    NULL, 0);
 
 	return r > 0 ? 0 : -ENODEV;
@@ -14,7 +14,7 @@ int gui_lock_screen(void)
 void gui_perf_read(struct gui_perf_stats *out)
 {
 	if (out)
-		(void)ironos_desktop_cmd(IRONOS_DESKTOP_CMD_PERF, NULL, out,
+		(void)io_desktop_cmd(IO_DESKTOP_CMD_PERF, NULL, out,
 					 sizeof(*out));
 }
 

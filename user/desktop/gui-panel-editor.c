@@ -5,13 +5,13 @@
  * deletes, Ctrl+S or the Save button writes back through the VFS.
  */
 
-#include <kernel/errno.h>
-#include <kernel/fs.h>
-#include <kernel/gfx.h>
-#include <kernel/printk.h>
-#include <kernel/gui.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/print.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -19,24 +19,24 @@
 
 static char edit_text[EDIT_MAX];
 static size_t edit_len;
-static struct inode *edit_file;
+static struct io_node *edit_file;
 static char edit_name[96] = "untitled.txt";
 static char edit_status[64] = "ready";
 static int edit_dirty;
 
 void gui_mark_dirty(void);
 
-int gui_editor_open(struct inode *file)
+int gui_editor_open(struct io_node *file)
 {
 	ssize_t n;
 
-	if (!file || !S_ISREG(file->mode))
+	if (!file || !IO_IS_FILE(file->mode))
 		return -EINVAL;
 	edit_file = file;
 	edit_len = 0;
 	edit_dirty = 0;
 	memset(edit_text, 0, sizeof(edit_text));
-	n = vfs_read(file, edit_text, EDIT_MAX - 1, 0);
+	n = io_fs_read_at(file, edit_text, EDIT_MAX - 1, 0);
 	if (n < 0) {
 		strcpy(edit_status, "read failed");
 		return (int)n;
@@ -60,12 +60,12 @@ static int editor_save(void)
 		strcpy(edit_status, "no file");
 		return -1;
 	}
-	n = vfs_write(edit_file, edit_text, edit_len, 0);
+	n = io_fs_write_at(edit_file, edit_text, edit_len, 0);
 	if (n < 0 || (size_t)n != edit_len) {
 		strcpy(edit_status, "write failed");
 		return -1;
 	}
-	rc = vfs_truncate(edit_file, edit_len);
+	rc = io_fs_truncate(edit_file, edit_len);
 	if (rc < 0 && rc != -ENOSYS) {
 		strcpy(edit_status, "truncate failed");
 		return -1;

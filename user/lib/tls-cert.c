@@ -4,13 +4,13 @@
  * trust store, validity window checks and dNSName SAN matching.
  */
 
-#include <kernel/rtc.h>
-#include <kernel/printk.h>
-#include <kernel/rsa.h>
-#include <kernel/sha256.h>
-#include <kernel/sha512.h>
-#include <kernel/string.h>
-#include <kernel/tls.h>
+#include <ironos/io/time.h>
+#include <ironos/io/print.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/string.h>
+#include <ironos/io/crypto.h>
 
 #define MAX_CHAIN 8
 
@@ -427,12 +427,12 @@ static int cert_signed_by(const struct cert_info *child,
 
 static int cert_time_ok(const struct cert_info *ci)
 {
-	struct rtc_time t;
+	struct io_rtc t;
 	u64 now;
 
 	if (!ci->has_time)
 		return 1;
-	if (rtc_read(&t) < 0 || t.year < 2000)
+	if (io_rtc_read(&t) < 0 || t.year < 2000)
 		return 1;
 	now = (u64)t.year * 10000000000ULL + (u64)t.month * 100000000ULL +
 	      (u64)t.day * 1000000ULL + (u64)t.hour * 10000ULL +
@@ -467,12 +467,12 @@ int tls_verify_cert_chain(const u8 *certs_blob, u32 len, const char *hostname,
 	if (!chain[0].rsa)
 		return -1;
 	if (!hostname_match(&chain[0], hostname)) {
-		printk("tls: hostname mismatch for %s\n", hostname);
+		io_print("tls: hostname mismatch for %s\n", hostname);
 		return -1;
 	}
 	for (int i = 0; i < count; i++) {
 		if (!cert_time_ok(&chain[i])) {
-			printk("tls: certificate outside validity window\n");
+			io_print("tls: certificate outside validity window\n");
 			return -1;
 		}
 	}
@@ -517,6 +517,6 @@ int tls_verify_cert_chain(const u8 *certs_blob, u32 len, const char *hostname,
 			break;
 		current = found;
 	}
-	printk("tls: certificate chain not trusted\n");
+	io_print("tls: certificate chain not trusted\n");
 	return -1;
 }

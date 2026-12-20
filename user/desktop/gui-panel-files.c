@@ -5,15 +5,15 @@
  * regular file routes to the text editor or the image viewer.
  */
 
-#include <kernel/errno.h>
-#include <kernel/fat32.h>
-#include <kernel/fs.h>
-#include <kernel/gfx.h>
-#include <kernel/printk.h>
-#include <kernel/gui.h>
-#include <kernel/mm.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/print.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -21,13 +21,13 @@
 #define FILES_BTN_COUNT 6
 
 struct files_entry {
-	char name[NAME_MAX + 1];
+	char name[IO_NAME_MAX + 1];
 	u64 size;
 	int is_dir;
 };
 
-static struct inode *files_cwd;
-static char files_path[PATH_MAX] = "/disk";
+static struct io_node *files_cwd;
+static char files_path[IO_PATH_MAX] = "/disk";
 static struct files_entry files_entries[FILES_MAX_ENTRIES];
 static int files_count;
 static int files_sel = -1;
@@ -39,13 +39,13 @@ static const char *btn_labels[FILES_BTN_COUNT] = {
 
 void gui_files_init(void)
 {
-	struct inode *disk = vfs_lookup_path("/disk", ramfs_root());
+	struct io_node *disk = io_fs_lookup("/disk", io_fs_root());
 
-	if (disk && S_ISDIR(disk->mode)) {
+	if (disk && IO_IS_DIR(disk->mode)) {
 		files_cwd = disk;
 		strcpy(files_path, "/disk");
 	} else {
-		files_cwd = ramfs_root();
+		files_cwd = io_fs_root();
 		strcpy(files_path, "/");
 	}
 	files_sel = -1;
@@ -60,16 +60,16 @@ struct files_scan_ctx {
 static int files_scan_cb(const char *name, void *arg)
 {
 	struct files_scan_ctx *ctx = arg;
-	struct inode *child;
+	struct io_node *child;
 
 	if (!name || !strcmp(name, ".") || !strcmp(name, ".."))
 		return 0;
 	if (*ctx->count >= FILES_MAX_ENTRIES)
 		return 0;
-	child = vfs_lookup_child(files_cwd, name);
-	strncpy(ctx->entries[*ctx->count].name, name, NAME_MAX);
+	child = io_fs_child(files_cwd, name);
+	strncpy(ctx->entries[*ctx->count].name, name, IO_NAME_MAX);
 	ctx->entries[*ctx->count].size = child ? child->size : 0;
-	ctx->entries[*ctx->count].is_dir = child && S_ISDIR(child->mode);
+	ctx->entries[*ctx->count].is_dir = child && IO_IS_DIR(child->mode);
 	(*ctx->count)++;
 	return 0;
 }
@@ -109,7 +109,7 @@ static void files_rescan(void)
 	ctx.entries = files_tmp;
 	ctx.count = &n;
 	if (files_cwd)
-		vfs_readdir(files_cwd, files_scan_cb, &ctx);
+		io_fs_readdir(files_cwd, files_scan_cb, &ctx);
 	memcpy(files_entries, files_tmp, sizeof(files_tmp));
 	files_count = n;
 	if (files_sel >= files_count)
@@ -144,7 +144,7 @@ static int unique_name(const char *base, const char *ext, char *out, size_t max)
 			snprintf(out, max, "%s%s", base, ext);
 		else
 			snprintf(out, max, "%s%d%s", base, i, ext);
-		if (!vfs_lookup_child(files_cwd, out))
+		if (!io_fs_child(files_cwd, out))
 			return 0;
 		i++;
 	}
@@ -154,7 +154,7 @@ static int unique_name(const char *base, const char *ext, char *out, size_t max)
 static void files_open_selected(void)
 {
 	struct files_entry *e;
-	struct inode *child;
+	struct io_node *child;
 	const char *dot;
 	int rc;
 
@@ -163,7 +163,7 @@ static void files_open_selected(void)
 		return;
 	}
 	e = &files_entries[files_sel];
-	child = vfs_lookup_child(files_cwd, e->name);
+	child = io_fs_child(files_cwd, e->name);
 	if (!child) {
 		strcpy(files_msg, "lookup failed");
 		return;
@@ -171,7 +171,7 @@ static void files_open_selected(void)
 	if (e->is_dir) {
 		size_t len = strlen(files_path);
 
-		if (strcmp(files_path, "/") && len + strlen(e->name) + 2 < PATH_MAX) {
+		if (strcmp(files_path, "/") && len + strlen(e->name) + 2 < IO_PATH_MAX) {
 			files_path[len] = '/';
 			strcpy(files_path + len + 1, e->name);
 		}
@@ -202,14 +202,14 @@ static void files_open_parent(void)
 {
 	size_t len;
 
-	if (!files_cwd || files_cwd == ramfs_root()) {
+	if (!files_cwd || files_cwd == io_fs_root()) {
 		strcpy(files_msg, "at root");
 		return;
 	}
 	if (files_cwd->parent) {
 		files_cwd = files_cwd->parent;
 	} else {
-		files_cwd = ramfs_root();
+		files_cwd = io_fs_root();
 		files_path[0] = '/';
 		files_path[1] = 0;
 		files_sel = -1;
@@ -231,7 +231,7 @@ static void files_open_parent(void)
 
 static void files_do_new(int is_dir)
 {
-	char name[NAME_MAX + 1];
+	char name[IO_NAME_MAX + 1];
 	int rc;
 
 	if (unique_name(is_dir ? "NEWDIR" : "NEW.TXT", "", name, sizeof(name)) < 0) {
@@ -239,16 +239,16 @@ static void files_do_new(int is_dir)
 		return;
 	}
 	if (is_dir)
-		rc = vfs_mkdir(files_cwd, name);
+		rc = io_fs_mkdir(files_cwd, name);
 	else
-		rc = vfs_create_file(files_cwd, name) ? 0 : -EIO;
+		rc = io_fs_create_file(files_cwd, name) ? 0 : -EIO;
 	set_msg(is_dir ? "mkdir" : "create", name, rc);
 	files_rescan();
 }
 
 static void files_do_rename(void)
 {
-	char name[NAME_MAX + 1];
+	char name[IO_NAME_MAX + 1];
 	const char *dot;
 	int rc;
 
@@ -261,7 +261,7 @@ static void files_do_rename(void)
 		unique_name("RENAMED", dot, name, sizeof(name));
 	else
 		unique_name("RENAMED", "", name, sizeof(name));
-	rc = vfs_rename(files_cwd, files_entries[files_sel].name, name);
+	rc = io_fs_rename(files_cwd, files_entries[files_sel].name, name);
 	set_msg("rename", name, rc);
 	files_sel = -1;
 	files_rescan();
@@ -276,9 +276,9 @@ static void files_do_delete(void)
 		return;
 	}
 	if (files_entries[files_sel].is_dir)
-		rc = vfs_rmdir(files_cwd, files_entries[files_sel].name);
+		rc = io_fs_rmdir(files_cwd, files_entries[files_sel].name);
 	else
-		rc = vfs_unlink(files_cwd, files_entries[files_sel].name);
+		rc = io_fs_unlink(files_cwd, files_entries[files_sel].name);
 	set_msg("delete", files_entries[files_sel].name, rc);
 	files_sel = -1;
 	files_rescan();

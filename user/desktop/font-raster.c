@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/font.h>
-#include <kernel/mm.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/font.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #include "font-internal.h"
 
 #ifdef FONT_RASTER_DEBUG
-#include <stdio.h>
+#include <ironos/io/print.h>
 #define FDBG(...) printf(__VA_ARGS__)
 #else
 #define FDBG(...) do { } while (0)
@@ -347,7 +347,7 @@ int font_rasterize(const struct ttf_face *face, const struct ttf_outline *outlin
 		FDBG(" e%d %d,%d -> %d,%d\n", i, edges[i].x0, edges[i].y0,
 		     edges[i].x1, edges[i].y1);
 
-	bitmap = rust_kzalloc((size_t)w * h);
+	bitmap = io_mem_zalloc((size_t)w * h);
 	if (!bitmap)
 		return -1;
 	glyph->bitmap = bitmap;

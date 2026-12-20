@@ -2,8 +2,8 @@
 #ifndef _IRONOS_FONT_INTERNAL_H
 #define _IRONOS_FONT_INTERNAL_H
 
-#include <kernel/font.h>
-#include <kernel/types.h>
+#include <ironos/io/font.h>
+#include <ironos/io/types.h>
 
 #define TTF_MAX_CONTOURS	64
 #define TTF_MAX_POINTS		768

@@ -4,13 +4,13 @@
  * up to 64 KiB, decoded into a 320x240 RGB buffer and scaled to fit.
  */
 
-#include <kernel/errno.h>
-#include <kernel/fs.h>
-#include <kernel/gfx.h>
-#include <kernel/printk.h>
-#include <kernel/gui.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/print.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -148,7 +148,7 @@ static int decode_bmp(const u8 *raw, size_t len)
 	return 0;
 }
 
-int gui_viewer_open(struct inode *file)
+int gui_viewer_open(struct io_node *file)
 {
 	ssize_t n;
 	size_t len;
@@ -158,7 +158,7 @@ int gui_viewer_open(struct inode *file)
 	view_w = 0;
 	view_h = 0;
 	strcpy(view_name, "image");
-	if (!file || !S_ISREG(file->mode))
+	if (!file || !IO_IS_FILE(file->mode))
 		return -EINVAL;
 	len = (size_t)file->size;
 	if (len > VIEW_RAW_MAX)
@@ -168,7 +168,7 @@ int gui_viewer_open(struct inode *file)
 		return -EINVAL;
 	}
 	memset(view_raw, 0, sizeof(view_raw));
-	n = vfs_read(file, view_raw, len, 0);
+	n = io_fs_read_at(file, view_raw, len, 0);
 	if (n <= 0) {
 		strcpy(view_msg, "read failed");
 		return n < 0 ? (int)n : -EIO;

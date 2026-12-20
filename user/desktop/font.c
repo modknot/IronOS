@@ -1,15 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/font.h>
-#include <kernel/gfx.h>
-#include <kernel/mm.h>
-#include <kernel/printk.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/font.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/print.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #include "font-internal.h"
 
-extern unsigned long irq_save_flags(void);
-extern void irq_restore_flags(unsigned long flags);
+extern unsigned long io_critical_enter(void);
+extern void io_critical_leave(unsigned long flags);
 
 #define FONT_ASCII_FIRST	32
 #define FONT_ASCII_LAST		126
@@ -142,7 +142,7 @@ static void cache_clear(void)
 				struct font_glyph *g = &cache[r][s][c].glyph;
 
 				if (g->bitmap)
-					rust_kfree(g->bitmap);
+					io_mem_free(g->bitmap);
 				memset(&cache[r][s][c], 0,
 				       sizeof(cache[r][s][c]));
 			}
@@ -150,7 +150,7 @@ static void cache_clear(void)
 				struct font_glyph *g = &cjk_cache[r][s][c].glyph;
 
 				if (g->bitmap)
-					rust_kfree(g->bitmap);
+					io_mem_free(g->bitmap);
 				memset(&cjk_cache[r][s][c], 0,
 				       sizeof(cjk_cache[r][s][c]));
 			}
@@ -179,15 +179,15 @@ int font_init(void)
 	font_initialized = 1;
 	cache_clear();
 	if (faces[FONT_ROLE_UI]) {
-		printk("font: Noto Sans TTF active\n");
+		io_print("font: Noto Sans TTF active\n");
 	} else {
-		printk("font: TTF unavailable, bitmap fallback\n");
+		io_print("font: TTF unavailable, bitmap fallback\n");
 	}
 	font_debug_addrs();
 	if (cjk_face && font_ttf_glyph_index(cjk_face, 0x4e2d))
-		printk("font: Noto Sans SC CJK active\n");
+		io_print("font: Noto Sans SC CJK active\n");
 	else
-		printk("font: CJK face unavailable\n");
+		io_print("font: CJK face unavailable\n");
 	return faces[FONT_ROLE_UI] ? 0 : -1;
 }
 
@@ -201,7 +201,7 @@ void font_set_scale(int scale)
 		scale = 300;
 	if (current_scale == scale && cache_scale == scale)
 		return;
-	flags = irq_save_flags();
+	flags = io_critical_enter();
 	current_scale = scale;
 	/*
 	 * Glyph masks are size-specific.  Rebuild the cache when the DPI
@@ -210,7 +210,7 @@ void font_set_scale(int scale)
 	 */
 	if (cache_scale != scale)
 		cache_clear();
-	irq_restore_flags(flags);
+	io_critical_leave(flags);
 }
 
 /*
@@ -227,14 +227,14 @@ void font_prewarm(int role, int logical_px, const char *chars)
 
 	if (!font_ready() || !chars)
 		return;
-	flags = irq_save_flags();
+	flags = io_critical_enter();
 	slot = slot_for(logical_px);
 	for (p = chars; *p; ) {
 		unsigned int cp = utf8_next(&p);
 
 		(void)glyph_for_cp(role, slot, cp);
 	}
-	irq_restore_flags(flags);
+	io_critical_leave(flags);
 }
 
 int font_ready(void)
@@ -329,7 +329,7 @@ static struct glyph_cache *glyph_for_cp(int role, int slot, unsigned int cp)
 
 	f = cjk_face;
 	if (slot_cache->glyph.bitmap)
-		rust_kfree(slot_cache->glyph.bitmap);
+		io_mem_free(slot_cache->glyph.bitmap);
 	memset(slot_cache, 0, sizeof(*slot_cache));
 	px = font_px(slot_sizes[slot]);
 	if (!font_ttf_glyph_index(f, cp))
@@ -364,7 +364,7 @@ int font_text_width(int role, const char *s, int logical_px)
 		return 0;
 	if (!font_ready())
 		return (int)strlen(s) * 8;
-	flags = irq_save_flags();
+	flags = io_critical_enter();
 	while (*s) {
 		unsigned int cp = utf8_next(&s);
 		struct glyph_cache *g = glyph_for_cp(role, slot, cp);
@@ -377,7 +377,7 @@ int font_text_width(int role, const char *s, int logical_px)
 			width += g->glyph.advance;
 		}
 	}
-	irq_restore_flags(flags);
+	io_critical_leave(flags);
 	return width;
 }
 
@@ -391,7 +391,7 @@ void font_draw_text(int x, int y, const char *s, u32 fg, u32 bg,
 
 	if (!s || !font_ready())
 		return;
-	flags = irq_save_flags();
+	flags = io_critical_enter();
 	if (role < 0 || role >= FONT_ROLE_COUNT)
 		role = FONT_ROLE_UI;
 
@@ -437,5 +437,5 @@ void font_draw_text(int x, int y, const char *s, u32 fg, u32 bg,
 		}
 		cx += adv;
 	}
-	irq_restore_flags(flags);
+	io_critical_leave(flags);
 }

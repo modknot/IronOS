@@ -4,13 +4,13 @@
  * is not bounded, so the thousands of segments in the GB2312 face still
  * resolve. Bounds checked, integer only, never allocates.
  */
-#include <kernel/font.h>
-#include <kernel/printk.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/font.h>
+#include <ironos/io/print.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #ifdef FONT_RASTER_DEBUG
-#include <stdio.h>
+#include <ironos/io/print.h>
 #endif
 
 #include "font-internal.h"
@@ -396,7 +396,7 @@ int font_ttf_glyph(struct ttf_face *f, unsigned int cp, int px,
 	if (!f || !f->valid || !glyph || px < 1)
 		return 0;
 	if (f->units_per_em == 0) {
-		printk("font: glyph face %p has zero units\n", f);
+		io_print("font: glyph face %p has zero units\n", f);
 		f->valid = 0;
 		return 0;
 	}
@@ -449,7 +449,7 @@ int font_ttf_metrics(const struct ttf_face *f, int px, int *ascent,
 	if (!f || !f->valid || px < 1)
 		return -1;
 	if (f->units_per_em == 0) {
-		printk("font: metrics face %p has zero units\n", f);
+		io_print("font: metrics face %p has zero units\n", f);
 		return -1;
 	}
 	a = (int)((s32)f->ascent * px / (s32)f->units_per_em);

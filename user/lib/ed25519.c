@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/ed25519.h>
-#include <kernel/sha512.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/crypto.h>
 
 #define FE_LIMBS 16
 #define FE_MASK 0xffffU

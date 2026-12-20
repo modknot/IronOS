@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/printk.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/print.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #define FLAG_LEFT  0x01
 #define FLAG_ZERO  0x02

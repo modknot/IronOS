@@ -5,13 +5,13 @@
  * fs/persist/wal.c makes the FAT metadata update atomic; even without a
  * journal one of the two CRC-protected slots is still readable.
  */
-#include <kernel/block.h>
-#include <kernel/crc32.h>
-#include <kernel/fat32.h>
-#include <kernel/persist.h>
-#include <kernel/printk.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/persist.h>
+#include <ironos/io/print.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #define CFG_MAGIC	"IRONCFG1"
 #define CFG_VERSION	1u
@@ -81,7 +81,7 @@ int persist_settings_load(struct iron_settings *out)
 	if (find_newest(&seq, &slot, out) < 0)
 		return -1;
 
-	printk("settings: loaded slot %d seq %u from %s\n", slot,
+	io_print("settings: loaded slot %d seq %u from %s\n", slot,
 	       (unsigned int)seq, PERSIST_SETTINGS_PATH);
 	return 0;
 }
@@ -96,7 +96,7 @@ int persist_settings_save(const struct iron_settings *in)
 
 	if (!fat32_ready())
 		return -1;
-	printk("settings: save begin\n");
+	io_print("settings: save begin\n");
 	if (fat32_read(PERSIST_SETTINGS_PATH, cfg_buf, sizeof(cfg_buf)) < 0)
 		memset(cfg_buf, 0, sizeof(cfg_buf));
 
@@ -145,7 +145,7 @@ int persist_settings_save(const struct iron_settings *in)
 			return -1;
 	}
 
-	printk("settings: saved slot %d seq %u to %s\n", slot,
+	io_print("settings: saved slot %d seq %u to %s\n", slot,
 	       (unsigned int)seq, PERSIST_SETTINGS_PATH);
 	return 0;
 }

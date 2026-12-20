@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "ironos_rt.h"
+#include <ironos/io/io.h>
 
 #define FILES_PATH_MAX 200
 #define FILES_PROMPT "files> "
@@ -60,14 +61,14 @@ static int files_list(const char *path)
 {
 	char full[FILES_PATH_MAX];
 	char name[64];
-	struct ironos_stat info;
+	struct io_stat info;
 	unsigned long index = 0;
 	int shown = 0;
 
 	files_join(full, sizeof(full), path);
 	rt_printf("files: %s\n", full);
 	for (;;) {
-		long result = ironos_readdir(full, index, name, sizeof(name));
+		long result = io_readdir(full, index, name, sizeof(name));
 
 		if (result < 0) {
 			if (!index)
@@ -90,7 +91,7 @@ static int files_list(const char *path)
 				rt_strcpy(child + used++, "/");
 			rt_strncpy(child + used, name, sizeof(child) - used - 1);
 			child[sizeof(child) - 1] = '\0';
-			if (ironos_stat(child, &info) < 0)
+			if (io_stat(child, &info) < 0)
 				info.mode = 0;
 		}
 		if ((info.mode & 0170000) == 0040000)
@@ -128,14 +129,14 @@ static int files_cat(const char *path)
 	long n;
 
 	files_join(full, sizeof(full), path);
-	handle = ironos_file_open(full, IRONOS_OPEN_READ);
+	handle = io_file_open(full, IO_OPEN_READ);
 	if (handle < 0) {
 		rt_puts("files: cannot open file\n");
 		return -1;
 	}
-	while ((n = ironos_file_read(handle, buffer, sizeof(buffer))) > 0)
+	while ((n = io_file_read(handle, buffer, sizeof(buffer))) > 0)
 		rt_write(buffer, (size_t)n);
-	(void)ironos_file_close(handle);
+	(void)io_file_close(handle);
 	return 0;
 }
 
@@ -145,7 +146,7 @@ int ironos_main(int argc, char **argv)
 
 	if (argc > 1)
 		rt_strncpy(files_cwd, argv[1], sizeof(files_cwd) - 1);
-	else if (ironos_getcwd(files_cwd, sizeof(files_cwd)) < 0)
+	else if (io_getcwd(files_cwd, sizeof(files_cwd)) < 0)
 		rt_strcpy(files_cwd, "/");
 	files_cwd[sizeof(files_cwd) - 1] = '\0';
 	files_list(0);
@@ -181,9 +182,9 @@ int ironos_main(int argc, char **argv)
 				files_join(target, sizeof(target), "/");
 			else
 				files_join(target, sizeof(target), arg1);
-			if (ironos_chdir(target) < 0) {
+			if (io_chdir(target) < 0) {
 				rt_puts("files: cd failed\n");
-			} else if (ironos_getcwd(files_cwd, sizeof(files_cwd)) < 0) {
+			} else if (io_getcwd(files_cwd, sizeof(files_cwd)) < 0) {
 				rt_strcpy(files_cwd, "/");
 			}
 		} else if (!rt_strcmp(command, "mkdir") ||
@@ -199,29 +200,29 @@ int ironos_main(int argc, char **argv)
 			}
 			files_join(full, sizeof(full), arg1);
 			if (!rt_strcmp(command, "mkdir")) {
-				if (ironos_mkdir(full) < 0)
+				if (io_mkdir(full) < 0)
 					rt_puts("files: mkdir failed\n");
 				else
 					rt_printf("files: created %s\n", full);
 			} else if (!rt_strcmp(command, "touch")) {
-				long handle = ironos_file_open(full,
-					IRONOS_OPEN_WRITE | IRONOS_OPEN_CREATE);
+				long handle = io_file_open(full,
+					IO_OPEN_WRITE | IO_OPEN_CREATE);
 
 				if (handle < 0) {
 					rt_puts("files: touch failed\n");
 				} else {
-					(void)ironos_file_close(handle);
+					(void)io_file_close(handle);
 					rt_printf("files: touched %s\n", full);
 				}
 			} else if (!rt_strcmp(command, "cat")) {
 				files_cat(arg1);
 			} else if (!rt_strcmp(command, "rm")) {
-				if (ironos_unlink(full) < 0)
+				if (io_unlink(full) < 0)
 					rt_puts("files: rm failed\n");
 				else
 					rt_printf("files: removed %s\n", full);
 			} else {
-				if (ironos_rmdir(full) < 0)
+				if (io_rmdir(full) < 0)
 					rt_puts("files: rmdir failed\n");
 				else
 					rt_printf("files: removed directory %s\n",
@@ -237,7 +238,7 @@ int ironos_main(int argc, char **argv)
 			}
 			files_join(oldpath, sizeof(oldpath), arg1);
 			files_join(newpath, sizeof(newpath), arg2);
-			if (ironos_rename(oldpath, newpath) < 0)
+			if (io_rename(oldpath, newpath) < 0)
 				rt_puts("files: mv failed\n");
 			else
 				rt_printf("files: renamed %s -> %s\n",

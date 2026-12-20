@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/errno.h>
-#include <kernel/gfx.h>
-#include <kernel/gui.h>
-#include <kernel/printk.h>
-#include <kernel/rtc.h>
-#include <kernel/shell.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/print.h>
+#include <ironos/io/time.h>
+#include <ironos/io/shell.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -86,7 +86,7 @@ void gui_lock_paint(void)
 	int i;
 	char clock[8];
 	char line[96];
-	struct rtc_time t;
+	struct io_rtc t;
 	u32 bg = 0x10161f;
 	u32 card = 0x1a2432;
 	u32 border = 0x33465f;
@@ -103,7 +103,7 @@ void gui_lock_paint(void)
 	gfx_fill(x, y, cw, ch, card);
 	gfx_rect(x, y, cw, ch, border);
 
-	if (rtc_read(&t) == 0)
+	if (io_rtc_read(&t) == 0)
 		snprintf(clock, sizeof(clock), "%02u:%02u",
 			 (unsigned int)t.hour, (unsigned int)t.min);
 	else

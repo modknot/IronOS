@@ -35,8 +35,10 @@ fw_args() {
 
 zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib \
 	-I"$root/include" -c -o "$out/crash_writer.o" "$root/tests/crash_writer.c"
+zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib \
+	-I"$root/include" -c -o "$out/native.o" "$root/user/runtime/ironos_native.c"
 zig ld.lld -shared --hash-style=sysv -e _start \
-	-o "$www/crash.mexi" "$out/crash_writer.o"
+	-o "$www/crash.mexi" "$out/crash_writer.o" "$out/native.o"
 sha=$(sha256sum "$www/crash.mexi" | cut -d' ' -f1)
 
 busybox httpd -f -p 8011 -h "$www" &

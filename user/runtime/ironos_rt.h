@@ -3,7 +3,7 @@
 #define _IRONOS_RT_H
 
 #include <ironos/start.h>
-#include <ironos/syscall.h>
+#include <ironos/native.h>
 
 void rt_putc(char c);
 void rt_write(const char *buffer, size_t length);

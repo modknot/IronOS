@@ -1,25 +1,25 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/crc32.h>
-#include <kernel/errno.h>
-#include <kernel/fs.h>
-#include <kernel/mexi.h>
-#include <kernel/mm.h>
-#include <kernel/printk.h>
-#include <kernel/security.h>
-#include <kernel/string.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/mexi.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/print.h>
+#include <ironos/io/auth.h>
+#include <ironos/io/string.h>
 
 #include "shell.h"
 
 #define MEXI_CREATE_IO_SIZE 2048
-#define MEXI_MANIFEST_LINE_SIZE (PATH_MAX + 16)
+#define MEXI_MANIFEST_LINE_SIZE (IO_PATH_MAX + 16)
 
 struct package_source {
 	u32 kind;
 	u64 size;
 	u32 crc32;
 	char name[64];
-	char path[PATH_MAX];
-	struct inode *inode;
+	char path[IO_PATH_MAX];
+	struct io_node *inode;
 };
 
 struct package_dependency {
@@ -63,7 +63,7 @@ static int package_source_crc(struct package_source *file, u32 *out)
 	while (pos < file->size) {
 		size_t count = file->size - pos > sizeof(buffer) ?
 			       sizeof(buffer) : (size_t)(file->size - pos);
-		ssize_t n = vfs_read(file->inode, buffer, count, pos);
+		ssize_t n = io_fs_read_at(file->inode, buffer, count, pos);
 
 		if (n <= 0)
 			return n < 0 ? (int)n : -EIO;
@@ -75,17 +75,17 @@ static int package_source_crc(struct package_source *file, u32 *out)
 }
 
 static int package_manifest_add(struct package_manifest *manifest,
-				struct inode *cwd, u32 kind,
+				struct io_node *cwd, u32 kind,
 				const char *path)
 {
 	struct package_source *file;
 	struct package_source *grown;
-	const char *name = vfs_basename(path);
+	const char *name = io_fs_basename(path);
 	size_t path_len = strlen(path);
 	u32 crc;
 	int ret;
 
-	if (!path_len || path_len >= PATH_MAX ||
+	if (!path_len || path_len >= IO_PATH_MAX ||
 	    !package_component_valid(name, sizeof(file->name)))
 		return -EINVAL;
 	if (manifest->count == manifest->capacity) {
@@ -94,7 +94,7 @@ static int package_manifest_add(struct package_manifest *manifest,
 		if (capacity < manifest->capacity ||
 		    capacity > (size_t)(~(size_t)0) / sizeof(*manifest->files))
 			return -EFBIG;
-		grown = krealloc(manifest->files,
+		grown = io_mem_realloc(manifest->files,
 				 capacity * sizeof(*manifest->files));
 		if (!grown)
 			return -ENOMEM;
@@ -107,8 +107,8 @@ static int package_manifest_add(struct package_manifest *manifest,
 	file->kind = kind;
 	strcpy(file->path, path);
 	strcpy(file->name, name);
-	file->inode = vfs_lookup_path(path, cwd);
-	if (!file->inode || !S_ISREG(file->inode->mode))
+	file->inode = io_fs_lookup(path, cwd);
+	if (!file->inode || !IO_IS_FILE(file->inode->mode))
 		return -ENOENT;
 	if (!file->inode->size)
 		return -EINVAL;
@@ -142,7 +142,7 @@ static int package_dependency_add(struct package_manifest *manifest,
 		    capacity > (size_t)(~(size_t)0) /
 			       sizeof(*manifest->dependencies))
 			return -EFBIG;
-		grown = krealloc(manifest->dependencies,
+		grown = io_mem_realloc(manifest->dependencies,
 				 capacity * sizeof(*manifest->dependencies));
 		if (!grown)
 			return -ENOMEM;
@@ -157,7 +157,7 @@ static int package_dependency_add(struct package_manifest *manifest,
 }
 
 static int package_manifest_line(struct package_manifest *manifest,
-				 struct inode *cwd, char *line)
+				 struct io_node *cwd, char *line)
 {
 	char *kind;
 	char *path;
@@ -213,20 +213,20 @@ static int package_manifest_line(struct package_manifest *manifest,
 }
 
 static int package_manifest_read(struct package_manifest *manifest,
-				 struct inode *cwd, const char *path)
+				 struct io_node *cwd, const char *path)
 {
-	struct inode *inode = vfs_lookup_path(path, cwd);
+	struct io_node *inode = io_fs_lookup(path, cwd);
 	char line[MEXI_MANIFEST_LINE_SIZE];
 	u64 pos = 0;
 	size_t line_len = 0;
 
-	if (!inode || !S_ISREG(inode->mode))
+	if (!inode || !IO_IS_FILE(inode->mode))
 		return -ENOENT;
 	while (pos < inode->size) {
 		u8 buffer[MEXI_CREATE_IO_SIZE];
 		size_t count = inode->size - pos > sizeof(buffer) ?
 			       sizeof(buffer) : (size_t)(inode->size - pos);
-		ssize_t n = vfs_read(inode, buffer, count, pos);
+		ssize_t n = io_fs_read_at(inode, buffer, count, pos);
 		size_t i;
 
 		if (n <= 0)
@@ -261,10 +261,10 @@ static int package_manifest_read(struct package_manifest *manifest,
 	return 0;
 }
 
-static int package_write(struct inode *output, const void *data, size_t size,
+static int package_write(struct io_node *output, const void *data, size_t size,
 			 u64 *offset)
 {
-	ssize_t written = vfs_write(output, data, size, *offset);
+	ssize_t written = io_fs_write_at(output, data, size, *offset);
 
 	if (written != (ssize_t)size)
 		return written < 0 ? (int)written : -EIO;
@@ -272,7 +272,7 @@ static int package_write(struct inode *output, const void *data, size_t size,
 	return 0;
 }
 
-void cmd_mexi_create(struct inode *cwd, const char *name,
+void cmd_mexi_create(struct io_node *cwd, const char *name,
 		     const char *version, const char *manifest_path,
 		     const char *output_path)
 {
@@ -281,29 +281,29 @@ void cmd_mexi_create(struct inode *cwd, const char *name,
 	};
 	struct package_manifest manifest = { 0 };
 	struct mexi_header header;
-	struct inode *output = NULL;
+	struct io_node *output = NULL;
 	u8 buffer[MEXI_CREATE_IO_SIZE];
 	u64 payload_size = 0;
 	u64 offset = 0;
 	u64 i;
 	int ret;
 
-	if (security_current_cred()->uid != 0) {
-		printk("pkg: create requires root\n");
+	if (io_auth_cred()->uid != 0) {
+		io_print("pkg: create requires root\n");
 		return;
 	}
 	if (!package_component_valid(name, sizeof(header.package_name)) ||
 	    !package_component_valid(version, sizeof(header.package_version))) {
-		printk("pkg: invalid package name or version\n");
+		io_print("pkg: invalid package name or version\n");
 		return;
 	}
-	if (vfs_lookup_path(output_path, cwd)) {
-		printk("pkg: output already exists: %s\n", output_path);
+	if (io_fs_lookup(output_path, cwd)) {
+		io_print("pkg: output already exists: %s\n", output_path);
 		return;
 	}
 	ret = package_manifest_read(&manifest, cwd, manifest_path);
 	if (ret < 0 || !manifest.count) {
-		printk("pkg: cannot read manifest %s (%d)\n", manifest_path,
+		io_print("pkg: cannot read manifest %s (%d)\n", manifest_path,
 		       ret < 0 ? ret : -EINVAL);
 		goto done;
 	}
@@ -325,12 +325,12 @@ void cmd_mexi_create(struct inode *cwd, const char *name,
 	strcpy(header.package_version, version);
 	header.payload_size = payload_size;
 
-	output = vfs_create_file(cwd, output_path);
+	output = io_fs_create_file(cwd, output_path);
 	if (!output) {
 		ret = -EIO;
 		goto failed;
 	}
-	ret = vfs_chmod(output, 0600);
+	ret = io_fs_chmod(output, 0600);
 	if (ret < 0)
 		goto failed;
 	ret = package_write(output, &header, sizeof(header), &offset);
@@ -367,7 +367,7 @@ void cmd_mexi_create(struct inode *cwd, const char *name,
 		while (pos < file->size) {
 			size_t count = file->size - pos > sizeof(buffer) ?
 				       sizeof(buffer) : (size_t)(file->size - pos);
-			ssize_t n = vfs_read(file->inode, buffer, count, pos);
+			ssize_t n = io_fs_read_at(file->inode, buffer, count, pos);
 
 			if (n <= 0) {
 				ret = n < 0 ? (int)n : -EIO;
@@ -384,21 +384,21 @@ void cmd_mexi_create(struct inode *cwd, const char *name,
 			goto failed;
 		}
 	}
-	ret = vfs_chmod(output, 0644);
-	if (ret < 0 || vfs_set_label(output, "public_content_t") < 0) {
+	ret = io_fs_chmod(output, 0644);
+	if (ret < 0 || io_fs_set_label(output, "public_content_t") < 0) {
 		ret = -EIO;
 		goto failed;
 	}
-	printk("created package %s %s: %llu files, %llu bytes (%s)\n",
+	io_print("created package %s %s: %llu files, %llu bytes (%s)\n",
 	       name, version, (unsigned long long)manifest.count,
 	       (unsigned long long)payload_size, output_path);
 	goto done;
 
 failed:
 	if (output)
-		(void)vfs_unlink(cwd, output_path);
-	printk("pkg: create failed (%d)\n", ret);
+		(void)io_fs_unlink(cwd, output_path);
+	io_print("pkg: create failed (%d)\n", ret);
 done:
-	kfree(manifest.files);
-	kfree(manifest.dependencies);
+	io_mem_free(manifest.files);
+	io_mem_free(manifest.dependencies);
 }

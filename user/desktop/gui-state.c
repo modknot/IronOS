@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <kernel/gfx.h>
-#include <kernel/font.h>
-#include <kernel/gui.h>
-#include <kernel/persist.h>
-#include <kernel/printk.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/font.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/persist.h>
+#include <ironos/io/print.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -181,7 +181,7 @@ int gui_settings_load(void)
 	if (r < 0) {
 		snprintf(settings_status, sizeof(settings_status),
 			 "No saved settings; defaults in use");
-		printk("settings: no valid slot, using defaults\n");
+		io_print("settings: no valid slot, using defaults\n");
 		return -1;
 	}
 
@@ -216,7 +216,7 @@ int gui_settings_save(void)
 	if (r < 0) {
 		snprintf(settings_status, sizeof(settings_status),
 			 "Save failed: /disk is not writable");
-		printk("settings: save failed\n");
+		io_print("settings: save failed\n");
 		return -1;
 	}
 

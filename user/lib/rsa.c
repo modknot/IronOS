@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /* RSA public-key operation and PKCS#1 v1.5 signature verification. */
 
-#include <kernel/rsa.h>
-#include <kernel/string.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/string.h>
 
 #define BN_LIMBS 128
 #define BN_BITS 4096

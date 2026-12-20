@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/crc32.h>
-#include <kernel/errno.h>
-#include <kernel/fs.h>
-#include <kernel/mexi.h>
-#include <kernel/mm.h>
-#include <kernel/pkgdb.h>
-#include <kernel/printk.h>
-#include <kernel/security.h>
-#include <kernel/string.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/mexi.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/pkgdb.h>
+#include <ironos/io/print.h>
+#include <ironos/io/auth.h>
+#include <ironos/io/string.h>
 
 #include "shell.h"
 
@@ -17,8 +17,8 @@
 struct mexi_file {
 	struct mexi_record record;
 	u64 offset;
-	char path[PATH_MAX];
-	char backup[PATH_MAX];
+	char path[IO_PATH_MAX];
+	char backup[IO_PATH_MAX];
 	int existed;
 	int written;
 };
@@ -58,7 +58,7 @@ static int package_component_valid(const char *name)
 	size_t i;
 	size_t length = strlen(name);
 
-	if (!length || length > NAME_MAX || !strcmp(name, ".") ||
+	if (!length || length > IO_NAME_MAX || !strcmp(name, ".") ||
 	    !strcmp(name, ".."))
 		return 0;
 	for (i = 0; i < length; i++) {
@@ -74,18 +74,18 @@ static int package_component_valid(const char *name)
 
 static int package_dir(const char *path)
 {
-	struct inode *dir = vfs_lookup_path(path, ramfs_root());
+	struct io_node *dir = io_fs_lookup(path, io_fs_root());
 	int ret;
 
 	if (dir)
-		return S_ISDIR(dir->mode) ? 0 : -ENOTDIR;
-	ret = vfs_mkdir(ramfs_root(), path);
+		return IO_IS_DIR(dir->mode) ? 0 : -ENOTDIR;
+	ret = io_fs_mkdir(io_fs_root(), path);
 	if (ret < 0 && ret != -EEXIST)
 		return ret;
-	dir = vfs_lookup_path(path, ramfs_root());
-	if (!dir || !S_ISDIR(dir->mode))
+	dir = io_fs_lookup(path, io_fs_root());
+	if (!dir || !IO_IS_DIR(dir->mode))
 		return -ENOENT;
-	return vfs_chmod(dir, 0755);
+	return io_fs_chmod(dir, 0755);
 }
 
 static int script_suffix(const char *name)
@@ -106,14 +106,14 @@ static int script_suffix(const char *name)
 	return 0;
 }
 
-static int read_exact(struct inode *source, void *buffer, size_t size,
+static int read_exact(struct io_node *source, void *buffer, size_t size,
 		      u64 offset)
 {
 	u8 *out = buffer;
 	size_t done = 0;
 
 	while (done < size) {
-		ssize_t n = vfs_read(source, out + done, size - done,
+		ssize_t n = io_fs_read_at(source, out + done, size - done,
 				     offset + done);
 
 		if (n <= 0)
@@ -123,7 +123,7 @@ static int read_exact(struct inode *source, void *buffer, size_t size,
 	return 0;
 }
 
-static int crc32_range(struct inode *source, u64 offset, u64 size, u32 *out)
+static int crc32_range(struct io_node *source, u64 offset, u64 size, u32 *out)
 {
 	u8 buffer[MEXI_IO_SIZE];
 	u32 crc = CRC32_INITIAL;
@@ -143,7 +143,7 @@ static int crc32_range(struct inode *source, u64 offset, u64 size, u32 *out)
 	return 0;
 }
 
-static int read_package_record(struct inode *source, u32 version,
+static int read_package_record(struct io_node *source, u32 version,
 			       u64 record_offset, struct mexi_record *out)
 {
 	if (version == MEXI_VERSION_LEGACY) {
@@ -193,7 +193,7 @@ static int package_owned_by(const struct pkgdb *db, const char *path,
 			const char *directory =
 				package->files[j].kind == MEXI_FILE_APP ?
 				"/iron/apps/" : "/iron/libs/";
-			char owned[PATH_MAX];
+			char owned[IO_PATH_MAX];
 
 			snprintf(owned, sizeof(owned), "%s%s", directory, name);
 			if (!strcmp(owned, path))
@@ -221,8 +221,8 @@ static int dependencies_satisfied(const struct pkgdb *db,
 	return 1;
 }
 
-static int copy_file(struct inode *source, u64 source_pos,
-		     struct inode *dest, u64 dest_pos, u64 size)
+static int copy_file(struct io_node *source, u64 source_pos,
+		     struct io_node *dest, u64 dest_pos, u64 size)
 {
 	u8 buffer[MEXI_IO_SIZE];
 
@@ -233,7 +233,7 @@ static int copy_file(struct inode *source, u64 source_pos,
 
 		if (ret < 0)
 			return ret;
-		if (vfs_write(dest, buffer, count, dest_pos) !=
+		if (io_fs_write_at(dest, buffer, count, dest_pos) !=
 		    (ssize_t)count)
 			return -EIO;
 		source_pos += count;
@@ -245,48 +245,48 @@ static int copy_file(struct inode *source, u64 source_pos,
 
 static int backup_file(struct mexi_file *file, u64 index)
 {
-	struct inode *source = vfs_lookup_path(file->path, ramfs_root());
-	struct inode *dest;
+	struct io_node *source = io_fs_lookup(file->path, io_fs_root());
+	struct io_node *dest;
 	int ret;
 
 	snprintf(file->backup, sizeof(file->backup), "%s%llu",
 		 MEXI_BACKUP_PREFIX, (unsigned long long)index);
-	dest = vfs_lookup_path(file->backup, ramfs_root());
+	dest = io_fs_lookup(file->backup, io_fs_root());
 	if (dest)
 		return -EEXIST;
-	dest = vfs_create_file(ramfs_root(), file->backup);
+	dest = io_fs_create_file(io_fs_root(), file->backup);
 	if (!dest)
 		return -EIO;
 	ret = copy_file(source, 0, dest, 0, source->size);
 	if (ret < 0) {
-		(void)vfs_unlink(ramfs_root(), file->backup);
+		(void)io_fs_unlink(io_fs_root(), file->backup);
 		return ret;
 	}
-	return vfs_chmod(dest, source->mode & 07777);
+	return io_fs_chmod(dest, source->mode & 07777);
 }
 
 static int restore_file(struct mexi_file *file)
 {
-	struct inode *backup = vfs_lookup_path(file->backup, ramfs_root());
-	struct inode *target;
+	struct io_node *backup = io_fs_lookup(file->backup, io_fs_root());
+	struct io_node *target;
 	int ret;
 
 	if (!file->written)
 		return 0;
 	if (!backup)
 		return -ENOENT;
-	target = vfs_lookup_path(file->path, ramfs_root());
+	target = io_fs_lookup(file->path, io_fs_root());
 	if (!target)
-		target = vfs_create_file(ramfs_root(), file->path);
+		target = io_fs_create_file(io_fs_root(), file->path);
 	if (!target)
 		return -EIO;
-	ret = vfs_truncate(target, 0);
+	ret = io_fs_truncate(target, 0);
 	if (ret < 0)
 		return ret;
 	ret = copy_file(backup, 0, target, 0, backup->size);
 	if (ret < 0)
 		return ret;
-	return vfs_chmod(target, backup->mode & 07777);
+	return io_fs_chmod(target, backup->mode & 07777);
 }
 
 static void remove_backups(struct mexi_file *files, u64 count)
@@ -295,11 +295,11 @@ static void remove_backups(struct mexi_file *files, u64 count)
 
 	for (i = 0; i < count; i++) {
 		if (files[i].backup[0])
-			(void)vfs_unlink(ramfs_root(), files[i].backup);
+			(void)io_fs_unlink(io_fs_root(), files[i].backup);
 	}
 }
 
-static int parse_archive(struct inode *source, struct mexi_package *package)
+static int parse_archive(struct io_node *source, struct mexi_package *package)
 {
 	static const u8 magic[8] = {
 		'M', 'E', 'X', 'I', '\r', '\n', 0x1a, '\n'
@@ -404,16 +404,16 @@ static int parse_archive(struct inode *source, struct mexi_package *package)
 	if (package->payload_start > source->size ||
 	    package->payload_size != source->size - package->payload_start)
 		return -EINVAL;
-	package->files = kzalloc((size_t)package->file_count *
+	package->files = io_mem_zalloc((size_t)package->file_count *
 				 sizeof(*package->files));
 	if (!package->files)
 		return -ENOMEM;
 	if (package->dependency_count) {
 		package->dependencies =
-			kzalloc((size_t)package->dependency_count *
+			io_mem_zalloc((size_t)package->dependency_count *
 				sizeof(*package->dependencies));
 		if (!package->dependencies) {
-			kfree(package->files);
+			io_mem_free(package->files);
 			return -ENOMEM;
 		}
 	}
@@ -494,8 +494,8 @@ static int parse_archive(struct inode *source, struct mexi_package *package)
 invalid:
 	ret = -EINVAL;
 fail:
-	kfree(package->files);
-	kfree(package->dependencies);
+	io_mem_free(package->files);
+	io_mem_free(package->dependencies);
 	memset(package, 0, sizeof(*package));
 	return ret;
 }
@@ -539,7 +539,7 @@ static int package_db_from_archive(const struct mexi_package *package,
 	strcpy(record->version, package->version);
 	record->file_count = package->file_count;
 	record->dependency_count = package->dependency_count;
-	record->files = kmalloc((size_t)record->file_count *
+	record->files = io_mem_alloc((size_t)record->file_count *
 				sizeof(*record->files));
 	if (!record->files)
 		return -ENOMEM;
@@ -550,10 +550,10 @@ static int package_db_from_archive(const struct mexi_package *package,
 	}
 	if (record->dependency_count) {
 		record->dependencies =
-			kmalloc((size_t)record->dependency_count *
+			io_mem_alloc((size_t)record->dependency_count *
 				sizeof(*record->dependencies));
 		if (!record->dependencies) {
-			kfree(record->files);
+			io_mem_free(record->files);
 			return -ENOMEM;
 		}
 	}
@@ -583,7 +583,7 @@ static int rollback_install(struct mexi_package *package,
 			if (restore_file(file) < 0)
 				ret = -EIO;
 		} else if (i < created &&
-			   vfs_unlink(ramfs_root(), file->path) < 0)
+			   io_fs_unlink(io_fs_root(), file->path) < 0)
 			ret = -EIO;
 	}
 	for (i = 0; i < old_file_count; i++) {
@@ -598,9 +598,9 @@ static int rollback_install(struct mexi_package *package,
 	return ret;
 }
 
-static int install_archive(struct inode *cwd, const char *archive_path)
+static int install_archive(struct io_node *cwd, const char *archive_path)
 {
-	struct inode *source;
+	struct io_node *source;
 	struct mexi_package package;
 	struct pkgdb db;
 	struct pkgdb old_db;
@@ -614,18 +614,18 @@ static int install_archive(struct inode *cwd, const char *archive_path)
 	int need_lib = 0;
 	int ret;
 
-	if (security_current_cred()->uid != 0) {
-		printk("pkg: install requires root\n");
+	if (io_auth_cred()->uid != 0) {
+		io_print("pkg: install requires root\n");
 		return -EPERM;
 	}
-	source = vfs_lookup_path(archive_path, cwd);
-	if (!source || !S_ISREG(source->mode)) {
-		printk("pkg: archive is not a regular file\n");
+	source = io_fs_lookup(archive_path, cwd);
+	if (!source || !IO_IS_FILE(source->mode)) {
+		io_print("pkg: archive is not a regular file\n");
 		return -EINVAL;
 	}
 	ret = parse_archive(source, &package);
 	if (ret < 0) {
-		printk("pkg: invalid or failed archive %s (%d)\n",
+		io_print("pkg: invalid or failed archive %s (%d)\n",
 		       archive_path, ret);
 		return ret;
 	}
@@ -633,29 +633,29 @@ static int install_archive(struct inode *cwd, const char *archive_path)
 	memset(&old_db, 0, sizeof(old_db));
 	ret = pkgdb_load(&db);
 	if (ret < 0) {
-		printk("pkg: cannot load package database (%d)\n", ret);
+		io_print("pkg: cannot load package database (%d)\n", ret);
 		goto fail_package;
 	}
 	if (pkgdb_load(&old_db) < 0) {
 		ret = -EIO;
-		printk("pkg: cannot snapshot package database\n");
+		io_print("pkg: cannot snapshot package database\n");
 		goto fail_db;
 	}
 	existing = pkgdb_find(&db, package.name);
 	if (existing && version_compare(package.version, existing->version) < 0) {
-		printk("pkg: refusing downgrade from %s to %s\n",
+		io_print("pkg: refusing downgrade from %s to %s\n",
 		       existing->version, package.version);
 		ret = -EPERM;
 		goto fail_db;
 	}
 	if (!dependencies_satisfied(&db, &package)) {
-		printk("pkg: dependency is not installed at the required version\n");
+		io_print("pkg: dependency is not installed at the required version\n");
 		ret = -ENOENT;
 		goto fail_db;
 	}
 	for (i = 0; i < package.file_count; i++) {
 		struct mexi_file *file = &package.files[i];
-		struct inode *target = vfs_lookup_path(file->path, ramfs_root());
+		struct io_node *target = io_fs_lookup(file->path, io_fs_root());
 
 		if (package_owned_by(&db, file->path, package.name)) {
 			ret = -EEXIST;
@@ -676,7 +676,7 @@ static int install_archive(struct inode *cwd, const char *archive_path)
 		u64 old_entries = 0;
 
 		for (i = 0; i < existing->file_count; i++) {
-			char path[PATH_MAX];
+			char path[IO_PATH_MAX];
 			u64 j;
 
 			snprintf(path, sizeof(path), "%s%s",
@@ -694,13 +694,13 @@ static int install_archive(struct inode *cwd, const char *archive_path)
 			ret = -EFBIG;
 			goto fail_db;
 		}
-		old_files = kzalloc((size_t)old_entries * sizeof(*old_files));
+		old_files = io_mem_zalloc((size_t)old_entries * sizeof(*old_files));
 		if (old_entries && !old_files) {
 			ret = -ENOMEM;
 			goto fail_db;
 		}
 		for (i = 0; i < existing->file_count; i++) {
-			char path[PATH_MAX];
+			char path[IO_PATH_MAX];
 			u64 j;
 
 			snprintf(path, sizeof(path), "%s%s",
@@ -713,7 +713,7 @@ static int install_archive(struct inode *cwd, const char *archive_path)
 			}
 			if (j != package.file_count)
 				continue;
-			if (!vfs_lookup_path(path, ramfs_root())) {
+			if (!io_fs_lookup(path, io_fs_root())) {
 				ret = -ENOENT;
 				goto fail_db;
 			}
@@ -734,19 +734,19 @@ static int install_archive(struct inode *cwd, const char *archive_path)
 	}
 	for (i = 0; i < package.file_count; i++) {
 		struct mexi_file *file = &package.files[i];
-		struct inode *dest = vfs_lookup_path(file->path, ramfs_root());
+		struct io_node *dest = io_fs_lookup(file->path, io_fs_root());
 		u8 buffer[MEXI_IO_SIZE];
 		u64 copied = 0;
 		u32 crc = CRC32_INITIAL;
 		u32 mode = file->record.kind == MEXI_FILE_APP ? 0755 : 0644;
 
 		if (!dest)
-			dest = vfs_create_file(ramfs_root(), file->path);
+			dest = io_fs_create_file(io_fs_root(), file->path);
 		if (!dest) {
 			ret = -EIO;
 			goto rollback;
 		}
-		if (file->existed && (ret = vfs_truncate(dest, 0)) < 0)
+		if (file->existed && (ret = io_fs_truncate(dest, 0)) < 0)
 			goto rollback;
 		while (copied < file->record.size) {
 			size_t count = file->record.size - copied >
@@ -759,7 +759,7 @@ static int install_archive(struct inode *cwd, const char *archive_path)
 			if (ret < 0)
 				goto rollback;
 			crc = crc32_update(crc, buffer, count);
-			if (vfs_write(dest, buffer, count, copied) !=
+			if (io_fs_write_at(dest, buffer, count, copied) !=
 			    (ssize_t)count) {
 				ret = -EIO;
 				goto rollback;
@@ -767,8 +767,8 @@ static int install_archive(struct inode *cwd, const char *archive_path)
 			copied += count;
 		}
 		if (crc32_finish(crc) != file->record.crc32 ||
-		    vfs_chmod(dest, mode) < 0 ||
-		    vfs_set_label(dest, "public_content_t") < 0) {
+		    io_fs_chmod(dest, mode) < 0 ||
+		    io_fs_set_label(dest, "public_content_t") < 0) {
 			ret = -EIO;
 			goto rollback;
 		}
@@ -777,7 +777,7 @@ static int install_archive(struct inode *cwd, const char *archive_path)
 			created++;
 	}
 	for (i = 0; i < old_file_count; i++) {
-		if (vfs_unlink(ramfs_root(), old_files[i].path) < 0) {
+		if (io_fs_unlink(io_fs_root(), old_files[i].path) < 0) {
 			ret = -EIO;
 			goto rollback;
 		}
@@ -797,47 +797,47 @@ static int install_archive(struct inode *cwd, const char *archive_path)
 		goto rollback;
 	remove_backups(package.files, package.file_count);
 	remove_backups(old_files, old_file_count);
-	kfree(db_record.files);
-	kfree(db_record.dependencies);
+	io_mem_free(db_record.files);
+	io_mem_free(db_record.dependencies);
 	pkgdb_free(&db);
 	pkgdb_free(&old_db);
-	kfree(package.files);
-	kfree(package.dependencies);
-	kfree(old_files);
-	printk("installed package %s %s (%llu files)\n", package.name,
+	io_mem_free(package.files);
+	io_mem_free(package.dependencies);
+	io_mem_free(old_files);
+	io_print("installed package %s %s (%llu files)\n", package.name,
 	       package.version, (unsigned long long)package.file_count);
 	return 0;
 
 rollback:
 	(void)rollback_install(&package, &db, &old_db, old_files,
 			       old_file_count, created);
-	kfree(db_record.files);
-	kfree(db_record.dependencies);
+	io_mem_free(db_record.files);
+	io_mem_free(db_record.dependencies);
 	goto fail_package;
 fail_db:
 	pkgdb_free(&db);
 	pkgdb_free(&old_db);
 fail_package:
-	kfree(package.files);
-	kfree(package.dependencies);
-	kfree(old_files);
-	printk("pkg: invalid or failed archive %s (%d)\n", archive_path, ret);
+	io_mem_free(package.files);
+	io_mem_free(package.dependencies);
+	io_mem_free(old_files);
+	io_print("pkg: invalid or failed archive %s (%d)\n", archive_path, ret);
 	return ret < 0 ? ret : -EIO;
 }
 
-void cmd_mexi_install(struct inode *cwd, const char *path)
+void cmd_mexi_install(struct io_node *cwd, const char *path)
 {
 	(void)install_archive(cwd, path);
 }
 
 int mexi_install_file(const char *path)
 {
-	return install_archive(ramfs_root(), path);
+	return install_archive(io_fs_root(), path);
 }
 
 int mexi_archive_info(const char *path, struct mexi_archive_info *out)
 {
-	struct inode *source;
+	struct io_node *source;
 	struct mexi_package package;
 	u64 i;
 	int ret;
@@ -845,8 +845,8 @@ int mexi_archive_info(const char *path, struct mexi_archive_info *out)
 	if (!out)
 		return -EINVAL;
 	memset(out, 0, sizeof(*out));
-	source = vfs_lookup_path(path, ramfs_root());
-	if (!source || !S_ISREG(source->mode))
+	source = io_fs_lookup(path, io_fs_root());
+	if (!source || !IO_IS_FILE(source->mode))
 		return -ENOENT;
 	ret = parse_archive(source, &package);
 	if (ret < 0)
@@ -866,7 +866,7 @@ int mexi_archive_info(const char *path, struct mexi_archive_info *out)
 	}
 	ret = 0;
 out:
-	kfree(package.files);
-	kfree(package.dependencies);
+	io_mem_free(package.files);
+	io_mem_free(package.dependencies);
 	return ret;
 }

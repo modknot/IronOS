@@ -1,16 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <kernel/fat32.h>
-#include <kernel/gfx.h>
-#include <kernel/gui.h>
-#include <kernel/mm.h>
-#include <kernel/net.h>
-#include <kernel/ntfs.h>
-#include <kernel/printk.h>
-#include <kernel/string.h>
-#include <kernel/timer.h>
-#include <kernel/types.h>
-#include <kernel/usb.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/net.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/print.h>
+#include <ironos/io/string.h>
+#include <ironos/io/time.h>
+#include <ironos/io/types.h>
+#include <ironos/io/usb.h>
 #include <ironos/version.h>
 
 #include "gui.h"
@@ -29,14 +29,14 @@ void paint_sysinfo(const struct window *w)
 
 	snprintf(buf, sizeof(buf), gui_l("Memory: %llu MiB free of %llu MiB",
 				 "内存：%llu MiB 可用 / 共 %llu MiB"),
-		 (unsigned long long)(free_memory_bytes() >> 20),
-		 (unsigned long long)(total_memory_bytes() >> 20));
+		 (unsigned long long)(io_memory_free() >> 20),
+		 (unsigned long long)(io_memory_total() >> 20));
 	gfx_text(x, y + gui_scale_px(24), buf, COL_TEXT, COL_BODY);
 
 	snprintf(buf, sizeof(buf), gui_l("Pages:  %llu free / %llu",
 				 "页：%llu 空闲 / %llu"),
-		 (unsigned long long)free_pages_count(),
-		 (unsigned long long)total_pages_count());
+		 (unsigned long long)io_pages_free_count(),
+		 (unsigned long long)io_pages_total());
 	gfx_text(x, y + gui_scale_px(44), buf, COL_TEXT, COL_BODY);
 
 	snprintf(buf, sizeof(buf), gui_l("Video:  %ux%u, %d%% UI, %s buffer",
@@ -54,7 +54,7 @@ void paint_sysinfo(const struct window *w)
 	gfx_text(x, y + gui_scale_px(84), buf, COL_TEXT, COL_BODY);
 
 	{
-		u32 up = (u32)get_uptime_seconds();
+		u32 up = (u32)io_uptime_seconds();
 
 		snprintf(buf, sizeof(buf), gui_l("Uptime: %02u:%02u:%02u",
 					 "运行时间：%02u:%02u:%02u"),
@@ -71,7 +71,7 @@ void paint_sysinfo(const struct window *w)
 		snprintf(buf + strlen(buf), sizeof(buf) - strlen(buf),
 			 ", NTFS");
 		for (int i = 0; i < ntfs_mount_count(); i++) {
-			const struct ntfs_mount_info *m = ntfs_mount_get(i);
+			const struct io_ntfs_mount_info *m = ntfs_mount_get(i);
 
 			if (m)
 				snprintf(buf + strlen(buf),

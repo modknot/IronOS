@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <kernel/console.h>
-#include <kernel/gfx.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/console.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -17,7 +17,7 @@ void paint_terminal(const struct window *w)
 	int pad_x = gui_scale_px(8);
 	int pad_y = gui_scale_px(6);
 	int rows = (ch - pad_y) / row_h;
-	int total = console_vt_count();
+	int total = io_console_vt_count();
 	int start;
 	int i;
 
@@ -26,7 +26,7 @@ void paint_terminal(const struct window *w)
 	start = total > rows ? total - rows : 0;
 
 	for (i = start; i < total; i++) {
-		const char *s = console_vt_line(i);
+		const char *s = io_console_vt_line(i);
 		u32 color = COL_TEXT;
 
 		if (s[0] == 'i' && s[1] == 'r' && s[2] == 'o' &&
@@ -38,7 +38,7 @@ void paint_terminal(const struct window *w)
 	}
 
 	if (total > 0) {
-		const char *last = console_vt_line(total - 1);
+		const char *last = io_console_vt_line(total - 1);
 
 		if (last[0]) {
 			int px = cx + pad_x + gfx_text_width_mono(last);

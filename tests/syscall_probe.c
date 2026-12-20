@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <ironos/start.h>
-#include <ironos/syscall.h>
+#include <ironos/native.h>
 
 #define PROBE_DIR "/iron/work/sysprobe"
 #define PROBE_FILE PROBE_DIR "/data.txt"

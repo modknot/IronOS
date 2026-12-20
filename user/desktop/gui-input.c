@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <ironos/syscall.h>
-#include <kernel/gfx.h>
-#include <kernel/gui.h>
-#include <kernel/types.h>
+#include <ironos/io/io.h>
+#include <ironos/io/gfx.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/types.h>
 
 #include "gui.h"
 
@@ -194,7 +194,7 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 				if (tile < APP_COUNT)
 					gui_launch_app(tile);
 				else
-					ironos_power(IRONOS_POWER_OFF);
+					io_power(IO_POWER_OFF);
 			}
 			gui_start_set_open(0);
 			prev_buttons = buttons;

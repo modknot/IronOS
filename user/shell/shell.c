@@ -1,23 +1,23 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
-#include <ironos/syscall.h>
-#include <kernel/auth.h>
-#include <kernel/console.h>
-#include <kernel/errno.h>
-#include <kernel/fs.h>
-#include <kernel/mm.h>
-#include <kernel/printk.h>
-#include <kernel/sched.h>
-#include <kernel/security.h>
-#include <kernel/shell.h>
-#include <kernel/string.h>
-#include <kernel/timer.h>
+#include <ironos/io/io.h>
+#include <ironos/io/auth.h>
+#include <ironos/io/console.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/fs.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/print.h>
+#include <ironos/io/process.h>
+#include <ironos/io/auth.h>
+#include <ironos/io/shell.h>
+#include <ironos/io/string.h>
+#include <ironos/io/time.h>
 
 #include "shell.h"
 
 void shell_init(void);
 
-struct inode *shell_cwd;
+struct io_node *shell_cwd;
 
 enum shell_auth_state {
 	SHELL_AUTH_BLOCKED,
@@ -37,7 +37,7 @@ enum shell_auth_state {
 static enum shell_auth_state shell_auth_state = SHELL_AUTH_BLOCKED;
 static u32 shell_fg_pid;
 static int shell_fg_arming;
-static char shell_fg_name[TASK_NAME_LEN + 8];
+static char shell_fg_name[IO_PROCESS_NAME_MAX + 8];
 static char shell_fg_input[SHELL_LINE_MAX];
 static size_t shell_fg_input_len;
 static int shell_fg_input_ready;
@@ -52,13 +52,13 @@ void shell_job_prepare(void)
 void shell_job_cancel(void)
 {
 	shell_fg_arming = 0;
-	ironos_tty_set_fg((uint32_t)ironos_getpid());
+	io_tty_set_foreground((uint32_t)io_getpid());
 }
 
 void shell_job_start(u32 pid, const char *name)
 {
 	shell_fg_arming = 0;
-	ironos_tty_set_fg(pid);
+	io_tty_set_foreground(pid);
 	if (shell_fg_pid != pid) {
 		shell_fg_pid = pid;
 		shell_fg_input_len = 0;
@@ -101,11 +101,11 @@ int shell_job_active(void)
 void shell_interrupt_foreground(void)
 {
 	if (!shell_fg_pid) {
-		printk("^C\n");
+		io_print("^C\n");
 		return;
 	}
-	printk("^C\n");
-	task_signal(shell_fg_pid, 2);
+	io_print("^C\n");
+	io_kill(shell_fg_pid, 2);
 }
 
 void shell_job_tick(void)
@@ -115,26 +115,26 @@ void shell_job_tick(void)
 
 	if (!shell_fg_pid)
 		return;
-	r = task_try_wait_child(shell_fg_pid, &code);
+	r = io_try_wait(shell_fg_pid, &code);
 	if (r == 0)
 		return;
 	if (r > 0) {
 		if (code == 130)
-			printk("^C\n");
-		printk("run: %s exited with code %u\n", shell_fg_name, code);
+			io_print("^C\n");
+		io_print("run: %s exited with code %u\n", shell_fg_name, code);
 	}
 	shell_fg_pid = 0;
-	ironos_tty_set_fg((uint32_t)ironos_getpid());
+	io_tty_set_foreground((uint32_t)io_getpid());
 	shell_fg_name[0] = '\0';
 	shell_fg_input_len = 0;
 	shell_fg_input_ready = 0;
 	shell_print_prompt();
 }
-static char auth_name[AUTH_NAME_MAX + 1];
-static char auth_target[AUTH_NAME_MAX + 1];
-static char auth_pending_user[AUTH_NAME_MAX + 1];
-static char auth_password[AUTH_PASSWORD_MAX + 1];
-static char auth_new_password[AUTH_PASSWORD_MAX + 1];
+static char auth_name[IO_AUTH_NAME_MAX + 1];
+static char auth_target[IO_AUTH_NAME_MAX + 1];
+static char auth_pending_user[IO_AUTH_NAME_MAX + 1];
+static char auth_password[IO_AUTH_PASSWORD_MAX + 1];
+static char auth_new_password[IO_AUTH_PASSWORD_MAX + 1];
 static char sudo_command[SHELL_LINE_MAX];
 static int auth_database_error;
 static u32 auth_failures;
@@ -153,27 +153,27 @@ static int shell_secret_input(void)
 	       shell_auth_state == SHELL_AUTH_PASSWD_CONFIRM;
 }
 
-static void shell_set_credentials(const struct security_cred *credentials)
+static void shell_set_credentials(const struct io_cred *credentials)
 {
-	(void)security_apply_cred(credentials);
+	(void)io_auth_apply(credentials);
 }
 
 static void shell_clear_credentials(void)
 {
-	struct security_cred credentials;
+	struct io_cred credentials;
 
 	memset(&credentials, 0, sizeof(credentials));
 	credentials.uid = 65534;
 	credentials.gid = 65534;
 	strncpy(credentials.domain, "user_t", sizeof(credentials.domain) - 1);
 	shell_set_credentials(&credentials);
-	(void)ironos_tty_set_login("");
+	(void)io_tty_set_login("");
 	memset(auth_name, 0, sizeof(auth_name));
 	shell_auth_state = SHELL_AUTH_LOGIN_NAME;
 }
 
 static int shell_authenticate(const char *name, const char *password,
-			      struct security_cred *credentials);
+			      struct io_cred *credentials);
 
 const char *shell_current_login(void)
 {
@@ -184,18 +184,18 @@ int shell_verify_password(const char *password)
 {
 	if (!auth_name[0] || !password)
 		return -EINVAL;
-	return (int)ironos_auth_verify_current(password);
+	return (int)io_auth_verify_current(password);
 }
 
 static int shell_authenticate(const char *name, const char *password,
-			      struct security_cred *credentials)
+			      struct io_cred *credentials)
 {
-	unsigned int now = get_uptime_seconds();
+	unsigned int now = io_uptime_seconds();
 	int ret;
 
 	if ((int)(auth_lock_until - now) > 0)
 		return -EBUSY;
-	ret = auth_login(name, password, credentials);
+	ret = io_auth_login(name, password, credentials);
 	if (ret < 0) {
 		auth_failures++;
 		if (auth_failures >= 5) {
@@ -209,7 +209,7 @@ static int shell_authenticate(const char *name, const char *password,
 	return 0;
 }
 
-void path_of(struct inode *inode, char *buf, size_t size)
+void path_of(struct io_node *inode, char *buf, size_t size)
 {
 	const char *path = inode && inode->path[0] ? inode->path : "/";
 
@@ -226,14 +226,14 @@ static int shell_readline(char *buf, size_t size)
 	long n;
 
 	for (;;) {
-		n = ironos_console_poll(&ch, 1);
+		n = io_console_poll(&ch, 1);
 		if (n <= 0) {
-			ironos_sleep(5);
+			io_sleep(5);
 			continue;
 		}
 		if (ch == '\r' || ch == '\n') {
 			buf[len] = '\0';
-			printk("\n");
+			io_print("\n");
 			return (int)len;
 		}
 		if (ch == '\b' || ch == 127) {
@@ -241,14 +241,14 @@ static int shell_readline(char *buf, size_t size)
 				len--;
 				buf[len] = '\0';
 				if (!shell_secret_input())
-					printk("\b \b");
+					io_print("\b \b");
 			}
 			continue;
 		}
 		if (ch >= 32 && ch < 127 && len + 1 < size) {
 			buf[len++] = ch;
 			if (!shell_secret_input())
-				printk("%c", ch);
+				io_print("%c", ch);
 		}
 	}
 }
@@ -285,26 +285,26 @@ static void run_command(int argc, char **argv)
 
 	if (!strcmp(argv[0], "login")) {
 		shell_clear_credentials();
-		printk("logged out\n");
+		io_print("logged out\n");
 	} else if (!strcmp(argv[0], "logout") || !strcmp(argv[0], "exit")) {
 		shell_clear_credentials();
-		printk("logged out\n");
+		io_print("logged out\n");
 	} else if (!strcmp(argv[0], "su")) {
 		const char *target = argc > 1 ? argv[1] : "root";
 
-		if (strlen(target) > AUTH_NAME_MAX) {
-			printk("su: invalid account name\n");
-		} else if (security_current_cred()->uid == 0 &&
+		if (strlen(target) > IO_AUTH_NAME_MAX) {
+			io_print("su: invalid account name\n");
+		} else if (io_auth_cred()->uid == 0 &&
 			   !strcmp(target, "root")) {
-			printk("already root\n");
+			io_print("already root\n");
 		} else {
 			strncpy(auth_target, target, sizeof(auth_target) - 1);
 			shell_auth_state = SHELL_AUTH_SU_PASSWORD;
-			printk("password for %s: ", auth_target);
+			io_print("password for %s: ", auth_target);
 		}
 	} else if (!strcmp(argv[0], "sudo")) {
 		if (argc < 2) {
-			printk("usage: sudo <command>\n");
+			io_print("usage: sudo <command>\n");
 		} else if (!strcmp(argv[1], "useradd") ||
 			   !strcmp(argv[1], "passwd") ||
 			   !strcmp(argv[1], "login") ||
@@ -312,46 +312,46 @@ static void run_command(int argc, char **argv)
 			   !strcmp(argv[1], "exit") ||
 			   !strcmp(argv[1], "su") ||
 			   !strcmp(argv[1], "sudo")) {
-			printk("sudo: interactive auth commands are unsupported; use su\n");
-		} else if (security_current_cred()->uid == 0) {
+			io_print("sudo: interactive auth commands are unsupported; use su\n");
+		} else if (io_auth_cred()->uid == 0) {
 			run_command(argc - 1, argv + 1);
 		} else {
 			shell_join_args(argc, argv, 1, sudo_command,
 					sizeof(sudo_command));
 			shell_auth_state = SHELL_AUTH_SUDO_PASSWORD;
-			printk("root password: ");
+			io_print("root password: ");
 		}
 	} else if (!strcmp(argv[0], "useradd")) {
-		if (argc != 2 || security_current_cred()->uid != 0 ||
-		    strlen(argv[1]) > AUTH_NAME_MAX) {
-			printk("usage: useradd <name> (root only)\n");
+		if (argc != 2 || io_auth_cred()->uid != 0 ||
+		    strlen(argv[1]) > IO_AUTH_NAME_MAX) {
+			io_print("usage: useradd <name> (root only)\n");
 		} else {
 			strncpy(auth_pending_user, argv[1],
 				sizeof(auth_pending_user) - 1);
 			shell_auth_state = SHELL_AUTH_USERADD_PASSWORD;
-			printk("new password for %s: ", auth_pending_user);
+			io_print("new password for %s: ", auth_pending_user);
 		}
 	} else if (!strcmp(argv[0], "userdel")) {
-		if (argc != 2 || security_current_cred()->uid != 0) {
-			printk("usage: userdel <name> (root only; home is retained)\n");
+		if (argc != 2 || io_auth_cred()->uid != 0) {
+			io_print("usage: userdel <name> (root only; home is retained)\n");
 		} else {
-			int ret = auth_delete_user(argv[1]);
+			int ret = io_auth_delete_user(argv[1]);
 
 			if (ret < 0)
-				printk("userdel: failed (%d)\n", ret);
+				io_print("userdel: failed (%d)\n", ret);
 			else
-				printk("user %s deleted; home directory retained\n",
+				io_print("user %s deleted; home directory retained\n",
 				       argv[1]);
 		}
 	} else if (!strcmp(argv[0], "passwd")) {
 		if (!auth_name[0]) {
-			printk("passwd: no active account\n");
+			io_print("passwd: no active account\n");
 		} else {
 			shell_auth_state = SHELL_AUTH_PASSWD_OLD;
-			printk("current password: ");
+			io_print("current password: ");
 		}
 	} else if (!strcmp(argv[0], "whoami")) {
-		printk("%s\n", auth_name[0] ? auth_name : "guest");
+		io_print("%s\n", auth_name[0] ? auth_name : "guest");
 	} else if (!strcmp(argv[0], "help"))
 		cmd_help();
 	else if (!strcmp(argv[0], "uname"))
@@ -411,32 +411,32 @@ static void run_command(int argc, char **argv)
 	else if (!strcmp(argv[0], "disk"))
 		cmd_disk();
 	else if (!strcmp(argv[0], "fatls")) {
-		if (security_current_cred()->uid == 0)
+		if (io_auth_cred()->uid == 0)
 			cmd_fatls();
 		else
-			printk("fatls: requires root\n");
+			io_print("fatls: requires root\n");
 	} else if (!strcmp(argv[0], "fatcat")) {
-		if (security_current_cred()->uid == 0)
+		if (io_auth_cred()->uid == 0)
 			cmd_fatcat(shell_cwd, argc, argv);
 		else
-			printk("fatcat: requires root\n");
+			io_print("fatcat: requires root\n");
 	}
 	else if (!strcmp(argv[0], "fatput")) {
-		if (security_current_cred()->uid == 0)
+		if (io_auth_cred()->uid == 0)
 			cmd_fatput(argc, argv);
 		else
-			printk("fatput: requires root\n");
+			io_print("fatput: requires root\n");
 	}
 	else if (!strcmp(argv[0], "fatfs")) {
-		if (security_current_cred()->uid == 0)
+		if (io_auth_cred()->uid == 0)
 			cmd_fatfs();
 		else
-			printk("fatfs: requires root\n");
+			io_print("fatfs: requires root\n");
 	} else if (!strcmp(argv[0], "ntfsw")) {
-		if (security_current_cred()->uid == 0)
+		if (io_auth_cred()->uid == 0)
 			cmd_ntfsw();
 		else
-			printk("ntfsw: requires root\n");
+			io_print("ntfsw: requires root\n");
 	}
 	else if (!strcmp(argv[0], "settings"))
 		cmd_settings(argc, argv);
@@ -483,44 +483,44 @@ static void run_command(int argc, char **argv)
 	else if (!strcmp(argv[0], "dns"))
 		cmd_dns(argc, argv);
 	else if (!strcmp(argv[0], "slab"))
-		slab_print_stats();
+		io_slab_print_stats();
 	else if (!strcmp(argv[0], "clear"))
-		console_clear();
+		io_console_clear();
 	else if (!strcmp(argv[0], "reboot")) {
-		if (security_current_cred()->uid == 0)
+		if (io_auth_cred()->uid == 0)
 			cmd_reboot();
 		else
-			printk("reboot: requires root\n");
+			io_print("reboot: requires root\n");
 	} else if (!strcmp(argv[0], "poweroff")) {
-		if (security_current_cred()->uid == 0)
+		if (io_auth_cred()->uid == 0)
 			cmd_poweroff();
 		else
-			printk("poweroff: requires root\n");
+			io_print("poweroff: requires root\n");
 	}
 	else
-		printk("%s: command not found\n", argv[0]);
+		io_print("%s: command not found\n", argv[0]);
 }
 
 static void create_demo_files(void)
 {
-	struct inode *etc;
-	struct inode *motd;
+	struct io_node *etc;
+	struct io_node *motd;
 
-	etc = ramfs_lookup(ramfs_root(), "etc");
+	etc = io_fs_root_lookup(io_fs_root(), "etc");
 	if (!etc)
-		etc = ramfs_create(ramfs_root(), "etc", S_IFDIR | 0755);
+		etc = io_fs_root_create(io_fs_root(), "etc", IO_NODE_DIR | 0755);
 
 	if (!etc)
 		return;
 
-	motd = ramfs_lookup(etc, "motd");
+	motd = io_fs_root_lookup(etc, "motd");
 	if (!motd)
-		motd = ramfs_create(etc, "motd", S_IFREG | 0644);
+		motd = io_fs_root_create(etc, "motd", IO_NODE_FILE | 0644);
 
 	if (motd) {
 		const char *text = "Welcome to IronOS.\n";
 
-		vfs_write(motd, text, strlen(text), 0);
+		io_fs_write_at(motd, text, strlen(text), 0);
 	}
 }
 
@@ -529,60 +529,60 @@ static size_t shell_input_len;
 
 static void shell_print_prompt(void)
 {
-	char prompt[PATH_MAX];
+	char prompt[IO_PATH_MAX];
 
 	switch (shell_auth_state) {
 	case SHELL_AUTH_BLOCKED:
-		printk("authentication unavailable (error %d); attach a writable ext2 volume\n",
+		io_print("authentication unavailable (error %d); attach a writable ext2 volume\n",
 		       auth_database_error);
 		return;
 	case SHELL_AUTH_SETUP_PASSWORD:
-		printk("first boot: set root password (8-63 chars): ");
+		io_print("first boot: set root password (8-63 chars): ");
 		return;
 	case SHELL_AUTH_SETUP_CONFIRM:
-		printk("confirm root password: ");
+		io_print("confirm root password: ");
 		return;
 	case SHELL_AUTH_LOGIN_NAME:
-		printk("login name: ");
+		io_print("login name: ");
 		return;
 	case SHELL_AUTH_LOGIN_PASSWORD:
-		printk("password: ");
+		io_print("password: ");
 		return;
 	case SHELL_AUTH_SU_PASSWORD:
-		printk("password for %s: ", auth_target);
+		io_print("password for %s: ", auth_target);
 		return;
 	case SHELL_AUTH_SUDO_PASSWORD:
-		printk("root password: ");
+		io_print("root password: ");
 		return;
 	case SHELL_AUTH_USERADD_PASSWORD:
-		printk("new password for %s: ", auth_pending_user);
+		io_print("new password for %s: ", auth_pending_user);
 		return;
 	case SHELL_AUTH_PASSWD_OLD:
-		printk("current password: ");
+		io_print("current password: ");
 		return;
 	case SHELL_AUTH_PASSWD_NEW:
-		printk("new password: ");
+		io_print("new password: ");
 		return;
 	case SHELL_AUTH_PASSWD_CONFIRM:
-		printk("confirm new password: ");
+		io_print("confirm new password: ");
 		return;
 	case SHELL_AUTHENTICATED:
 		break;
 	}
 	path_of(shell_cwd, prompt, sizeof(prompt));
-	printk("ironos:%s %c ", prompt,
-	       security_current_cred()->uid == 0 ? '#' : '$');
+	io_print("ironos:%s %c ", prompt,
+	       io_auth_cred()->uid == 0 ? '#' : '$');
 }
 
 static void shell_process_line(char *line)
 {
 	char *argv[SHELL_ARG_MAX + 1];
-	struct security_cred credentials;
+	struct io_cred credentials;
 	int argc;
 	int ret;
 
 	if (shell_auth_state == SHELL_AUTH_BLOCKED) {
-		printk("no commands are available until authentication storage is fixed\n");
+		io_print("no commands are available until authentication storage is fixed\n");
 		return;
 	}
 	if (shell_auth_state == SHELL_AUTHENTICATED) {
@@ -593,8 +593,8 @@ static void shell_process_line(char *line)
 
 	switch (shell_auth_state) {
 	case SHELL_AUTH_SETUP_PASSWORD:
-		if (strlen(line) < 8 || strlen(line) > AUTH_PASSWORD_MAX) {
-			printk("password must be 8-63 characters\n");
+		if (strlen(line) < 8 || strlen(line) > IO_AUTH_PASSWORD_MAX) {
+			io_print("password must be 8-63 characters\n");
 			break;
 		}
 		strncpy(auth_password, line, sizeof(auth_password) - 1);
@@ -604,23 +604,23 @@ static void shell_process_line(char *line)
 		if (strcmp(auth_password, line)) {
 			memset(auth_password, 0, sizeof(auth_password));
 			shell_auth_state = SHELL_AUTH_SETUP_PASSWORD;
-			printk("passwords do not match\n");
+			io_print("passwords do not match\n");
 			break;
 		}
-		ret = auth_root_setup(auth_password);
+		ret = io_auth_root_setup(auth_password);
 		memset(auth_password, 0, sizeof(auth_password));
 		if (ret < 0) {
 			auth_database_error = ret;
 			shell_auth_state = SHELL_AUTH_BLOCKED;
-			printk("could not save root credentials: %d\n", ret);
+			io_print("could not save root credentials: %d\n", ret);
 		} else {
 			shell_auth_state = SHELL_AUTH_LOGIN_NAME;
-			printk("root password saved\n");
+			io_print("root password saved\n");
 		}
 		break;
 	case SHELL_AUTH_LOGIN_NAME:
-		if (!line[0] || strlen(line) > AUTH_NAME_MAX) {
-			printk("invalid login name\n");
+		if (!line[0] || strlen(line) > IO_AUTH_NAME_MAX) {
+			io_print("invalid login name\n");
 			break;
 		}
 		memset(auth_name, 0, sizeof(auth_name));
@@ -631,31 +631,31 @@ static void shell_process_line(char *line)
 		ret = shell_authenticate(auth_name, line, &credentials);
 		if (ret < 0) {
 			memset(auth_name, 0, sizeof(auth_name));
-			printk("login incorrect\n");
+			io_print("login incorrect\n");
 			shell_auth_state = SHELL_AUTH_LOGIN_NAME;
 		} else {
 			shell_set_credentials(&credentials);
 			shell_auth_state = SHELL_AUTHENTICATED;
-			printk("welcome, %s\n", auth_name);
+			io_print("welcome, %s\n", auth_name);
 		}
 		break;
 	case SHELL_AUTH_SU_PASSWORD:
 		ret = shell_authenticate(auth_target, line, &credentials);
 		if (ret < 0) {
-			printk("su: authentication failed\n");
+			io_print("su: authentication failed\n");
 		} else {
 			shell_set_credentials(&credentials);
 			strncpy(auth_name, auth_target, sizeof(auth_name) - 1);
 			shell_auth_state = SHELL_AUTHENTICATED;
-			printk("switched to %s\n", auth_name);
+			io_print("switched to %s\n", auth_name);
 		}
 		break;
 	case SHELL_AUTH_SUDO_PASSWORD:
 		ret = shell_authenticate("root", line, &credentials);
 		if (ret < 0) {
-			printk("sudo: authentication failed\n");
+			io_print("sudo: authentication failed\n");
 		} else {
-			struct security_cred original = *security_current_cred();
+			struct io_cred original = *io_auth_cred();
 			char original_name[sizeof(auth_name)];
 
 			shell_set_credentials(&credentials);
@@ -670,25 +670,25 @@ static void shell_process_line(char *line)
 		}
 		break;
 	case SHELL_AUTH_USERADD_PASSWORD:
-		if (strlen(line) > AUTH_PASSWORD_MAX) {
-			printk("useradd: password must be at most 63 characters\n");
+		if (strlen(line) > IO_AUTH_PASSWORD_MAX) {
+			io_print("useradd: password must be at most 63 characters\n");
 			memset(auth_pending_user, 0, sizeof(auth_pending_user));
 			shell_auth_state = SHELL_AUTHENTICATED;
 			break;
 		}
 		strncpy(auth_password, line, sizeof(auth_password) - 1);
-		ret = auth_add_user(auth_pending_user, auth_password);
+		ret = io_auth_add_user(auth_pending_user, auth_password);
 		memset(auth_password, 0, sizeof(auth_password));
 		if (ret < 0)
-			printk("useradd: failed (%d)\n", ret);
+			io_print("useradd: failed (%d)\n", ret);
 		else
-			printk("user %s created\n", auth_pending_user);
+			io_print("user %s created\n", auth_pending_user);
 		memset(auth_pending_user, 0, sizeof(auth_pending_user));
 		shell_auth_state = SHELL_AUTHENTICATED;
 		break;
 	case SHELL_AUTH_PASSWD_OLD:
-		if (strlen(line) > AUTH_PASSWORD_MAX) {
-			printk("passwd: invalid current password\n");
+		if (strlen(line) > IO_AUTH_PASSWORD_MAX) {
+			io_print("passwd: invalid current password\n");
 			shell_auth_state = SHELL_AUTHENTICATED;
 			break;
 		}
@@ -696,8 +696,8 @@ static void shell_process_line(char *line)
 		shell_auth_state = SHELL_AUTH_PASSWD_NEW;
 		break;
 	case SHELL_AUTH_PASSWD_NEW:
-		if (strlen(line) < 8 || strlen(line) > AUTH_PASSWORD_MAX) {
-			printk("password must be 8-63 characters\n");
+		if (strlen(line) < 8 || strlen(line) > IO_AUTH_PASSWORD_MAX) {
+			io_print("password must be 8-63 characters\n");
 			memset(auth_password, 0, sizeof(auth_password));
 			shell_auth_state = SHELL_AUTH_PASSWD_OLD;
 			break;
@@ -707,17 +707,17 @@ static void shell_process_line(char *line)
 		break;
 	case SHELL_AUTH_PASSWD_CONFIRM:
 		if (strcmp(auth_new_password, line)) {
-			printk("passwords do not match\n");
+			io_print("passwords do not match\n");
 			memset(auth_new_password, 0, sizeof(auth_new_password));
 			shell_auth_state = SHELL_AUTH_PASSWD_NEW;
 			break;
 		}
-		ret = auth_change_password(auth_name, auth_password,
+		ret = io_auth_change_password(auth_name, auth_password,
 					   auth_new_password);
 		if (ret < 0)
-			printk("passwd: update failed (%d)\n", ret);
+			io_print("passwd: update failed (%d)\n", ret);
 		else
-			printk("password updated\n");
+			io_print("password updated\n");
 		memset(auth_password, 0, sizeof(auth_password));
 		memset(auth_new_password, 0, sizeof(auth_new_password));
 		shell_auth_state = SHELL_AUTHENTICATED;
@@ -732,7 +732,7 @@ void shell_begin(void)
 	if (!shell_cwd)
 		shell_init();
 
-	printk("\nIronOS secure shell. Type 'help' after login.\n");
+	io_print("\nIronOS secure shell. Type 'help' after login.\n");
 	shell_print_prompt();
 }
 
@@ -749,7 +749,7 @@ void shell_feed_char(char c)
 	}
 	if (shell_fg_pid) {
 		if (c == '\r' || c == '\n') {
-			printk("\n");
+			io_print("\n");
 			if (!shell_fg_input_ready) {
 				if (shell_fg_input_len + 1 < sizeof(shell_fg_input))
 					shell_fg_input[shell_fg_input_len++] = '\n';
@@ -758,17 +758,17 @@ void shell_feed_char(char c)
 		} else if (c == '\b' || c == 127) {
 			if (!shell_fg_input_ready && shell_fg_input_len) {
 				shell_fg_input_len--;
-				printk("\b \b");
+				io_print("\b \b");
 			}
 		} else if (c >= 32 && c < 127 && !shell_fg_input_ready &&
 			   shell_fg_input_len + 2 < sizeof(shell_fg_input)) {
 			shell_fg_input[shell_fg_input_len++] = c;
-			printk("%c", c);
+			io_print("%c", c);
 		}
 		return;
 	}
 	if (c == '\r' || c == '\n') {
-		printk("\n");
+		io_print("\n");
 		shell_input[shell_input_len] = '\0';
 		shell_process_line(shell_input);
 		shell_input_len = 0;
@@ -783,7 +783,7 @@ void shell_feed_char(char c)
 			shell_input_len--;
 			shell_input[shell_input_len] = '\0';
 			if (!shell_secret_input())
-				printk("\b \b");
+				io_print("\b \b");
 		}
 		return;
 	}
@@ -791,7 +791,7 @@ void shell_feed_char(char c)
 	if (c >= 32 && c < 127 && shell_input_len + 1 < sizeof(shell_input)) {
 		shell_input[shell_input_len++] = c;
 		if (!shell_secret_input())
-			printk("%c", c);
+			io_print("%c", c);
 	}
 }
 
@@ -799,9 +799,9 @@ void shell_init(void)
 {
 	int status;
 
-	shell_cwd = ramfs_root();
+	shell_cwd = io_fs_root();
 	create_demo_files();
-	status = auth_database_load();
+	status = io_auth_database_load();
 	shell_clear_credentials();
 	auth_database_error = status;
 	if (!status)
@@ -815,7 +815,7 @@ void shell_init(void)
 void shell_run(void)
 {
 	shell_begin();
-	(void)ironos_tty_set_fg((uint32_t)ironos_getpid());
+	(void)io_tty_set_foreground((uint32_t)io_getpid());
 	for (;;) {
 		char buf[64];
 		long n;
@@ -823,15 +823,15 @@ void shell_run(void)
 
 		shell_job_tick();
 		if (shell_fg_pid) {
-			ironos_sleep(5);
+			io_sleep(5);
 			continue;
 		}
-		n = ironos_console_poll(buf, sizeof(buf));
+		n = io_console_poll(buf, sizeof(buf));
 		if (n > 0) {
 			for (i = 0; i < n; i++)
 				shell_feed_char(buf[i]);
 		} else {
-			ironos_sleep(5);
+			io_sleep(5);
 		}
 	}
 }

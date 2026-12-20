@@ -4,13 +4,13 @@
  * BOOTREQ.CFG is written by the boot manager, BOOTOK.BIN by the kernel
  * once the desktop is live; USERDATA.TXT is the user-visible data file.
  */
-#include <kernel/block.h>
-#include <kernel/crc32.h>
-#include <kernel/fat32.h>
-#include <kernel/persist.h>
-#include <kernel/printk.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/persist.h>
+#include <ironos/io/print.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 #define BOOT_MAGIC	"IRONBOOT"
 #define BOOT_VERSION	1u

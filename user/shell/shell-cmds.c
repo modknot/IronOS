@@ -1,62 +1,62 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <ironos/syscall.h>
-#include <kernel/block.h>
-#include <kernel/boottime.h>
-#include <kernel/errno.h>
-#include <kernel/ext2.h>
-#include <kernel/fat32.h>
-#include <kernel/gui.h>
-#include <kernel/hda.h>
-#include <kernel/mm.h>
-#include <kernel/net.h>
-#include <kernel/ntfs.h>
-#include <kernel/persist.h>
-#include <kernel/printk.h>
-#include <kernel/proc.h>
-#include <kernel/rtc.h>
-#include <kernel/sched.h>
-#include <kernel/shell.h>
-#include <kernel/string.h>
-#include <kernel/timer.h>
-#include <kernel/types.h>
-#include <kernel/usb.h>
+#include <ironos/io/io.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/time.h>
+#include <ironos/io/errno.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/gui.h>
+#include <ironos/io/audio.h>
+#include <ironos/io/memory.h>
+#include <ironos/io/net.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/persist.h>
+#include <ironos/io/print.h>
+#include <ironos/io/process.h>
+#include <ironos/io/time.h>
+#include <ironos/io/process.h>
+#include <ironos/io/shell.h>
+#include <ironos/io/string.h>
+#include <ironos/io/time.h>
+#include <ironos/io/types.h>
+#include <ironos/io/usb.h>
 #include <ironos/version.h>
 
 #include "shell.h"
 
-unsigned long irq_save_flags(void);
-void irq_restore_flags(unsigned long flags);
+unsigned long io_critical_enter(void);
+void io_critical_leave(unsigned long flags);
 
 static void print_sysinfo_text(unsigned int op)
 {
 	char buf[512];
-	long n = ironos_sysinfo_text(op, buf, sizeof(buf) - 1);
+	long n = io_sysinfo_text(op, buf, sizeof(buf) - 1);
 
 	if (n > 0) {
 		buf[(size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1] = '\0';
-		printk("%s", buf);
+		io_print("%s", buf);
 	}
 }
 
 void cmd_uname(void)
 {
-	print_sysinfo_text(IRONOS_SYSINFO_TXT_UNAME);
+	print_sysinfo_text(IO_SYSINFO_TXT_UNAME);
 }
 
 void cmd_free(void)
 {
-	struct ironos_sysinfo si;
+	struct io_sysinfo si;
 
-	if (ironos_sysinfo(&si) < 0) {
-		printk("free: unavailable\n");
+	if (io_sysinfo_get(&si) < 0) {
+		io_print("free: unavailable\n");
 		return;
 	}
-	printk("              total        used        free\n");
-	printk("Mem:    %10llu %10llu %10llu\n",
+	io_print("              total        used        free\n");
+	io_print("Mem:    %10llu %10llu %10llu\n",
 	       (unsigned long long)(si.total_mem >> 10),
 	       (unsigned long long)((si.total_mem - si.free_mem) >> 10),
 	       (unsigned long long)(si.free_mem >> 10));
-	printk("Pages:  %10llu %10llu %10llu\n",
+	io_print("Pages:  %10llu %10llu %10llu\n",
 	       (unsigned long long)si.total_pages,
 	       (unsigned long long)(si.total_pages - si.free_pages),
 	       (unsigned long long)si.free_pages);
@@ -64,18 +64,18 @@ void cmd_free(void)
 
 void cmd_uptime(void)
 {
-	printk("up %llu seconds\n",
-	       (unsigned long long)get_uptime_seconds());
+	io_print("up %llu seconds\n",
+	       (unsigned long long)io_uptime_seconds());
 }
 
 void cmd_date(void)
 {
-	print_sysinfo_text(IRONOS_SYSINFO_TXT_DATE);
+	print_sysinfo_text(IO_SYSINFO_TXT_DATE);
 }
 
 void cmd_vmm(void)
 {
-	print_sysinfo_text(IRONOS_SYSINFO_TXT_VMM);
+	print_sysinfo_text(IO_SYSINFO_TXT_VMM);
 }
 
 void cmd_user(int argc, char **argv)
@@ -84,7 +84,7 @@ void cmd_user(int argc, char **argv)
 	u32 i;
 
 	if (argc > 1 && shell_parse_uint(argv[1], &count) < 0) {
-		printk("user: bad count %s\n", argv[1]);
+		io_print("user: bad count %s\n", argv[1]);
 		return;
 	}
 	if (count == 0)
@@ -93,8 +93,8 @@ void cmd_user(int argc, char **argv)
 		count = 8;
 
 	for (i = 0; i < count; i++) {
-		if (user_spawn() < 0) {
-			printk("user: spawn failed\n");
+		if (io_spawn_default() < 0) {
+			io_print("user: spawn failed\n");
 			break;
 		}
 	}
@@ -102,47 +102,47 @@ void cmd_user(int argc, char **argv)
 
 void cmd_disk(void)
 {
-	print_sysinfo_text(IRONOS_SYSINFO_TXT_DISK);
+	print_sysinfo_text(IO_SYSINFO_TXT_DISK);
 }
 
 void cmd_settings(int argc, char **argv)
 {
 	if (argc < 2) {
-		printk("settings: %s\n", gui_settings_status());
-		printk("usage: settings save|load|reset\n");
+		io_print("settings: %s\n", gui_settings_status());
+		io_print("usage: settings save|load|reset\n");
 		return;
 	}
 
 	if (!strcmp(argv[1], "save"))
-		printk("settings: %s\n", gui_settings_save() < 0 ?
+		io_print("settings: %s\n", gui_settings_save() < 0 ?
 		       "save failed" : "saved");
 	else if (!strcmp(argv[1], "load"))
-		printk("settings: %s\n", gui_settings_load() < 0 ?
+		io_print("settings: %s\n", gui_settings_load() < 0 ?
 		       "no valid record" : "loaded");
 	else if (!strcmp(argv[1], "reset"))
-		printk("settings: %s\n", gui_settings_reset() < 0 ?
+		io_print("settings: %s\n", gui_settings_reset() < 0 ?
 		       "erase failed" : "defaults restored");
 	else
-		printk("settings: unknown action %s\n", argv[1]);
+		io_print("settings: unknown action %s\n", argv[1]);
 }
 
 void cmd_persist(void)
 {
-	print_sysinfo_text(IRONOS_SYSINFO_TXT_PERSIST);
+	print_sysinfo_text(IO_SYSINFO_TXT_PERSIST);
 }
 
 void cmd_log(void)
 {
 	char buf[2048];
-	long n = ironos_sysinfo_text(IRONOS_SYSINFO_TXT_LOG, buf,
+	long n = io_sysinfo_text(IO_SYSINFO_TXT_LOG, buf,
 				     sizeof(buf) - 1);
 
 	if (n <= 0) {
-		printk("log: no persistent entries\n");
+		io_print("log: no persistent entries\n");
 		return;
 	}
 	buf[(size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1] = '\0';
-	printk("%s", buf);
+	io_print("%s", buf);
 }
 
 void cmd_pdata(int argc, char **argv)
@@ -154,110 +154,110 @@ void cmd_pdata(int argc, char **argv)
 	if (argc > 1) {
 		shell_join_args(argc, argv, 1, text, sizeof(text));
 		if (persist_user_write(text) < 0)
-			printk("pdata: write failed\n");
+			io_print("pdata: write failed\n");
 		else
-			printk("pdata: stored %u bytes in %s\n",
+			io_print("pdata: stored %u bytes in %s\n",
 			       (unsigned int)strlen(text), PERSIST_USER_PATH);
 		return;
 	}
 
 	n = persist_user_read(buf, sizeof(buf) - 1);
 	if (n < 0) {
-		printk("pdata: no user data\n");
+		io_print("pdata: no user data\n");
 		return;
 	}
 	buf[n] = '\0';
-	printk("%s\n", buf);
+	io_print("%s\n", buf);
 }
 
 void cmd_boottime(void)
 {
-	boot_time_print();
+	io_boot_time_print();
 }
 
 void cmd_hw(void)
 {
-	print_sysinfo_text(IRONOS_SYSINFO_TXT_HW);
+	print_sysinfo_text(IO_SYSINFO_TXT_HW);
 }
 
 void cmd_bootinfo(void)
 {
-	print_sysinfo_text(IRONOS_SYSINFO_TXT_BOOTINFO);
+	print_sysinfo_text(IO_SYSINFO_TXT_BOOTINFO);
 }
 
 void cmd_help(void)
 {
-	printk("built-in commands:\n");
-	printk("  help            show this help\n");
-	printk("  uname           print system information\n");
-	printk("  pwd             print working directory\n");
-	printk("  cd <dir>        change directory\n");
-	printk("  ls [path]       list directory contents\n");
-	printk("  cat <file>      print file contents\n");
-	printk("  echo <text> [>|>> file]  print, overwrite, or append\n");
-	printk("  mkdir <dir>     create directory\n");
-	printk("  touch <file>    create empty file\n");
-	printk("  rm <file>       remove file\n");
-	printk("  install <file> [app|lib]  install a program (.apc) or library (root)\n");
-	printk("  pkg create <name> <version> <manifest> <output>  build a MEXI package archive (root)\n");
-	printk("  pkg install <archive>  install an MEXI package archive (root)\n");
-	printk("  pkg fetch <http-url> <sha256>  fetch a pinned MEXI package archive (root)\n");
-	printk("  pkg repo add <url> <public-key>  configure a signed repository (root)\n");
-	printk("  pkg repo update  update packages from the signed repository (root)\n");
-	printk("  pkg list        list installed packages\n");
-	printk("  pkg info <name> show installed or repository package information\n");
-	printk("  pkg search [text]  search the signed repository index\n");
-	printk("  pkg upgrade     update installed packages from the repository (root)\n");
-	printk("  pkg remove <name>  remove a package and its files (root)\n");
-	printk("  pkg remove <app|lib> <name>  remove an installed file (root)\n");
-	printk("  run <program> [args...]  launch an IronOS program (.apc ELF)\n");
-	printk("  stat <path>     show inode information\n");
-	printk("  chmod <mode> <path>  change permission bits\n");
-	printk("  chown <uid[:gid]> <path>  change owner/group\n");
-	printk("  id              show current credentials\n");
-	printk("  umask [mode]    show or set creation mask\n");
-	printk("  label <path> [type]  show or set MAC label\n");
-	printk("  policy status|load <file>  manage MAC policy\n");
-	printk("  login/logout   authenticate or end the current session\n");
-	printk("  exit           end the current session\n");
-	printk("  su [name]      switch account after password verification\n");
-	printk("  sudo <command> run one command as root\n");
-	printk("  useradd <name> create a local account (root only)\n");
-	printk("  userdel <name> delete a local account; retain its home (root only)\n");
-	printk("  passwd         change the current account password\n");
-	printk("  free            show memory usage\n");
-	printk("  uptime          show uptime\n");
-	printk("  date            show RTC date and time\n");
-	printk("  vmm             show paging state and run a map test\n");
-	printk("  disk            show block device and fat32 volume\n");
-	printk("  fatls           list the fat32 root directory\n");
-	printk("  fatcat <file>   print a fat32 file\n");
-	printk("  fatput <file> <text>  create or overwrite a fat32 file\n");
-	printk("  fatfs           run fat32 mkdir/write/unlink self-test\n");
-	printk("  ntfsw           overwrite a file under /c through NTFS write\n");
-	printk("  settings [save|load|reset]  persistent desktop settings\n");
-	printk("  persist         show FAT/WAL persistence state\n");
-	printk("  log             dump the persistent boot log\n");
-	printk("  pdata [text]    read or write persistent user data\n");
-	printk("  bootinfo        show the last confirmed boot marker\n");
-	printk("  boottime        show boot stage timings\n");
-	printk("  hw              show memory, storage, USB, HDA and net readiness\n");
-	printk("  user [n]        spawn n ring 3 demo processes (default 1)\n");
-	printk("  ps              list scheduler tasks\n");
-	printk("  hda             show HDA codec output path\n");
-	printk("  beep [ms]       play a test tone through HDA\n");
-	printk("  net             show network device and counters\n");
-	printk("  route           show the IPv4 route table\n");
-	printk("  dhcp configure|renew|release  manage the IPv4 lease\n");
-	printk("  ping <ip> [n]   ICMP echo to an address\n");
-	printk("  ping6 <addr> [n] ICMPv6 echo to a link-local address\n");
-	printk("  udp <ip> <port> <text>  send a UDP datagram and wait for a reply\n");
-	printk("  tcp <ip> <port> <text>  TCP request/response exchange\n");
-	printk("  dns <name>      resolve a name through the built-in DNS\n");
-	printk("  slab            show slab allocator stats\n");
-	printk("  clear           clear the screen\n");
-	printk("  reboot          reboot the machine\n");
-	printk("  poweroff        power off the machine\n");
+	io_print("built-in commands:\n");
+	io_print("  help            show this help\n");
+	io_print("  uname           print system information\n");
+	io_print("  pwd             print working directory\n");
+	io_print("  cd <dir>        change directory\n");
+	io_print("  ls [path]       list directory contents\n");
+	io_print("  cat <file>      print file contents\n");
+	io_print("  echo <text> [>|>> file]  print, overwrite, or append\n");
+	io_print("  mkdir <dir>     create directory\n");
+	io_print("  touch <file>    create empty file\n");
+	io_print("  rm <file>       remove file\n");
+	io_print("  install <file> [app|lib]  install a program (.apc) or library (root)\n");
+	io_print("  pkg create <name> <version> <manifest> <output>  build a MEXI package archive (root)\n");
+	io_print("  pkg install <archive>  install an MEXI package archive (root)\n");
+	io_print("  pkg fetch <http-url> <sha256>  fetch a pinned MEXI package archive (root)\n");
+	io_print("  pkg repo add <url> <public-key>  configure a signed repository (root)\n");
+	io_print("  pkg repo update  update packages from the signed repository (root)\n");
+	io_print("  pkg list        list installed packages\n");
+	io_print("  pkg info <name> show installed or repository package information\n");
+	io_print("  pkg search [text]  search the signed repository index\n");
+	io_print("  pkg upgrade     update installed packages from the repository (root)\n");
+	io_print("  pkg remove <name>  remove a package and its files (root)\n");
+	io_print("  pkg remove <app|lib> <name>  remove an installed file (root)\n");
+	io_print("  run <program> [args...]  launch an IronOS program (.apc ELF)\n");
+	io_print("  stat <path>     show inode information\n");
+	io_print("  chmod <mode> <path>  change permission bits\n");
+	io_print("  chown <uid[:gid]> <path>  change owner/group\n");
+	io_print("  id              show current credentials\n");
+	io_print("  umask [mode]    show or set creation mask\n");
+	io_print("  label <path> [type]  show or set MAC label\n");
+	io_print("  policy status|load <file>  manage MAC policy\n");
+	io_print("  login/logout   authenticate or end the current session\n");
+	io_print("  exit           end the current session\n");
+	io_print("  su [name]      switch account after password verification\n");
+	io_print("  sudo <command> run one command as root\n");
+	io_print("  useradd <name> create a local account (root only)\n");
+	io_print("  userdel <name> delete a local account; retain its home (root only)\n");
+	io_print("  passwd         change the current account password\n");
+	io_print("  free            show memory usage\n");
+	io_print("  uptime          show uptime\n");
+	io_print("  date            show RTC date and time\n");
+	io_print("  vmm             show paging state and run a map test\n");
+	io_print("  disk            show block device and fat32 volume\n");
+	io_print("  fatls           list the fat32 root directory\n");
+	io_print("  fatcat <file>   print a fat32 file\n");
+	io_print("  fatput <file> <text>  create or overwrite a fat32 file\n");
+	io_print("  fatfs           run fat32 mkdir/write/unlink self-test\n");
+	io_print("  ntfsw           overwrite a file under /c through NTFS write\n");
+	io_print("  settings [save|load|reset]  persistent desktop settings\n");
+	io_print("  persist         show FAT/WAL persistence state\n");
+	io_print("  log             dump the persistent boot log\n");
+	io_print("  pdata [text]    read or write persistent user data\n");
+	io_print("  bootinfo        show the last confirmed boot marker\n");
+	io_print("  boottime        show boot stage timings\n");
+	io_print("  hw              show memory, storage, USB, HDA and net readiness\n");
+	io_print("  user [n]        spawn n ring 3 demo processes (default 1)\n");
+	io_print("  ps              list scheduler tasks\n");
+	io_print("  hda             show HDA codec output path\n");
+	io_print("  beep [ms]       play a test tone through HDA\n");
+	io_print("  net             show network device and counters\n");
+	io_print("  route           show the IPv4 route table\n");
+	io_print("  dhcp configure|renew|release  manage the IPv4 lease\n");
+	io_print("  ping <ip> [n]   ICMP echo to an address\n");
+	io_print("  ping6 <addr> [n] ICMPv6 echo to a link-local address\n");
+	io_print("  udp <ip> <port> <text>  send a UDP datagram and wait for a reply\n");
+	io_print("  tcp <ip> <port> <text>  TCP request/response exchange\n");
+	io_print("  dns <name>      resolve a name through the built-in DNS\n");
+	io_print("  slab            show slab allocator stats\n");
+	io_print("  clear           clear the screen\n");
+	io_print("  reboot          reboot the machine\n");
+	io_print("  poweroff        power off the machine\n");
 }
 
 void cmd_kill(int argc, char **argv)
@@ -268,7 +268,7 @@ void cmd_kill(int argc, char **argv)
 	int i = 1;
 
 	if (argc < 2) {
-		printk("usage: kill [-9] <pid>\n");
+		io_print("usage: kill [-9] <pid>\n");
 		return;
 	}
 	if (!strcmp(argv[1], "-9")) {
@@ -282,12 +282,12 @@ void cmd_kill(int argc, char **argv)
 		i = 2;
 	}
 	if (i >= argc || !shell_parse_uint(argv[i], &pid)) {
-		printk("kill: invalid pid\n");
+		io_print("kill: invalid pid\n");
 		return;
 	}
-	ret = task_signal(pid, sig);
+	ret = io_kill(pid, sig);
 	if (ret < 0)
-		printk("kill: %s (%d)\n", strerror(ret), ret);
+		io_print("kill: %s (%d)\n", strerror(ret), ret);
 }
 
 void cmd_sleep(int argc, char **argv)
@@ -296,10 +296,10 @@ void cmd_sleep(int argc, char **argv)
 
 	if (argc < 2 || !shell_parse_uint(argv[1], &seconds) ||
 	    seconds > 3600) {
-		printk("usage: sleep <seconds>\n");
+		io_print("usage: sleep <seconds>\n");
 		return;
 	}
-	task_sleep_ms(seconds * 1000);
+	io_sleep(seconds * 1000);
 }
 
 void cmd_guiperf(int argc, char **argv)
@@ -309,11 +309,11 @@ void cmd_guiperf(int argc, char **argv)
 	(void)argc;
 	(void)argv;
 	gui_perf_read(&st);
-	printk("gui perf: full=%llu region=%llu cursor=%llu\n",
+	io_print("gui perf: full=%llu region=%llu cursor=%llu\n",
 	       (unsigned long long)st.full_frames,
 	       (unsigned long long)st.region_frames,
 	       (unsigned long long)st.cursor_frames);
-	printk("gui perf: last full=%llu us region=%llu us avg full=%llu us region=%llu us\n",
+	io_print("gui perf: last full=%llu us region=%llu us avg full=%llu us region=%llu us\n",
 	       (unsigned long long)st.last_full_us,
 	       (unsigned long long)st.last_region_us,
 	       (unsigned long long)(st.full_frames ?
@@ -329,22 +329,22 @@ void cmd_guiperf(int argc, char **argv);
 void cmd_ps(void)
 {
 	static const char *const states[] = { "running", "ready", "sleep", "dead" };
-	struct ironos_proc_info list[32];
+	struct io_proc_info list[32];
 	long count;
 	long i;
 
-	count = ironos_procs(list, 32);
+	count = io_process_list(list, 32);
 	if (count < 0) {
-		printk("ps: unavailable\n");
+		io_print("ps: unavailable\n");
 		return;
 	}
-	printk("  PID  STATE    NAME\n");
+	io_print("  PID  STATE    NAME\n");
 	for (i = 0; i < count; i++) {
 		u32 st = list[i].state;
 
 		if (st > 3)
 			st = 3;
-		printk("  %u  %s  %s\n", (unsigned int)list[i].pid,
+		io_print("  %u  %s  %s\n", (unsigned int)list[i].pid,
 		       states[st], list[i].name);
 	}
 }
@@ -354,14 +354,14 @@ void cmd_lock(void)
 	int ret;
 
 	if (!shell_current_login()[0]) {
-		printk("lock: no active account\n");
+		io_print("lock: no active account\n");
 		return;
 	}
 	ret = gui_lock_screen();
 	if (ret < 0)
-		printk("lock: desktop is unavailable\n");
+		io_print("lock: desktop is unavailable\n");
 	else
-		printk("desktop locked\n");
+		io_print("desktop locked\n");
 }
 
 void cmd_hda(void)
@@ -374,36 +374,36 @@ void cmd_beep(int argc, char **argv)
 	u32 ms = 300;
 
 	if (argc > 1 && shell_parse_uint(argv[1], &ms) < 0) {
-		printk("beep: bad duration %s\n", argv[1]);
+		io_print("beep: bad duration %s\n", argv[1]);
 		return;
 	}
 	if (ms > 5000)
 		ms = 5000;
 
 	if (!hda_ready()) {
-		printk("beep: no HDA codec ready\n");
+		io_print("beep: no HDA codec ready\n");
 		return;
 	}
 
-	printk("beep: %u ms\n", ms);
+	io_print("beep: %u ms\n", ms);
 	if (hda_beep(ms) < 0)
-		printk("beep: playback failed\n");
+		io_print("beep: playback failed\n");
 	else
-		printk("beep: done\n");
+		io_print("beep: done\n");
 }
 
 void cmd_poweroff(void)
 {
-	printk("powering off...\n");
-	(void)ironos_power(IRONOS_POWER_OFF);
+	io_print("powering off...\n");
+	(void)io_power(IO_POWER_OFF);
 	for (;;)
-		ironos_sleep(1000);
+		io_sleep(1000);
 }
 
 void cmd_reboot(void)
 {
-	printk("rebooting...\n");
-	(void)ironos_power(IRONOS_POWER_REBOOT);
+	io_print("rebooting...\n");
+	(void)io_power(IO_POWER_REBOOT);
 	for (;;)
-		ironos_sleep(1000);
+		io_sleep(1000);
 }

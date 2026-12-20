@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/sha256.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 static const u32 sha256_k[64] = {
 	0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5,

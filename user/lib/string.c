@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 
 void *memcpy(void *dest, const void *src, size_t count)
 {

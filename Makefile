@@ -213,7 +213,7 @@ EXT2_TEST_SRCS := tests/ext2_test.c fs/vfs.c fs/ramfs/ramfs.c \
 	fs/ext2/ext2.c fs/ext2/ext2-file.c fs/ext2/ext2-alloc.c \
 	fs/ext2/ext2-dir.c fs/ext2/ext2-mount.c security/security.c \
 	security/auth.c user/lib/sha512.c user/lib/pkgdb.c lib/string.c \
-	lib/crc32.c fs/persist/wal.c
+	lib/crc32.c fs/persist/wal.c tests/host_io.c
 
 build/tests/ext2_test: $(EXT2_TEST_SRCS)
 	@mkdir -p $(dir $@)

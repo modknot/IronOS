@@ -4,13 +4,13 @@
  * whole 8 KiB file through the WAL-protected FAT writer, so the in-file
  * header and entry CRCs always describe one consistent generation.
  */
-#include <kernel/block.h>
-#include <kernel/crc32.h>
-#include <kernel/fat32.h>
-#include <kernel/persist.h>
-#include <kernel/printk.h>
-#include <kernel/string.h>
-#include <kernel/types.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/crypto.h>
+#include <ironos/io/storage.h>
+#include <ironos/io/persist.h>
+#include <ironos/io/print.h>
+#include <ironos/io/string.h>
+#include <ironos/io/types.h>
 #include <stdarg.h>
 
 #define LOG_MAGIC	"IRON"
@@ -95,7 +95,7 @@ int persist_log_init(void)
 		(void)block_flush();
 	}
 	log_ready = 1;
-	printk("persist: log ring ready at %s\n", PERSIST_LOG_PATH);
+	io_print("persist: log ring ready at %s\n", PERSIST_LOG_PATH);
 	return 0;
 }
 
@@ -112,7 +112,7 @@ int persist_log_write(const char *fmt, ...)
 	if (!log_ready)
 		return -1;
 	if (log_parse() < 0) {
-		printk("persist: log header invalid, append skipped\n");
+		io_print("persist: log header invalid, append skipped\n");
 		return -1;
 	}
 
@@ -146,7 +146,7 @@ int persist_log_write(const char *fmt, ...)
 	log_header_write();
 
 	if (fat32_write(PERSIST_LOG_PATH, log_buf, sizeof(log_buf)) < 0) {
-		printk("persist: log file write failed\n");
+		io_print("persist: log file write failed\n");
 		return -1;
 	}
 	return block_flush();

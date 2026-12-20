@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-#include <kernel/sha512.h>
+#include <ironos/io/crypto.h>
 
 static u64 load_be64(const u8 *p)
 {
