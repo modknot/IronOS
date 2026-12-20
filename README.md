@@ -33,9 +33,10 @@ make uefi
 ```
 
 `make uefi` first runs `scripts/ci-apps.sh`, which builds the ring-3 runtime,
-`init.apc`, `sh.apc`, `desktop.apc` and the bundled `edit.apc`, `files.apc`,
-`procs.apc` plus `ironos-apps-1.0.mexi`. `assets/initramfs/initramfs.S`
-embeds `init.apc`, `sh.apc` and `desktop.apc` into the kernel image.
+`init.apc`, `sh.apc`, `desktop.apc`, `edit.apc`, `files.apc` and `procs.apc`,
+plus the optional offline package `ironos-apps-1.0.mexi`.
+`assets/initramfs/initramfs.S` embeds all six user programs into the kernel
+image so they are available on every boot and fresh install.
 
 On Windows the Makefile uses `zig` from `PATH`; point `ZIG` at your own
 copy if it lives somewhere else:
@@ -242,8 +243,9 @@ pointer to `struct ironos_start` (see
 the magic `IRONSTAR`, version, uid/gid, page size, argument count, heap page
 limit, the resolved `execfn` path and an argv array terminated by NULL; every
 string lives on the program's initial stack above the block. `run <program>
-[args...]` searches `/iron/apps` when the name has no slash, and passes the
-remaining words as argv[0..]. ELF files are no longer rejected based on a fixed
+[args...]` searches `/iron/apps` when the name has no slash, falls back to the
+built-in `/bin` copy shipped in initramfs, and passes the remaining words as
+argv[0..]. ELF files are no longer rejected based on a fixed
 byte size; available memory, mapped-page capacity, and supported ELF features
 still constrain executable loading.
 
@@ -251,9 +253,9 @@ still constrain executable loading.
 programs. `user/init/init.c`, `user/shell/*` and `user/desktop/*` build
 `init.apc`, `sh.apc` and `desktop.apc`; `user/lib/` holds the user-side
 package database, MEXI reader/writer, settings, log, data and TLS/crypto
-helpers. `user/apps/` holds three bundled applications, and
-`scripts/ci-apps.sh` builds them with `zig cc`/`ld.lld` and packs
-`ironos-apps-1.0.mexi`:
+helpers. `user/apps/` holds three user applications built into initramfs at
+`/bin`; `scripts/ci-apps.sh` builds them with `zig cc`/`ld.lld` and also packs
+them into the optional offline package `ironos-apps-1.0.mexi`:
 
 - `edit.apc <file>`: line editor with `p`, `a`, `i`, `r`, `d`, `w`, `q`/`q!`.
 - `files.apc [path]`: directory browser and file commands `ls`, `cd`, `pwd`,
@@ -686,8 +688,8 @@ user/init/       /bin/init.apc launcher
 user/shell/      /bin/sh.apc commands, package manager, repository, fetch
 user/desktop/    /bin/desktop.apc compositor, windows, panels, fonts, wallpaper
 user/lib/        user-side pkgdb, mexi, settings, log, data, TLS/crypto helpers
-user/apps/       edit.apc, files.apc, procs.apc
-assets/initramfs/ assembles the embedded init/sh/desktop .apc payload
+user/apps/       built-in edit.apc, files.apc, procs.apc
+assets/initramfs/ assembles the embedded built-in .apc payload
 lib/             freestanding string and formatting
 rust/kernel/     page and slab allocator, VMM, global allocator, string
 include/         kernel and syscall ABI headers

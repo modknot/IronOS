@@ -209,6 +209,14 @@ expect "password:" 60
 send_line ironos123
 expect "welcome, root" 120
 expect "ironos:/ #" 60
+for app in init sh desktop edit files procs; do
+	if [[ "$buf" != *"initramfs: /bin/$app.apc "* ]]; then
+		printf '%s\n' "$buf" > "$out/guest-serial.log"
+		echo "guest: built-in /bin/$app.apc missing from initramfs log"
+		exit 1
+	fi
+done
+echo "guest: ok built-in initramfs programs"
 
 guest_cmd 'mkdir /iron/work' 'ironos:/ #' 20
 guest_cmd 'hw' 'hw: block' 20
@@ -231,6 +239,7 @@ guest_cmd 'pkg info sysprobe' 'package: sysprobe 1.0' 20
 guest_cmd 'pkg remove sysprobe' 'removed package sysprobe' 20
 guest_cmd 'guiperf' 'gui perf: full=' 20
 guest_cmd 'pkg policy' 'no scripts or hooks' 20
+guest_cmd 'run procs.apc' 'procs: ' 30
 guest_cmd 'pkg install /disk/ironos-apps-1.0.mexi' 'installed package ironos-apps 1.0' 60
 guest_cmd 'pkg list' 'ironos-apps 1.0' 20
 

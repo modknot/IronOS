@@ -375,10 +375,14 @@ void cmd_pkg(struct inode *cwd, int argc, char **argv)
 void cmd_run(int argc, char **argv)
 {
 	static const char prefix[] = "/iron/apps/";
+	static const char builtin_prefix[] = "/bin/";
 	char path[PATH_MAX];
+	char builtin_path[PATH_MAX];
+	const char *exec_path;
 	size_t length;
 	size_t i;
 	int has_slash = 0;
+	int use_builtin = 0;
 	int background = 0;
 	int ret;
 
@@ -411,15 +415,27 @@ void cmd_run(int argc, char **argv)
 		}
 		memcpy(path, prefix, sizeof(prefix) - 1);
 		memcpy(path + sizeof(prefix) - 1, argv[1], length + 1);
+		if (!vfs_lookup_path(path, ramfs_root())) {
+			if (sizeof(builtin_prefix) - 1 + length >=
+			    sizeof(builtin_path)) {
+				printk("run: name too long\n");
+				return;
+			}
+			memcpy(builtin_path, builtin_prefix, sizeof(builtin_prefix) - 1);
+			memcpy(builtin_path + sizeof(builtin_prefix) - 1, argv[1],
+			       length + 1);
+			use_builtin = 1;
+		}
 	}
+	exec_path = use_builtin ? builtin_path : path;
 	{
 		struct task *self = task_current();
 		u32 parent = self ? self->pid : TASK_PARENT_NONE;
 
 		if (background) {
-			ret = user_exec(path, argc - 1, argv + 1);
+			ret = user_exec(exec_path, argc - 1, argv + 1);
 			if (ret < 0)
-				printk("run: cannot start %s (%d)\n", path, ret);
+				printk("run: cannot start %s (%d)\n", exec_path, ret);
 			else
 				printk("run: %s started in background (pid %d)\n",
 				       argv[1], ret);
@@ -427,10 +443,10 @@ void cmd_run(int argc, char **argv)
 		}
 		ironos_tty_set_fg(0);
 		shell_job_prepare();
-		ret = user_exec_waited(path, argc - 1, argv + 1, parent);
+		ret = user_exec_waited(exec_path, argc - 1, argv + 1, parent);
 		if (ret < 0) {
 			shell_job_cancel();
-			printk("run: cannot start %s (%d)\n", path, ret);
+			printk("run: cannot start %s (%d)\n", exec_path, ret);
 			return;
 		}
 		shell_job_start((u32)ret, argv[1]);

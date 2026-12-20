@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
-/* Built-in initramfs payload: init, shell and desktop user programs. */
+/* Built-in initramfs payload: every user program shipped with the system. */
 	.section .rodata
 	.balign 16
 	.global initramfs_init_start
@@ -21,3 +21,24 @@ initramfs_sh_end:
 initramfs_desktop_start:
 	.incbin "build/apps/desktop.apc"
 initramfs_desktop_end:
+
+	.balign 16
+	.global initramfs_edit_start
+	.global initramfs_edit_end
+initramfs_edit_start:
+	.incbin "build/apps/edit.apc"
+initramfs_edit_end:
+
+	.balign 16
+	.global initramfs_files_start
+	.global initramfs_files_end
+initramfs_files_start:
+	.incbin "build/apps/files.apc"
+initramfs_files_end:
+
+	.balign 16
+	.global initramfs_procs_start
+	.global initramfs_procs_end
+initramfs_procs_start:
+	.incbin "build/apps/procs.apc"
+initramfs_procs_end:

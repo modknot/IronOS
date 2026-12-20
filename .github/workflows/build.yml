@@ -160,7 +160,7 @@ jobs:
             "IronOS release bundle." \
             "" \
             "IronOS.iso               bootable UEFI ISO with installer and desktop" \
-            "ironos-apps-1.0.mexi     offline package with edit.apc, files.apc, procs.apc" \
+            "ironos-apps-1.0.mexi     optional offline package with edit.apc, files.apc, procs.apc" \
             "EFI/BOOT/BOOTX64.EFI     kernel booted from a FAT32 partition or stick" \
             "BOOTMGR.EFI              installed-disk boot manager" \
             "SETUP.EFI                installer / setup payload" \

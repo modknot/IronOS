@@ -331,9 +331,11 @@ prompt. `run <program> [args...] &` skips the wait and reports the new pid;
 
 The freestanding user runtime in `user/runtime/ironos_rt.c` wraps the syscall
 ABI for `user/apps/edit.c`, `files.c` and `procs.c`. `scripts/ci-apps.sh`
-compiles them with `zig cc`, links each as a `ET_DYN` `.apc`, packs them with
-`tools/mexi-pack.c` into `ironos-apps-1.0.mexi`, and CI installs that archive
-from `/disk` before running the apps interactively.
+compiles them with `zig cc`, links each as a `ET_DYN` `.apc`, and the initramfs
+embeds them at `/bin` alongside `init.apc`, `sh.apc` and `desktop.apc`; shell
+`run` falls back to `/bin` when `/iron/apps` has no matching file. The same
+binaries are also packed with `tools/mexi-pack.c` into the optional
+`ironos-apps-1.0.mexi` archive installed from `/disk` in the CI install test.
 
 ## Desktop
 

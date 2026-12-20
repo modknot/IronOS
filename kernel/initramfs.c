@@ -9,6 +9,9 @@
 extern const u8 initramfs_init_start[], initramfs_init_end[];
 extern const u8 initramfs_sh_start[], initramfs_sh_end[];
 extern const u8 initramfs_desktop_start[], initramfs_desktop_end[];
+extern const u8 initramfs_edit_start[], initramfs_edit_end[];
+extern const u8 initramfs_files_start[], initramfs_files_end[];
+extern const u8 initramfs_procs_start[], initramfs_procs_end[];
 
 struct initramfs_file {
 	const char *path;
@@ -42,6 +45,9 @@ int initramfs_seed(void)
 		{ "/bin/sh.apc", initramfs_sh_start, initramfs_sh_end },
 		{ "/bin/desktop.apc", initramfs_desktop_start,
 		  initramfs_desktop_end },
+		{ "/bin/edit.apc", initramfs_edit_start, initramfs_edit_end },
+		{ "/bin/files.apc", initramfs_files_start, initramfs_files_end },
+		{ "/bin/procs.apc", initramfs_procs_start, initramfs_procs_end },
 	};
 	size_t i;
 
