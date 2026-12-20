@@ -145,6 +145,19 @@ static void idt_init(void)
 	load_idt(&idt_ptr);
 }
 
+void arch_load_cpu_tables(void)
+{
+	load_gdt(&gdt_ptr);
+	load_idt(&idt_ptr);
+	asm volatile("movw %0, %%ds\n\t"
+		     "movw %0, %%es\n\t"
+		     "movw %0, %%fs\n\t"
+		     "movw %0, %%ss"
+		     :
+		     : "r"((u16)__KERNEL_DS)
+		     : "memory");
+}
+
 void setup_arch(void)
 {
 	u16 tss_sel = (u16)__TSS;

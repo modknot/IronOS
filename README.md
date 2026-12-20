@@ -672,7 +672,7 @@ arch/x86/        UEFI entry, descriptor tables, TSS, interrupt entry, SMP, PIC
 kernel/          printk, panic, timer, syscall dispatch, initramfs unpack
 kernel/input.c   input event queue and TTY line discipline bridge
 kernel/display.c framebuffer mapping and display info for ring 3
-kernel/sched/    preemptive round-robin scheduler
+kernel/sched/    preemptive round-robin scheduler, per-CPU queues
 kernel/proc/     user address space, ELF loader, shared memory, signals
 kernel/authsys.c authentication and credential syscall bridge
 kernel/net_svc.c network syscall bridge

@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
 #include <asm/io.h>
+#include <kernel/lapic.h>
 #include <kernel/mm.h>
 #include <kernel/pipe.h>
 #include <kernel/printk.h>
 #include <kernel/sched.h>
 #include <kernel/security.h>
+#include <kernel/smp.h>
+#include <kernel/spinlock.h>
 #include <kernel/string.h>
 #include <kernel/timer.h>
 
@@ -31,8 +34,44 @@ extern u64 kernel_cr3_save;
 
 u64 sched_current_cr3;
 
+#define MSR_GS_BASE		0xc0000101u
+#define MSR_KERNEL_GS_BASE	0xc0000102u
+#define AP_IDLE_STACK_SIZE	16384
+
+struct sched_cpu {
+	struct sched_cpu *self;
+	struct task *cur;
+	struct task *ready;
+	struct task *idle;
+	volatile int resched;
+};
+
+static struct sched_cpu sched_percpu[SMP_MAX_CPUS];
+static spinlock_t sched_lock = SPINLOCK_INIT;
+static struct task ap_idle_tasks[SMP_MAX_CPUS];
+static u8 ap_idle_stacks[SMP_MAX_CPUS][AP_IDLE_STACK_SIZE]
+	__attribute__((aligned(16)));
+
+static inline struct sched_cpu *this_cpu(void)
+{
+	struct sched_cpu *c;
+
+	__asm__ volatile("movq %%gs:0, %0" : "=r"(c));
+	return c;
+}
+
+#define current (this_cpu()->cur)
+#define need_resched (this_cpu()->resched)
+
+static void wrmsr_cpu(u32 msr, u64 value)
+{
+	u32 lo = (u32)value;
+	u32 hi = (u32)(value >> 32);
+
+	__asm__ volatile("wrmsr" : : "a"(lo), "d"(hi), "c"(msr) : "memory");
+}
+
 static struct task main_task;
-static struct task *current = &main_task;
 
 static u64 sched_read_cr3(void)
 {
@@ -41,12 +80,10 @@ static u64 sched_read_cr3(void)
 	__asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
 	return cr3;
 }
-static struct task *ready_head;
 static struct task *all_head;
 static struct task *sleep_head;
 static u64 min_vruntime;
 static u32 next_pid = 1;
-static volatile int need_resched;
 
 static void enqueue(struct task *t);
 static void sleep_queue_remove(struct task *t);
@@ -81,10 +118,10 @@ static void place_entity(struct task *t)
 		t->vruntime = min_vruntime;
 }
 
-static void enqueue(struct task *t)
+static void enqueue_cpu(struct task *t, u32 cpu)
 {
 	struct task *prev = 0;
-	struct task *cur = ready_head;
+	struct task *cur = sched_percpu[cpu].ready;
 
 	t->next = 0;
 	while (cur && cur->vruntime <= t->vruntime) {
@@ -94,17 +131,65 @@ static void enqueue(struct task *t)
 	if (prev)
 		prev->next = t;
 	else
-		ready_head = t;
+		sched_percpu[cpu].ready = t;
 	t->next = cur;
+	t->cpu = cpu;
 }
 
-static struct task *dequeue(void)
+static void sched_kick(u32 cpu)
 {
-	struct task *t = ready_head;
+	if (cpu >= (u32)SMP_MAX_CPUS)
+		return;
+	sched_percpu[cpu].resched = 1;
+	if (cpu != smp_cpu_index() && cpu < (u32)smp_cpu_count &&
+	    smp_cpus[cpu].online && !smp_cpus[cpu].bsp)
+		smp_send_resched(cpu);
+}
 
+static u32 task_home_cpu(struct task *t)
+{
+	if (t->flags & TASK_FLAG_USER)
+		return 0;
+	if (t->cpu >= (u32)smp_cpu_count || t->cpu >= SMP_MAX_CPUS ||
+	    !smp_cpus[t->cpu].online)
+		return 0;
+	return t->cpu;
+}
+
+static void enqueue(struct task *t)
+{
+	u32 cpu = task_home_cpu(t);
+
+	enqueue_cpu(t, cpu);
+	sched_kick(cpu);
+}
+
+static struct task *dequeue_cpu(u32 cpu)
+{
+	struct task *t = sched_percpu[cpu].ready;
+
+	if (!t) {
+		for (u32 other = 0; other < (u32)smp_cpu_count &&
+		     other < SMP_MAX_CPUS; other++) {
+			struct task **link;
+
+			if (other == cpu || !smp_cpus[other].online)
+				continue;
+			link = &sched_percpu[other].ready;
+			while (*link && ((*link)->flags & TASK_FLAG_USER))
+				link = &(*link)->next;
+			if (!*link)
+				continue;
+			t = *link;
+			*link = t->next;
+			t->next = 0;
+			t->cpu = cpu;
+			break;
+		}
+	}
 	if (!t)
 		return 0;
-	ready_head = t->next;
+	sched_percpu[cpu].ready = t->next;
 	t->next = 0;
 	if (t->vruntime > min_vruntime)
 		min_vruntime = t->vruntime;
@@ -152,7 +237,6 @@ static void task_wake(struct task *t)
 	t->state = TASK_READY;
 	place_entity(t);
 	enqueue(t);
-	need_resched = 1;
 }
 
 static int wake_sleepers(void)
@@ -202,6 +286,7 @@ static struct task *task_alloc(const char *name)
 	int i;
 
 	flags = irq_save();
+	spin_lock(&sched_lock);
 
 	for (i = 0; i < TASK_STACKS; i++) {
 		if (!task_slot_used[i]) {
@@ -211,6 +296,7 @@ static struct task *task_alloc(const char *name)
 		}
 	}
 	if (i == TASK_STACKS) {
+		spin_unlock(&sched_lock);
 		irq_restore(flags);
 		printk("sched: no free task slot\n");
 		return 0;
@@ -225,6 +311,7 @@ static struct task *task_alloc(const char *name)
 
 	t->pid = next_pid++;
 	t->state = TASK_READY;
+	t->cpu = smp_cpu_index();
 	t->ticks = TASK_SLICE_TICKS;
 	t->vruntime = min_vruntime;
 	t->umask = current ? current->umask : 0022;
@@ -259,12 +346,16 @@ static struct task *task_alloc(const char *name)
 	sp[6] = (u64)(uintptr_t)task_start;
 	t->kernel_rsp = (u64)(uintptr_t)sp;
 
+	spin_unlock(&sched_lock);
 	irq_restore(flags);
 	return t;
 }
 
 static void task_link(struct task *t)
 {
+	unsigned long flags = irq_save();
+
+	spin_lock(&sched_lock);
 	t->all_next = 0;
 	if (!all_head) {
 		all_head = t;
@@ -276,6 +367,8 @@ static void task_link(struct task *t)
 		p->all_next = t;
 	}
 	enqueue(t);
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
 }
 
 static void task_reap(struct task *keep)
@@ -305,6 +398,10 @@ static void task_reap(struct task *keep)
 
 void sched_init(void)
 {
+	memset(sched_percpu, 0, sizeof(sched_percpu));
+	sched_percpu[0].self = &sched_percpu[0];
+	wrmsr_cpu(MSR_GS_BASE, (u64)(uintptr_t)&sched_percpu[0]);
+	wrmsr_cpu(MSR_KERNEL_GS_BASE, 0);
 	memset(task_slot_used, 0, sizeof(task_slot_used));
 	memset(&main_task, 0, sizeof(main_task));
 
@@ -320,6 +417,7 @@ void sched_init(void)
 	main_task.stack_slot = -1;
 	main_task.kernel_rsp = 0;
 	main_task.all_next = 0;
+	main_task.cpu = 0;
 	main_task.cred.uid = 0;
 	main_task.cred.gid = 0;
 	main_task.cred.caps = CAP_DAC_OVERRIDE | CAP_CHOWN | CAP_SETUID |
@@ -331,12 +429,58 @@ void sched_init(void)
 
 	all_head = &main_task;
 	current = &main_task;
+	sched_percpu[0].idle = &main_task;
 	kernel_cr3_save = kernel_pagetable_cr3();
 	main_task.ctx_cr3 = kernel_cr3_save;
 	sched_current_cr3 = 0;
 
 	printk("sched: round-robin scheduler up (%u ms slice)\n",
 	       TASK_SLICE_TICKS);
+}
+
+static void sched_idle_thread(void)
+{
+	for (;;) {
+		schedule();
+		__asm__ volatile("sti; hlt; cli" ::: "memory");
+	}
+}
+
+void sched_prepare_ap_cpu(u32 cpu)
+{
+	struct task *t;
+	const char *name = "idle.ap";
+
+	if (cpu == 0 || cpu >= SMP_MAX_CPUS)
+		return;
+	t = &ap_idle_tasks[cpu];
+	memset(t, 0, sizeof(*t));
+	t->pid = 0;
+	t->parent_pid = TASK_PARENT_NONE;
+	t->state = TASK_RUNNING;
+	t->cpu = cpu;
+	t->ticks = TASK_SLICE_TICKS;
+	t->stack_slot = -1;
+	t->ctx_cr3 = kernel_cr3_save;
+	t->stack_base = (u64)(uintptr_t)ap_idle_stacks[cpu];
+	t->kstack_top = t->stack_base + AP_IDLE_STACK_SIZE;
+	t->fn = sched_idle_thread;
+	t->cwd[0] = '/';
+	t->cwd[1] = '\0';
+	strncpy(t->name, name, TASK_NAME_LEN - 1);
+	sched_percpu[cpu].self = &sched_percpu[cpu];
+	sched_percpu[cpu].cur = t;
+	sched_percpu[cpu].idle = t;
+	sched_percpu[cpu].ready = 0;
+	sched_percpu[cpu].resched = 0;
+}
+
+void sched_enter_ap_cpu(u32 cpu)
+{
+	wrmsr_cpu(MSR_GS_BASE, (u64)(uintptr_t)&sched_percpu[cpu]);
+	wrmsr_cpu(MSR_KERNEL_GS_BASE, 0);
+	__asm__ volatile("sti" ::: "memory");
+	sched_idle_thread();
 }
 
 struct task *task_create(void (*fn)(void), const char *name)
@@ -450,50 +594,61 @@ static int has_child(u32 pid)
 
 void schedule(void)
 {
-	struct task *prev = current;
+	unsigned long flags = irq_save();
+	u32 cpu = smp_cpu_index();
+	struct sched_cpu *sc = &sched_percpu[cpu];
+	struct task *prev;
 	struct task *next;
-	unsigned long flags;
 
-	flags = irq_save();
+	spin_lock(&sched_lock);
+	prev = sc->cur;
 	task_reap(prev);
 
 	if (prev->state == TASK_RUNNING &&
 	    (prev->flags & TASK_FLAG_SIGNALED))
 		mark_dead(prev, prev->exit_code);
 
-	next = dequeue();
-	while (next && (next->flags & TASK_FLAG_SIGNALED)) {
-		mark_dead(next, next->exit_code);
-		next = dequeue();
+	for (;;) {
+		next = dequeue_cpu(cpu);
+		if (!next) {
+			next = sc->idle;
+			break;
+		}
+		if (next->flags & TASK_FLAG_SIGNALED) {
+			mark_dead(next, next->exit_code);
+			continue;
+		}
+		break;
 	}
-	if (!next) {
-		/* Nothing runnable: keep the current task on the CPU. */
+
+	if (!next || next == prev) {
 		if (prev->state == TASK_RUNNING)
 			prev->ticks = TASK_SLICE_TICKS;
-		need_resched = 0;
+		sc->resched = 0;
+		spin_unlock(&sched_lock);
 		irq_restore(flags);
 		return;
 	}
 
-	if (prev->state == TASK_RUNNING) {
+	if (prev != sc->idle && prev->state == TASK_RUNNING) {
 		prev->state = TASK_READY;
-		enqueue(prev);
+		enqueue_cpu(prev, cpu);
 	}
 
 	next->state = TASK_RUNNING;
 	next->ticks = TASK_SLICE_TICKS;
 	prev->ctx_cr3 = sched_read_cr3();
-	current = next;
-	sched_current_cr3 = next->cr3;
-	need_resched = 0;
-
-	if (next->flags & TASK_FLAG_USER)
+	sc->cur = next;
+	if (next->flags & TASK_FLAG_USER) {
+		sched_current_cr3 = next->cr3;
 		tss_set_rsp0(next->kstack_top);
+	}
+	sc->resched = 0;
 	if (next->ctx_cr3)
 		write_cr3(next->ctx_cr3);
 
+	spin_unlock(&sched_lock);
 	switch_to(&prev->kernel_rsp, next->kernel_rsp);
-
 	irq_restore(flags);
 }
 
@@ -511,21 +666,29 @@ void task_sleep_ms(u32 ms)
 		return;
 	}
 	flags = irq_save();
+	spin_lock(&sched_lock);
 	current->sleep_until = get_jiffies() + ms;
 	current->state = TASK_SLEEPING;
 	sleep_queue_add(current);
-	schedule();
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
 
-	while (current->state == TASK_SLEEPING) {
+	for (;;) {
+		schedule();
+		flags = irq_save();
+		spin_lock(&sched_lock);
+		if (current->state != TASK_SLEEPING) {
+			if (current->sleep_queued)
+				sleep_queue_remove(current);
+			current->sleep_until = 0;
+			spin_unlock(&sched_lock);
+			irq_restore(flags);
+			return;
+		}
+		spin_unlock(&sched_lock);
 		irq_restore(flags);
-		/* sti; hlt is atomic with respect to a pending tick. */
 		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
 	}
-
-	if (current->sleep_queued)
-		sleep_queue_remove(current);
-	current->sleep_until = 0;
-	irq_restore(flags);
 }
 
 void task_wait_input(u64 deadline)
@@ -533,22 +696,32 @@ void task_wait_input(u64 deadline)
 	unsigned long flags;
 
 	flags = irq_save();
+	spin_lock(&sched_lock);
 	current->wait_input = 1;
 	current->sleep_until = deadline;
 	current->state = TASK_SLEEPING;
 	if (deadline)
 		sleep_queue_add(current);
-	schedule();
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
 
-	while (current->state == TASK_SLEEPING) {
+	for (;;) {
+		schedule();
+		flags = irq_save();
+		spin_lock(&sched_lock);
+		if (current->state != TASK_SLEEPING) {
+			if (current->sleep_queued)
+				sleep_queue_remove(current);
+			current->sleep_until = 0;
+			current->wait_input = 0;
+			spin_unlock(&sched_lock);
+			irq_restore(flags);
+			return;
+		}
+		spin_unlock(&sched_lock);
 		irq_restore(flags);
 		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
 	}
-	if (current->sleep_queued)
-		sleep_queue_remove(current);
-	current->sleep_until = 0;
-	current->wait_input = 0;
-	irq_restore(flags);
 }
 
 void sched_wake_input(void)
@@ -557,10 +730,12 @@ void sched_wake_input(void)
 	struct task *t;
 
 	flags = irq_save();
+	spin_lock(&sched_lock);
 	for (t = all_head; t; t = t->all_next) {
 		if (t->wait_input && t->state == TASK_SLEEPING)
 			task_wake(t);
 	}
+	spin_unlock(&sched_lock);
 	irq_restore(flags);
 }
 
@@ -572,13 +747,16 @@ int task_set_nice(u32 pid, int nice)
 	if (nice < -20 || nice > 19)
 		return -22;
 	flags = irq_save();
+	spin_lock(&sched_lock);
 	for (t = all_head; t; t = t->all_next) {
 		if (t->pid == pid) {
 			t->nice = nice;
+			spin_unlock(&sched_lock);
 			irq_restore(flags);
 			return 0;
 		}
 	}
+	spin_unlock(&sched_lock);
 	irq_restore(flags);
 	return -3;
 }
@@ -591,12 +769,13 @@ void task_exit(void)
 void task_exit_code(u32 code)
 {
 	unsigned long flags;
-	struct task *t;
 
 	flags = irq_save();
+	spin_lock(&sched_lock);
 	mark_dead(current, code);
-	schedule();
+	spin_unlock(&sched_lock);
 	irq_restore(flags);
+	schedule();
 
 	/* A dead task is never picked again; park it if it somehow returns. */
 	for (;;)
@@ -610,8 +789,10 @@ long task_wait_child(u32 pid, u32 *code)
 		int r;
 		int found;
 
+		spin_lock(&sched_lock);
 		r = take_dead_child(pid, code);
 		found = r > 0 || has_child(pid);
+		spin_unlock(&sched_lock);
 		irq_restore(flags);
 		if (r > 0)
 			return r;
@@ -627,12 +808,15 @@ long task_try_wait_child(u32 pid, u32 *code)
 	int r;
 	int found;
 
+	spin_lock(&sched_lock);
 	r = take_dead_child(pid, code);
 	if (r > 0) {
+		spin_unlock(&sched_lock);
 		irq_restore(flags);
 		return r;
 	}
 	found = has_child(pid);
+	spin_unlock(&sched_lock);
 	irq_restore(flags);
 	return found ? 0 : -10;
 }
@@ -643,6 +827,7 @@ int task_signal(u32 pid, u32 sig)
 	struct task *t;
 	int ret = -3;	/* ESRCH */
 
+	spin_lock(&sched_lock);
 	for (t = all_head; t; t = t->all_next) {
 		if (t->pid != pid)
 			continue;
@@ -672,6 +857,7 @@ int task_signal(u32 pid, u32 sig)
 		ret = 0;
 		break;
 	}
+	spin_unlock(&sched_lock);
 	irq_restore(flags);
 	return ret;
 }
@@ -693,9 +879,11 @@ struct task *task_next(struct task *t)
 
 void sched_tick(void)
 {
+	unsigned long flags = irq_save();
 	struct task *t = current;
 	int woken;
 
+	spin_lock(&sched_lock);
 	if (t && t->state == TASK_RUNNING) {
 		if (t->flags & TASK_FLAG_SIGNALED)
 			need_resched = 1;
@@ -710,6 +898,8 @@ void sched_tick(void)
 	woken = wake_sleepers();
 	if (woken)
 		need_resched = 1;
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
 }
 
 int sched_needs_resched(void)

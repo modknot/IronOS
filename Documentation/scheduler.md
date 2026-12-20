@@ -151,3 +151,25 @@ qemu-system-x86_64 -machine q35 -m 256M ^
   -device VGA,id=vga0 -display none ^
   -serial tcp:127.0.0.1:5555,server=on,wait=on -no-reboot
 ```
+
+## SMP
+
+On a multi-CPU machine `smp_start_aps()` copies a 16/32/64-bit trampoline to
+physical `0x8000`, fills a parameter page at `0x6000`, sends INIT then two
+SIPIs to every AP, and waits for each AP to mark itself online. The trampoline
+receives the BSP's CR0, CR4 and EFER values so SSE instructions and NX page
+walks work before the AP enters C code. Each AP loads the kernel GDT and IDT,
+enables its local APIC, sets GS base to its own `sched_percpu[]` entry and
+enters the idle loop. User tasks remain tied to CPU 0; kernel threads may be
+taken from another CPU's ready queue by an idle AP.
+
+The scheduler uses a global spinlock for task lists and one ready queue per
+CPU. APs receive a reschedule IPI when a task is placed on their queue; a TLB
+shootdown IPI reloads CR3 on each online AP and waits for an acknowledgement.
+The BSP timer stays on the legacy LAPIC timer vector; each AP runs a one-shot
+LAPIC timer on vector `0x45`. `isr_common` uses `swapgs` only when the saved
+CS is ring 3, so kernel-mode AP interrupt paths keep the per-CPU GS pointer.
+
+Verified in QEMU `-smp 2`: AP online, TLB shootdown `1/1`, a kernel worker ran
+on CPU 1 (`per-cpu runqueue ok, worker cpu 1`), and userspace booted. Real
+multi-core hardware and concurrent block/network I/O on APs are untested.

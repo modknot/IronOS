@@ -122,6 +122,11 @@ APIC_IRQ 79, 79
 
 	.globl isr_common
 isr_common:
+	/* User GS is zero; swap to the per-CPU pointer for kernel code. */
+	testb $3, 24(%rsp)
+	jz 1f
+	swapgs
+1:
 	/*
 	 * Interrupts may arrive while the user page table is active. The
 	 * kernel needs its own address space then: MMIO (xHCI, AHCI) lives
@@ -198,6 +203,10 @@ isr_common:
 	movq %rax, %cr3
 6:
 	popq %rax
+	testb $3, 8(%rsp)
+	jz 4f
+	swapgs
+4:
 	iretq
 
 	.section .rodata
@@ -219,6 +228,7 @@ apic_stub_table:
 	.quad irq64, irq65, irq66, irq67, irq68, irq69, irq70, irq71
 	.quad irq72, irq73, irq74, irq75, irq76, irq77, irq78, irq79
 
+	.text
 /*
  * Enter ring 3 from a freshly created task. No kernel context is saved:
  * the only way back is a syscall, and exit marks the task dead before
@@ -247,6 +257,7 @@ user_enter_task:
 	xorq %r13, %r13
 	xorq %r14, %r14
 	xorq %r15, %r15
+	swapgs
 	iretq
 
 	.section .bss

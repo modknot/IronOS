@@ -106,7 +106,8 @@ UEFI_C_SRCS := \
 	fs/ext2/ext2-mount.c
 
 UEFI_OBJS := $(patsubst %.c,build/uefi/%.o,$(UEFI_C_SRCS)) build/uefi/entry.o \
-	     build/uefi/sched.o build/uefi/assets/initramfs/initramfs.o
+	     build/uefi/sched.o build/uefi/smp-trampoline-blob.o \
+	     build/uefi/assets/initramfs/initramfs.o
 RUST_SRCS := $(wildcard rust/kernel/src/*.rs)
 UEFI_RUSTLIB := build/uefi/libironos_rust.a
 UEFI_RUSTFLAGS := --target x86_64-unknown-uefi --edition 2021 -O -C panic=abort \
@@ -176,6 +177,18 @@ build/uefi/entry.o: arch/x86/kernel/entry.S
 build/uefi/sched.o: arch/x86/kernel/sched.S
 	@mkdir -p $(dir $@)
 	$(ZIG) cc $(UEFI_CFLAGS) -c -o $@ $<
+
+build/uefi/smp-trampoline.o: arch/x86/kernel/smp-trampoline.S
+	@mkdir -p $(dir $@)
+	as --64 -o $@ $<
+
+build/uefi/smp-trampoline.bin: build/uefi/smp-trampoline.o
+	ld -m elf_x86_64 -Ttext=0x8000 --oformat=binary -o $@ $<
+
+build/uefi/smp-trampoline-blob.o: arch/x86/kernel/smp-trampoline-blob.S build/uefi/smp-trampoline.bin
+	@mkdir -p $(dir $@)
+	@rm -rf build/uefi/.tramp-cache
+	ZIG_LOCAL_CACHE_DIR=build/uefi/.tramp-cache $(ZIG) cc $(UEFI_CFLAGS) -c -o $@ $<
 
 build/uefi/assets/initramfs/initramfs.o: assets/initramfs/initramfs.S $(APP_APCS)
 	@mkdir -p $(dir $@)

@@ -39,6 +39,7 @@ struct task {
 	u32 pid;
 	u32 state;
 	u32 flags;
+	u32 cpu;		/* owning CPU runqueue */
 	u32 ticks;		/* remaining slice, in timer ticks */
 	u16 umask;
 	u32 parent_pid;
@@ -113,5 +114,7 @@ void sched_tick(void);
 int sched_needs_resched(void);
 
 void sched_demo_start(void);
+void sched_prepare_ap_cpu(u32 cpu);
+void sched_enter_ap_cpu(u32 cpu) __attribute__((noreturn));
 
 #endif /* _IRONOS_SCHED_H */

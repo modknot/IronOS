@@ -131,6 +131,18 @@ void lapic_broadcast_ipi(u8 vector)
 	lapic_write_icr(0, 0x80000 | vector);
 }
 
+void lapic_send_init(u32 apic_id)
+{
+	lapic_write_icr(apic_id << 24, 0x4500);
+	timer_delay_ms(10);
+	lapic_write_icr(apic_id << 24, 0x8500);
+}
+
+void lapic_send_sipi(u32 apic_id, u8 page)
+{
+	lapic_write_icr(apic_id << 24, 0x4600 | page);
+}
+
 int lapic_timer_available(void)
 {
 	return timer_period != 0;
@@ -141,11 +153,16 @@ u64 lapic_timer_period(void)
 	return timer_period;
 }
 
-void lapic_timer_start(u64 count)
+void lapic_timer_start_vector(u8 vector, u64 count)
 {
 	lapic_write(LAPIC_TIMER_DIV, 0xb);
-	lapic_write(LAPIC_LVT_TIMER, LAPIC_TIMER_VECTOR);
+	lapic_write(LAPIC_LVT_TIMER, vector);
 	lapic_write(LAPIC_TIMER_INIT, (u32)count);
+}
+
+void lapic_timer_start(u64 count)
+{
+	lapic_timer_start_vector(LAPIC_TIMER_VECTOR, count);
 }
 
 int lapic_timer_calibrate(void)

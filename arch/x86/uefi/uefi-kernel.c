@@ -106,6 +106,7 @@ void uefi_kernel_main(void)
 	boot_stage("selftests");
 
 	sched_init();
+	smp_start_aps();
 	security_init();
 	tty_init();
 	input_init();
