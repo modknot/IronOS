@@ -4,7 +4,7 @@
 
 #define WORK_FILE "/iron/work/crash.dat"
 #define FAT_FILE "/disk/CRASHF.BIN"
-#define WORK_SIZE 2048
+#define WORK_SIZE 4096
 #define FAT_SIZE 1024
 
 static char work_buf[WORK_SIZE];
@@ -97,18 +97,15 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		fail("close fat", ret);
 
 	put_text("crash: ext2\n");
+	handle = ironos_file_open(WORK_FILE,
+				  IRONOS_OPEN_READ | IRONOS_OPEN_WRITE |
+				  IRONOS_OPEN_CREATE | IRONOS_OPEN_TRUNC);
+	if (handle < 0)
+		fail("open work", handle);
 	for (;;) {
 		work_buf[0] = (char)('0' + (round % 10));
-		handle = ironos_file_open(WORK_FILE,
-					  IRONOS_OPEN_READ | IRONOS_OPEN_WRITE |
-					  IRONOS_OPEN_CREATE | IRONOS_OPEN_TRUNC);
-		if (handle < 0)
-			fail("open work", handle);
 		if (write_all(handle, work_buf, WORK_SIZE) < 0)
 			fail("write work", -1);
-		ret = ironos_file_close(handle);
-		if (ret < 0)
-			fail("close work", ret);
 		round++;
 	}
 }

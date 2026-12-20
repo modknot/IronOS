@@ -131,11 +131,12 @@ boot_cycle() {
 }
 
 recovered=0
-for cycle in 1 2 3 4 5 6; do
+for cycle in 1 2 3 4 5 6 7 8; do
 	boot_cycle "$cycle"
 	guest_cmd 'persist' 'wal ready' 20
 	guest_cmd 'fatfs' 'fatfs: PASS' 60
 	if [ "$cycle" -eq 1 ]; then
+		guest_cmd 'rm /iron/work/crash.mexi' 'ironos:/ #' 20 || true
 		guest_cmd "pkg fetch http://10.0.2.2:8011/crash.mexi $sha" \
 			'downloaded and SHA-256 verified' 90
 		guest_cmd 'chmod 0755 /iron/work/crash.mexi' 'ironos:/ #' 20
