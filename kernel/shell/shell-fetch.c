@@ -466,8 +466,13 @@ static int http_transfer(const struct fetch_url *parsed, const char *request,
 			break;
 		total += (u32)n;
 		rc = http_receive(buf, (u32)n, download);
-		if (rc < 0)
-			break;
+		if (rc < 0) {
+			if (tls)
+				tls_close();
+			else
+				net_tcp_close(cid);
+			return rc;
+		}
 		if (download->headers_done &&
 		    (download->redirect ||
 		     (download->chunked && download->chunk_state == 3) ||

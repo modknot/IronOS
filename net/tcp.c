@@ -68,7 +68,15 @@ static int tcp_send_seg(u32 dst, u16 dport, u16 sport, u32 seq, u32 ack,
 	th->ack = net_htonl(ack);
 	th->data_off = 0x50;
 	th->flags = flags;
-	th->window = net_htons(TCP_WINDOW);
+	u16 win = TCP_WINDOW;
+
+	if (cur && cur->state == TCP_STATE_ESTABLISHED && !cur->data_callback) {
+		u32 avail = TCP_RX_MAX - cur->rxlen;
+
+		if (avail < win)
+			win = (u16)avail;
+	}
+	th->window = net_htons(win);
 
 	if (len)
 		memcpy(pkt + sizeof(*th), data, len);
@@ -210,15 +218,12 @@ static void tcp_input_conn(const u8 *pkt, u32 len, u32 src, u32 dst)
 					cur->failed = 1;
 					return;
 				}
-			} else {
-				u32 copy = dlen;
-
-				if (cur->rxlen + copy > TCP_RX_MAX)
-					copy = TCP_RX_MAX - cur->rxlen;
-				memcpy(cur->rxbuf + cur->rxlen, data, copy);
-				cur->rxlen += copy;
+				cur->rcv_nxt = seq + dlen;
+			} else if (TCP_RX_MAX - cur->rxlen >= dlen) {
+				memcpy(cur->rxbuf + cur->rxlen, data, dlen);
+				cur->rxlen += dlen;
+				cur->rcv_nxt = seq + dlen;
 			}
-			cur->rcv_nxt = seq + dlen;
 		}
 		tcp_send_seg(cur->rip, cur->rport, cur->lport, cur->snd_nxt,
 			     cur->rcv_nxt, TCP_ACK, NULL, 0);
@@ -495,6 +500,10 @@ int net_tcp_recv(int id, void *buf, u32 max, u32 timeout_ms)
 			memmove(cur->rxbuf, cur->rxbuf + copy,
 				cur->rxlen - copy);
 		cur->rxlen -= copy;
+		if (cur->state == TCP_STATE_ESTABLISHED)
+			tcp_send_seg(cur->rip, cur->rport, cur->lport,
+				     cur->snd_nxt, cur->rcv_nxt, TCP_ACK,
+				     NULL, 0);
 		return (int)copy;
 	}
 	if (cur->got_fin && !cur->failed && !cur->rst)
