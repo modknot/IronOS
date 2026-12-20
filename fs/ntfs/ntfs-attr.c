@@ -95,8 +95,13 @@ int run_read(const struct ntfs_volume *vol, const struct ntfs_run *runs,
 			u64 lba = vol->part_lba + lcn * vol->sectors_per_cluster +
 				  (off >> 9);
 
-			if (block_read(lba, 1, sector) < 0)
+			if (wal_ready(&vol->wal)) {
+				if (wal_read_sector((struct wal_volume *)&vol->wal,
+						    lba, sector) < 0)
+					return -EIO;
+			} else if (block_read(lba, 1, sector) < 0) {
 				return -EIO;
+			}
 
 			chunk = 512 - (off & 511);
 			if (chunk > len)
@@ -137,8 +142,13 @@ int run_write(const struct ntfs_volume *vol, const struct ntfs_run *runs,
 		lba = vol->part_lba + lcn * vol->sectors_per_cluster +
 		      (off >> 9);
 
-		if (block_read(lba, 1, sector) < 0)
+		if (wal_ready(&vol->wal)) {
+			if (wal_read_sector((struct wal_volume *)&vol->wal,
+					    lba, sector) < 0)
+				return -EIO;
+		} else if (block_read(lba, 1, sector) < 0) {
 			return -EIO;
+		}
 
 		chunk = 512 - (off & 511);
 		if (chunk > len)

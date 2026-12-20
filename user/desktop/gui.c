@@ -105,6 +105,7 @@ static void gui_paint_dirty(void)
 void gui_run(void)
 {
 	u64 last_draw = 0;
+	u32 last_console_gen;
 
 	(void)ironos_desktop_cmd(IRONOS_DESKTOP_CMD_ACTIVE, (const void *)1,
 				 NULL, 0);
@@ -112,15 +113,28 @@ void gui_run(void)
 		gui_launch_app(0);
 	last_second = (u32)(get_jiffies() / HZ);
 	last_minute = last_second / 60;
+	last_console_gen = ironos_console_generation();
 
 	for (;;) {
 		struct ironos_input_event events[64];
 		long n;
 		long i;
+		int waited = 0;
 
-		if (ironos_desktop_cmd(IRONOS_DESKTOP_CMD_LOCK, NULL, NULL, 0) > 0)
+		if (ironos_desktop_cmd(IRONOS_DESKTOP_CMD_LOCK, NULL, NULL, 0) > 0) {
 			gui_lock_screen();
-		n = ironos_input_poll(events, 64);
+			gui_mark_dirty();
+		}
+		if (!dirty && !gui_anim_active()) {
+			u32 wait_ms = 1000 - (u32)(get_jiffies() % HZ);
+
+			if (!wait_ms)
+				wait_ms = 1;
+			n = ironos_input_wait(events, 64, wait_ms);
+			waited = 1;
+		} else {
+			n = ironos_input_poll(events, 64);
+		}
 		for (i = 0; i < n; i++) {
 			if (events[i].type == 0) {
 				gui_mouse_event((s8)events[i].a, (s8)events[i].b,
@@ -139,6 +153,14 @@ void gui_run(void)
 			gui_mark_terminal_dirty();
 		}
 
+		{
+			u32 gen = ironos_console_generation();
+
+			if (gen != last_console_gen) {
+				last_console_gen = gen;
+				gui_mark_terminal_dirty();
+			}
+		}
 		{
 			u32 sec = (u32)(get_jiffies() / HZ);
 
@@ -176,7 +198,7 @@ void gui_run(void)
 			}
 		}
 
-		if (n <= 0)
+		if (!waited && n <= 0)
 			ironos_sleep(8);
 	}
 }

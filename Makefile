@@ -16,6 +16,7 @@ UEFI_C_SRCS := \
 	arch/x86/kernel/smp.c \
 	arch/x86/kernel/traps.c \
 	arch/x86/kernel/irq.c \
+	arch/x86/kernel/lapic.c \
 	kernel/printk.c \
 	kernel/panic.c \
 	kernel/time/timer.c \
@@ -106,6 +107,7 @@ UEFI_C_SRCS := \
 
 UEFI_OBJS := $(patsubst %.c,build/uefi/%.o,$(UEFI_C_SRCS)) build/uefi/entry.o \
 	     build/uefi/sched.o build/uefi/assets/initramfs/initramfs.o
+RUST_SRCS := $(wildcard rust/kernel/src/*.rs)
 UEFI_RUSTLIB := build/uefi/libironos_rust.a
 UEFI_RUSTFLAGS := --target x86_64-unknown-uefi --edition 2021 -O -C panic=abort \
 		  --crate-type staticlib
@@ -177,7 +179,8 @@ build/uefi/sched.o: arch/x86/kernel/sched.S
 
 build/uefi/assets/initramfs/initramfs.o: assets/initramfs/initramfs.S $(APP_APCS)
 	@mkdir -p $(dir $@)
-	$(ZIG) cc $(UEFI_CFLAGS) -c -o $@ $<
+	@rm -rf build/uefi/.initramfs-cache
+	ZIG_LOCAL_CACHE_DIR=build/uefi/.initramfs-cache $(ZIG) cc $(UEFI_CFLAGS) -c -o $@ $<
 
 clean:
 	rm -rf build ironos

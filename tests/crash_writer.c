@@ -4,7 +4,7 @@
 
 #define WORK_FILE "/iron/work/crash.dat"
 #define FAT_FILE "/disk/CRASHF.BIN"
-#define WORK_SIZE 4096
+#define WORK_SIZE 65536
 #define FAT_SIZE 1024
 
 static char work_buf[WORK_SIZE];

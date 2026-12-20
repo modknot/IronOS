@@ -7,7 +7,7 @@
 
 extern u64 isr_stub_table[32];
 extern u64 irq_stub_table[16];
-extern u8 irq64[];
+extern u64 apic_stub_table[16];
 
 /*
  * One spare entry follows the TSS descriptor: some CPUs (and QEMU) compare
@@ -137,8 +137,9 @@ static void idt_init(void)
 	/* int 0x80 is the user to kernel syscall gate. */
 	idt_set_gate(0x80, (u64)(uintptr_t)isr80, IDT_GATE_USER);
 
-	/* Vector 0x40 carries the xHCI MSI interrupt. */
-	idt_set_gate(0x40, (u64)(uintptr_t)irq64, IDT_GATE_INTERRUPT);
+	/* Vectors 0x40..0x4f carry local-APIC MSI and timer interrupts. */
+	for (i = 0; i < 16; i++)
+		idt_set_gate(0x40 + i, apic_stub_table[i], IDT_GATE_INTERRUPT);
 	idt_ptr.size = (u16)(sizeof(idt) - 1);
 	idt_ptr.address = (u64)(uintptr_t)idt;
 	load_idt(&idt_ptr);

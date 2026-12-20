@@ -2,9 +2,9 @@
 #include <kernel/net.h>
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Dispatcher. Runs on the task's kernel stack with the user table still
- * active, so user buffers are reachable once the range check passes.
- * VFS calls run under kernel_cr3_save and switch back before returning.
+ * Dispatcher. Runs on the task's kernel stack with the user page table
+ * active; its PML4 shares the supervisor-only kernel direct map, so VFS,
+ * driver and framebuffer paths need no CR3 switch.
  */
 
 #include <asm/io.h>
@@ -28,9 +28,11 @@
 #include <kernel/sysinfo.h>
 #include <kernel/timer.h>
 #include <kernel/tty.h>
+#include <kernel/vmm.h>
 #include <kernel/types.h>
 
 #define USER_IO_MAX 4096
+#define USER_COPY_MAX (16U * 1024U * 1024U)
 
 /* Must match include/ironos/syscall.h. */
 #define OPEN_READ 1
@@ -73,16 +75,15 @@ _Static_assert(sizeof(struct ironos_cred) == sizeof(struct security_cred),
 _Static_assert(sizeof(struct user_proc_block) == 32,
 	       "proc layout must match include/ironos/syscall.h");
 
-extern u64 kernel_cr3_save;
 u64 rust_vmm_translate(u64 space, u64 virt);
 
-static int user_range_mapped(u64 space, u64 addr, u64 len)
+static int user_range_mapped_limit(u64 space, u64 addr, u64 len, u64 max)
 {
 	u64 end;
 	u64 page;
 
 	if (addr < USER_CODE_BASE || addr >= USER_REGION_END ||
-	    len > USER_IO_MAX || addr + len < addr ||
+	    len > max || addr + len < addr ||
 	    addr + len > USER_REGION_END)
 		return 0;
 	if (!len)
@@ -91,6 +92,28 @@ static int user_range_mapped(u64 space, u64 addr, u64 len)
 	end = addr + len - 1;
 	for (page = addr & ~0xfffULL; page <= end; page += 0x1000) {
 		if (!rust_vmm_translate(space, page))
+			return 0;
+	}
+	return 1;
+}
+
+static int user_range_mapped(u64 space, u64 addr, u64 len)
+{
+	return user_range_mapped_limit(space, addr, len, USER_IO_MAX);
+}
+
+static int user_range_writable(u64 space, u64 addr, u64 len)
+{
+	u64 end;
+	u64 page;
+
+	if (!user_range_mapped_limit(space, addr, len, USER_COPY_MAX))
+		return 0;
+	if (!len)
+		return 1;
+	end = addr + len - 1;
+	for (page = addr & ~0xfffULL; page <= end; page += 0x1000) {
+		if (!rust_vmm_user_writable(space, page))
 			return 0;
 	}
 	return 1;
@@ -265,7 +288,6 @@ static long sys_file_open(struct task *task, u64 addr, u64 flags)
 	if (ret < 0)
 		return ret;
 
-	write_cr3(kernel_cr3_save);
 	inode = vfs_lookup_path(path, ramfs_root());
 	if (inode) {
 		if (!S_ISREG(inode->mode)) {
@@ -322,7 +344,6 @@ static long sys_file_open(struct task *task, u64 addr, u64 flags)
 	ret = i;
 
 out:
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -360,29 +381,19 @@ static long sys_file_read(struct task *task, u64 handle, u64 addr, u64 len)
 		}
 		return (long)done;
 	}
-	while (done < len) {
-		u64 chunk = len - done;
-		long n;
+	if (!len)
+		return 0;
+	if (!user_range_writable(cr3, addr, len))
+		return -EFAULT;
+	{
+		long n = (long)vfs_read(file->inode, (void *)(uintptr_t)addr,
+					(size_t)len, file->pos);
 
-		if (chunk > USER_IO_MAX)
-			chunk = USER_IO_MAX;
-		if (!user_range_mapped(cr3, addr + done, chunk))
-			return done ? (long)done : -EFAULT;
-		write_cr3(kernel_cr3_save);
-		n = (long)vfs_read(file->inode, kbuf, (size_t)chunk,
-				   file->pos);
-		write_cr3(cr3);
-		if (n < 0)
-			return done ? (long)done : n;
-		if (!n)
-			break;
-		memcpy((void *)(uintptr_t)(addr + done), kbuf, (size_t)n);
+		if (n <= 0)
+			return n;
 		file->pos += (u64)n;
-		done += (u64)n;
-		if ((u64)n < chunk)
-			break;
+		return n;
 	}
-	return (long)done;
 }
 
 static long sys_file_write(struct task *task, u64 handle, u64 addr, u64 len)
@@ -418,30 +429,20 @@ static long sys_file_write(struct task *task, u64 handle, u64 addr, u64 len)
 		}
 		return (long)done;
 	}
-	while (done < len) {
-		u64 chunk = len - done;
-		long n;
+	if (!len)
+		return 0;
+	if (!user_range_mapped_limit(cr3, addr, len, USER_COPY_MAX))
+		return -EFAULT;
+	{
+		long n = (long)vfs_write(file->inode,
+					 (const void *)(uintptr_t)addr,
+					 (size_t)len, file->pos);
 
-		if (chunk > USER_IO_MAX)
-			chunk = USER_IO_MAX;
-		if (!user_range_mapped(cr3, addr + done, chunk))
-			return done ? (long)done : -EFAULT;
-		memcpy(kbuf, (const void *)(uintptr_t)(addr + done),
-		       (size_t)chunk);
-		write_cr3(kernel_cr3_save);
-		n = (long)vfs_write(file->inode, kbuf, (size_t)chunk,
-				    file->pos);
-		write_cr3(cr3);
-		if (n < 0)
-			return done ? (long)done : n;
-		if (!n)
-			break;
+		if (n <= 0)
+			return n;
 		file->pos += (u64)n;
-		done += (u64)n;
-		if ((u64)n < chunk)
-			break;
+		return n;
 	}
-	return (long)done;
 }
 
 static long sys_file_close(struct task *task, u64 handle)
@@ -496,9 +497,7 @@ static long sys_mkdir(struct task *task, u64 addr)
 	ret = copy_normalized_path(task, addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	write_cr3(kernel_cr3_save);
 	ret = vfs_mkdir(ramfs_root(), path);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -511,9 +510,7 @@ static long sys_unlink(struct task *task, u64 addr)
 	ret = copy_normalized_path(task, addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	write_cr3(kernel_cr3_save);
 	ret = vfs_unlink(ramfs_root(), path);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -528,9 +525,7 @@ static long sys_stat(struct task *task, u64 addr, u64 out_addr)
 	ret = copy_normalized_path(task, addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	write_cr3(kernel_cr3_save);
 	inode = vfs_lookup_path(path, ramfs_root());
-	write_cr3(cr3);
 	if (!inode)
 		return -ENOENT;
 	if (!user_range_mapped(cr3, out_addr, sizeof(block)))
@@ -588,11 +583,9 @@ static long sys_readdir(struct task *task, u64 path_addr, u64 index,
 	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	write_cr3(kernel_cr3_save);
 	dir = vfs_lookup_path(path, ramfs_root());
 	if (!dir || !S_ISDIR(dir->mode)) {
 		ret = !dir ? -ENOENT : -ENOTDIR;
-		write_cr3(cr3);
 		return ret;
 	}
 	memset(&ctx, 0, sizeof(ctx));
@@ -600,7 +593,6 @@ static long sys_readdir(struct task *task, u64 path_addr, u64 index,
 	ctx.name = name;
 	ctx.size = sizeof(name);
 	ret = vfs_readdir(dir, readdir_collect, &ctx);
-	write_cr3(cr3);
 	if (!ctx.found) {
 		if (ret < 0 && ret != -1)
 			return ret;
@@ -625,9 +617,7 @@ static long sys_chdir(struct task *task, u64 addr)
 	ret = copy_normalized_path(task, addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	write_cr3(kernel_cr3_save);
 	inode = vfs_lookup_path(path, ramfs_root());
-	write_cr3(cr3);
 	if (!inode)
 		return -ENOENT;
 	if (!S_ISDIR(inode->mode))
@@ -662,9 +652,7 @@ static long sys_rename(struct task *task, u64 old_addr, u64 new_addr)
 	ret = copy_normalized_path(task, new_addr, newpath, sizeof(newpath));
 	if (ret < 0)
 		return ret;
-	write_cr3(kernel_cr3_save);
 	ret = vfs_rename(ramfs_root(), oldpath, newpath);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -677,9 +665,7 @@ static long sys_rmdir(struct task *task, u64 addr)
 	ret = copy_normalized_path(task, addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	write_cr3(kernel_cr3_save);
 	ret = vfs_rmdir(ramfs_root(), path);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -981,6 +967,59 @@ static long sys_input_poll(u64 addr, u64 max)
 	return n;
 }
 
+static long sys_input_wait(u64 addr, u64 max, u64 timeout_ms)
+{
+	struct ironos_input_event events[64];
+	u64 cr3 = read_cr3();
+	u64 deadline = 0;
+	int n;
+
+	if (!max)
+		return 0;
+	if (max > ARRAY_SIZE(events))
+		max = ARRAY_SIZE(events);
+	if (!user_range_writable(cr3, addr,
+				 max * sizeof(struct ironos_input_event)))
+		return -EFAULT;
+	if (timeout_ms) {
+		if (timeout_ms > 600000)
+			timeout_ms = 600000;
+		deadline = get_jiffies() + timeout_ms;
+	}
+	n = input_poll(events, (size_t)max);
+	if (!n) {
+		if (deadline && get_jiffies() >= deadline)
+			return 0;
+		task_wait_input(deadline);
+		n = input_poll(events, (size_t)max);
+	}
+	if (n <= 0)
+		return 0;
+	memcpy((void *)(uintptr_t)addr, events,
+	       (size_t)n * sizeof(struct ironos_input_event));
+	return n;
+}
+
+static long sys_setnice(u32 pid, s64 value)
+{
+	struct task *task = task_current();
+
+	if (value < -20 || value > 19)
+		return -EINVAL;
+	if (!task || !security_has_cap(CAP_SETUID)) {
+		if (!task || pid != task->pid)
+			return -EPERM;
+		if (value < task->nice)
+			return -EPERM;
+	}
+	return task_set_nice(pid, (int)value);
+}
+
+static long sys_console_generation(void)
+{
+	return (long)console_generation_get();
+}
+
 static long sys_display_info(u64 addr)
 {
 	struct ironos_display info;
@@ -1008,9 +1047,7 @@ static long sys_auth_status(void)
 	u64 cr3 = read_cr3();
 	long ret;
 
-	write_cr3(kernel_cr3_save);
 	ret = authsys_status();
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1022,9 +1059,7 @@ static long sys_auth_root_setup(u64 pw_addr)
 
 	if (copy_user_path(pw_addr, pw, sizeof(pw)) < 0)
 		return -EFAULT;
-	write_cr3(kernel_cr3_save);
 	ret = authsys_root_setup(pw);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1038,9 +1073,7 @@ static long sys_auth_login(u64 name_addr, u64 pw_addr)
 	if (copy_user_path(name_addr, name, sizeof(name)) < 0 ||
 	    copy_user_path(pw_addr, pw, sizeof(pw)) < 0)
 		return -EFAULT;
-	write_cr3(kernel_cr3_save);
 	ret = authsys_login(name, pw);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1069,9 +1102,7 @@ static long sys_auth_verify_current(u64 pw_addr)
 
 	if (copy_user_path(pw_addr, pw, sizeof(pw)) < 0)
 		return -EFAULT;
-	write_cr3(kernel_cr3_save);
 	ret = authsys_verify_current(pw);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1085,9 +1116,7 @@ static long sys_auth_add_user(u64 name_addr, u64 pw_addr)
 	if (copy_user_path(name_addr, name, sizeof(name)) < 0 ||
 	    copy_user_path(pw_addr, pw, sizeof(pw)) < 0)
 		return -EFAULT;
-	write_cr3(kernel_cr3_save);
 	ret = authsys_add_user(name, pw);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1099,9 +1128,7 @@ static long sys_auth_del_user(u64 name_addr)
 
 	if (copy_user_path(name_addr, name, sizeof(name)) < 0)
 		return -EFAULT;
-	write_cr3(kernel_cr3_save);
 	ret = authsys_del_user(name);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1124,9 +1151,7 @@ static long sys_auth_passwd(u64 name_addr, u64 old_addr, u64 new_addr)
 		u64 cr3 = read_cr3();
 		long ret;
 
-		write_cr3(kernel_cr3_save);
 		ret = authsys_passwd(name, oldpw, newpw);
-		write_cr3(cr3);
 		return ret;
 	}
 }
@@ -1139,9 +1164,7 @@ static long sys_auth_escalate(u64 pw_addr)
 
 	if (copy_user_path(pw_addr, pw, sizeof(pw)) < 0)
 		return -EFAULT;
-	write_cr3(kernel_cr3_save);
 	ret = authsys_escalate(pw);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1189,10 +1212,8 @@ static long sys_chmod(struct task *task, u64 path_addr, u64 mode)
 		return ret;
 	if (mode > 07777)
 		return -EINVAL;
-	write_cr3(kernel_cr3_save);
 	inode = vfs_lookup_path(path, ramfs_root());
 	ret = inode ? vfs_chmod(inode, (u16)mode) : -ENOENT;
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1206,7 +1227,6 @@ static long sys_chown(struct task *task, u64 path_addr, u64 uid, u64 gid)
 	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	write_cr3(kernel_cr3_save);
 	inode = vfs_lookup_path(path, ramfs_root());
 	if (!inode) {
 		ret = -ENOENT;
@@ -1215,7 +1235,6 @@ static long sys_chown(struct task *task, u64 path_addr, u64 uid, u64 gid)
 			gid = inode->gid;
 		ret = vfs_chown(inode, (u32)uid, (u32)gid);
 	}
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1233,10 +1252,8 @@ static long sys_setlabel(struct task *task, u64 path_addr, u64 label_addr)
 	ret = copy_user_path(label_addr, label, sizeof(label));
 	if (ret < 0)
 		return ret;
-	write_cr3(kernel_cr3_save);
 	inode = vfs_lookup_path(path, ramfs_root());
 	ret = inode ? vfs_set_label(inode, label) : -ENOENT;
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1300,9 +1317,7 @@ static long sys_sysinfo(struct task *task, u64 op, u64 arg, u64 addr, u64 size)
 	if (!kbuf)
 		return -ENOMEM;
 	memset(kbuf, 0, IRONOS_SYSCTL_TEXT_MAX);
-	write_cr3(kernel_cr3_save);
 	ret = sysinfo_text(arg, 0, kbuf, (size_t)size);
-	write_cr3(cr3);
 	if (ret < 0) {
 		kfree(kbuf);
 		return ret;
@@ -1369,11 +1384,9 @@ static long sys_net_cmd(struct task *task, u64 op, u64 in_addr, u64 out_addr,
 	memset(out, 0, sizeof(out));
 	if (outlen > sizeof(out))
 		outlen = sizeof(out);
-	write_cr3(kernel_cr3_save);
 	net_wait_irq_on();
 	ret = netcmd_dispatch(name, arg, out, (size_t)outlen);
 	net_wait_irq_off();
-	write_cr3(cr3);
 	if (ret < 0)
 		return ret;
 	len = strlen(out);
@@ -1393,7 +1406,6 @@ static long sys_hda_cmd(u64 op, u64 arg)
 	u64 cr3 = read_cr3();
 	long ret;
 
-	write_cr3(kernel_cr3_save);
 	switch (op) {
 	case IRONOS_HDA_INFO:
 		hda_print();
@@ -1418,7 +1430,6 @@ static long sys_hda_cmd(u64 op, u64 arg)
 		ret = -EINVAL;
 		break;
 	}
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1446,17 +1457,14 @@ static long sys_sysctl(struct task *task, u64 op, u64 in_addr, u64 out_addr,
 		ret = copy_normalized_path(task, in_addr, path, sizeof(path));
 		if (ret < 0)
 			return ret;
-		write_cr3(kernel_cr3_save);
 		inode = vfs_lookup_path(path, ramfs_root());
 		if (!inode || !S_ISREG(inode->mode)) {
-			write_cr3(cr3);
 			return -ENOENT;
 		}
 		while (length < sizeof(policy_text)) {
 			n = vfs_read(inode, policy_text + length,
 				     sizeof(policy_text) - length, length);
 			if (n < 0) {
-				write_cr3(cr3);
 				return (long)n;
 			}
 			if (!n)
@@ -1464,12 +1472,10 @@ static long sys_sysctl(struct task *task, u64 op, u64 in_addr, u64 out_addr,
 			length += (size_t)n;
 		}
 		if (length == sizeof(policy_text)) {
-			write_cr3(cr3);
 			return -E2BIG;
 		}
 		ret = security_load_policy(policy_text, length);
 		if (ret < 0) {
-			write_cr3(cr3);
 			return ret;
 		}
 		saved = vfs_lookup_path(persistent_path, ramfs_root());
@@ -1482,10 +1488,8 @@ static long sys_sysctl(struct task *task, u64 op, u64 in_addr, u64 out_addr,
 		    (ssize_t)length || vfs_truncate(saved, length) < 0 ||
 		    vfs_chmod(saved, 0600) < 0 ||
 		    vfs_set_label(saved, "system_conf_t") < 0) {
-			write_cr3(cr3);
 			return -EIO;
 		}
-		write_cr3(cr3);
 		return 0;
 	}
 	if (op == 100) {
@@ -1503,11 +1507,9 @@ static long sys_net_connect(u64 ip, u64 port, u64 timeout)
 	u64 cr3 = read_cr3();
 	long ret;
 
-	write_cr3(kernel_cr3_save);
 	net_wait_irq_on();
 	ret = net_tcp_open((u32)ip, (u16)port, (u32)timeout);
 	net_wait_irq_off();
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1528,11 +1530,9 @@ static long sys_net_send(struct task *task, u64 fd, u64 addr, u64 len)
 		if (!user_range_mapped(cr3, addr + done, chunk))
 			return done ? (long)done : -EFAULT;
 		memcpy(kbuf, (const void *)(uintptr_t)(addr + done), (size_t)chunk);
-		write_cr3(kernel_cr3_save);
 		net_wait_irq_on();
 		n = net_tcp_send((int)fd, kbuf, (u32)chunk);
 		net_wait_irq_off();
-		write_cr3(cr3);
 		if (n < 0)
 			return done ? (long)done : n;
 		if (!n)
@@ -1559,11 +1559,9 @@ static long sys_net_recv(struct task *task, u64 fd, u64 addr, u64 len,
 	chunk = len > USER_IO_MAX ? USER_IO_MAX : len;
 	if (!user_range_mapped(cr3, addr, chunk))
 		return -EFAULT;
-	write_cr3(kernel_cr3_save);
 	net_wait_irq_on();
 	n = net_tcp_recv((int)fd, kbuf, (u32)chunk, (u32)timeout);
 	net_wait_irq_off();
-	write_cr3(cr3);
 	if (n > 0)
 		memcpy((void *)(uintptr_t)addr, kbuf, (size_t)n);
 	return n;
@@ -1573,11 +1571,9 @@ static long sys_net_close(u64 fd)
 {
 	u64 cr3 = read_cr3();
 
-	write_cr3(kernel_cr3_save);
 	net_wait_irq_on();
 	net_tcp_close((int)fd);
 	net_wait_irq_off();
-	write_cr3(cr3);
 	return 0;
 }
 
@@ -1592,11 +1588,9 @@ static long sys_net_dns(u64 host_addr, u64 out_addr)
 		return -EFAULT;
 	if (!user_range_mapped(cr3, out_addr, sizeof(ip)))
 		return -EFAULT;
-	write_cr3(kernel_cr3_save);
 	net_wait_irq_on();
 	ret = net_dns_lookup(host, &ip, 3000);
 	net_wait_irq_off();
-	write_cr3(cr3);
 	if (ret < 0)
 		return ret;
 	memcpy((void *)(uintptr_t)out_addr, &ip, sizeof(ip));
@@ -1644,6 +1638,7 @@ static long sys_desktop_cmd(struct task *task, u64 cmd, u64 in_addr, u64 out_add
 	if (cmd == 2) {
 		if (in_addr) {
 			desktop_lock_request = 1;
+			sched_wake_input();
 			return desktop_active;
 		}
 		{
@@ -1680,7 +1675,6 @@ static long sys_redirect(struct task *task, u64 path_addr, u64 flags)
 	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	write_cr3(kernel_cr3_save);
 	inode = vfs_lookup_path(path, ramfs_root());
 	if (inode) {
 		if (!S_ISREG(inode->mode)) {
@@ -1716,7 +1710,6 @@ static long sys_redirect(struct task *task, u64 path_addr, u64 flags)
 	ret = 0;
 
 out:
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1760,9 +1753,7 @@ static long sys_spawn(struct task *task, u64 path_addr, u64 argv_addr)
 	}
 	argv[argc] = 0;
 
-	write_cr3(kernel_cr3_save);
 	ret = user_exec_waited(path, argc, argv, task->pid);
-	write_cr3(cr3);
 	return ret;
 }
 
@@ -1784,7 +1775,7 @@ static void do_syscall_inner(struct pt_regs *regs)
 		const char *buf = (const char *)(uintptr_t)regs->rdi;
 		u64 len = regs->rsi;
 		u64 addr = (u64)(uintptr_t)buf;
-		u64 i;
+		u64 i = 0;
 		char *kbuf = task->io_buf;
 		u64 user_cr3 = read_cr3();
 
@@ -1792,22 +1783,17 @@ static void do_syscall_inner(struct pt_regs *regs)
 			regs->rax = (u64)-1;
 			return;
 		}
-
-		if (!user_range_mapped(user_cr3, addr, len)) {
-			regs->rax = (u64)-1;
-			return;
-		}
-
-		for (i = 0; i < len; i++)
-			kbuf[i] = buf[i];
-
 		if (task->out_inode) {
 			long n;
 
-			write_cr3(kernel_cr3_save);
-			n = (long)vfs_write(task->out_inode, kbuf,
+			if (!user_range_mapped_limit(user_cr3, addr, len,
+						     USER_COPY_MAX)) {
+				regs->rax = (u64)-1;
+				return;
+			}
+			n = (long)vfs_write(task->out_inode,
+					    (const void *)(uintptr_t)addr,
 					    (size_t)len, task->out_pos);
-			write_cr3(user_cr3);
 			if (n < 0) {
 				regs->rax = (u64)n;
 				return;
@@ -1816,16 +1802,19 @@ static void do_syscall_inner(struct pt_regs *regs)
 			regs->rax = (u64)n;
 			return;
 		}
+		while (i < len) {
+			u64 chunk = len - i;
 
-		/*
-		 * The user table does not map the framebuffer.  printk draws to
-		 * both the UART and the framebuffer, so run it under the kernel
-		 * table and hand the user table back before returning.
-		 */
-		write_cr3(kernel_cr3_save);
-		console_write(kbuf, (size_t)len);
-		write_cr3(user_cr3);
-
+			if (chunk > USER_IO_MAX)
+				chunk = USER_IO_MAX;
+			if (!user_range_mapped(user_cr3, addr + i, chunk)) {
+				regs->rax = (u64)-1;
+				return;
+			}
+			memcpy(kbuf, buf + i, (size_t)chunk);
+			console_write(kbuf, (size_t)chunk);
+			i += chunk;
+		}
 		regs->rax = len;
 		return;
 	}
@@ -2100,6 +2089,17 @@ static void do_syscall_inner(struct pt_regs *regs)
 		return;
 	case SYS_TTY_SET_LOGIN:
 		regs->rax = (u64)sys_tty_set_login(regs->rdi);
+		return;
+	case SYS_INPUT_WAIT:
+		regs->rax = (u64)sys_input_wait(regs->rdi, regs->rsi,
+						regs->rdx);
+		return;
+	case SYS_SETNICE:
+		regs->rax = (u64)sys_setnice((u32)regs->rdi,
+					     (s64)regs->rsi);
+		return;
+	case SYS_CONSOLE_GEN:
+		regs->rax = (u64)sys_console_generation();
 		return;
 
 	default:

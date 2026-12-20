@@ -75,6 +75,9 @@
 #define IRONOS_SYS_CONSOLE_POLL 67
 #define IRONOS_SYS_TRYWAIT 68
 #define IRONOS_SYS_TTY_SET_LOGIN 69
+#define IRONOS_SYS_INPUT_WAIT 70
+#define IRONOS_SYS_SETNICE 71
+#define IRONOS_SYS_CONSOLE_GEN 72
 
 #define IRONOS_OPEN_READ 1
 #define IRONOS_OPEN_WRITE 2
@@ -529,6 +532,23 @@ static inline long ironos_input_poll(struct ironos_input_event *events,
 				     size_t max)
 {
 	return ironos_syscall2(IRONOS_SYS_INPUT_POLL, (uintptr_t)events, max);
+}
+
+static inline long ironos_input_wait(struct ironos_input_event *events,
+				     size_t max, uint32_t timeout_ms)
+{
+	return ironos_syscall3(IRONOS_SYS_INPUT_WAIT, (uintptr_t)events,
+			       max, timeout_ms);
+}
+
+static inline long ironos_setnice(uint32_t pid, int32_t nice)
+{
+	return ironos_syscall2(IRONOS_SYS_SETNICE, pid, (uint32_t)nice);
+}
+
+static inline uint32_t ironos_console_generation(void)
+{
+	return (uint32_t)ironos_syscall0(IRONOS_SYS_CONSOLE_GEN);
 }
 
 static inline long ironos_display_info(struct ironos_display *out)

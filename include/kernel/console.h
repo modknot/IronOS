@@ -15,4 +15,6 @@ void console_disable_vga(void);
 int console_vt_count(void);
 const char *console_vt_line(int index);
 
+u32 console_generation_get(void);
+
 #endif /* _IRONOS_CONSOLE_H */

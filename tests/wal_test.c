@@ -16,6 +16,7 @@
 static u8 disk_image[TEST_SECTORS * BLOCK_SECTOR_SIZE];
 static int read_calls;
 static int write_calls;
+static int flush_calls;
 
 void printk(const char *fmt, ...)
 {
@@ -44,6 +45,7 @@ int block_write(u64 lba, u32 count, const void *buffer)
 
 int block_flush(void)
 {
+	flush_calls++;
 	return 0;
 }
 
@@ -126,14 +128,19 @@ static void test_mount_and_rollback(void)
 	/* A write before the data region must bypass the journal. */
 	memset(data, 0x33, sizeof(data));
 	CHECK(wal_write_sector(&wal, 8, data) == 0);
-	CHECK(sector_is(20, 0x11));
-	CHECK(sector_is(21, 0x22));
+	CHECK(wal_read_sector(&wal, 20, data) == 0);
+	CHECK(data[0] == 0x11);
+	CHECK(wal_read_sector(&wal, 21, data) == 0);
+	CHECK(data[0] == 0x22);
 	CHECK(sector_is(8, 0x33));
+	/* Staged writes are not on disk before their batch is flushed. */
+	CHECK(sector_is(20, 0xAA));
+	CHECK(sector_is(21, 0xBB));
 
-	/* Power loss before commit: remount rolls the volume back. */
+	/* Power loss with only staged records leaves the volume untouched. */
 	CHECK(wal_mount(&wal, TEST_JOURNAL_LBA, TEST_DATA_START) == 0);
 	recovered = wal_recovered(&wal);
-	CHECK(recovered == 2);
+	CHECK(recovered == 0);
 	CHECK(sector_is(20, 0xAA));
 	CHECK(sector_is(21, 0xBB));
 	CHECK(sector_is(22, 0xCC));
@@ -179,10 +186,64 @@ static void test_abort(void)
 	CHECK(wal_write_sector(&wal, 30, data) == 0);
 	CHECK(wal_abort(&wal) == 0);
 	CHECK(sector_is(30, 0x66));
-	CHECK(wal_recovered(&wal) == 1);
+	CHECK(wal_recovered(&wal) == 0);
 	CHECK(wal_mount(&wal, TEST_JOURNAL_LBA, TEST_DATA_START) == 0);
 	CHECK(wal_recovered(&wal) == 0);
 	CHECK(sector_is(30, 0x66));
+}
+
+
+static void test_rollback_durable_batch(void)
+{
+	struct wal_volume wal;
+	u8 data[BLOCK_SECTOR_SIZE];
+	u64 lba;
+
+	format_journal();
+	for (lba = 100; lba < 130; lba++)
+		fill_sector(lba, 0x5A);
+	CHECK(wal_mount(&wal, TEST_JOURNAL_LBA, TEST_DATA_START) == 0);
+	CHECK(wal_begin(&wal) == 1);
+	for (lba = 100; lba < 117; lba++) {
+		memset(data, (int)(0x70 + (lba - 100)), sizeof(data));
+		CHECK(wal_write_sector(&wal, lba, data) == 0);
+	}
+	/* The first 16-entry batch reached disk, the 17th is still staged. */
+	CHECK(sector_is(100, 0x70));
+	CHECK(sector_is(115, 0x7F));
+	CHECK(sector_is(116, 0x5A));
+	CHECK(wal_read_sector(&wal, 116, data) == 0);
+	CHECK(data[0] == (u8)(0x70 + 16));
+
+	CHECK(wal_mount(&wal, TEST_JOURNAL_LBA, TEST_DATA_START) == 0);
+	CHECK(wal_recovered(&wal) == 16);
+	CHECK(sector_is(100, 0x5A));
+	CHECK(sector_is(115, 0x5A));
+	CHECK(sector_is(116, 0x5A));
+}
+
+static void test_batch_commit_flush_count(void)
+{
+	struct wal_volume wal;
+	u8 data[BLOCK_SECTOR_SIZE];
+	u64 lba;
+	int before;
+
+	format_journal();
+	for (lba = 200; lba < 220; lba++)
+		fill_sector(lba, 0x33);
+	CHECK(wal_mount(&wal, TEST_JOURNAL_LBA, TEST_DATA_START) == 0);
+	before = flush_calls;
+	CHECK(wal_begin(&wal) == 1);
+	for (lba = 200; lba < 217; lba++) {
+		memset(data, (int)(0x20 + (lba - 200)), sizeof(data));
+		CHECK(wal_write_sector(&wal, lba, data) == 0);
+	}
+	CHECK(wal_commit(&wal) == 0);
+	/* begin header, two record batch flushes, commit header */
+	CHECK(flush_calls - before == 4);
+	CHECK(sector_is(200, 0x20));
+	CHECK(sector_is(216, 0x30));
 }
 
 static void test_torn_header(void)
@@ -223,6 +284,8 @@ int main(void)
 	test_mount_and_rollback();
 	test_commit_survives_reboot();
 	test_abort();
+	test_rollback_durable_batch();
+	test_batch_commit_flush_count();
 	test_torn_header();
 	test_geometry_limits();
 	printf("wal_test: PASS (reads=%d writes=%d)\n", read_calls,

@@ -2,6 +2,7 @@
 #include <asm/io.h>
 #include <asm/irq.h>
 #include <kernel/sched.h>
+#include <kernel/lapic.h>
 #include <kernel/printk.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
@@ -39,7 +40,7 @@ u64 timer_tsc_per_ms(void)
 	return tsc_per_ms_value;
 }
 
-static void timer_interrupt(void)
+static void timer_tick(void)
 {
 	jiffies++;
 	sched_tick();
@@ -47,9 +48,28 @@ static void timer_interrupt(void)
 		schedule();
 }
 
+static void timer_interrupt(void)
+{
+	timer_tick();
+}
+
+static void lapic_timer_interrupt(void)
+{
+	lapic_timer_start(lapic_timer_period());
+	timer_tick();
+}
+
 void timer_init(void)
 {
 	u32 divisor = PIT_FREQUENCY / HZ;
+
+	if (lapic_timer_calibrate() == 0) {
+		lapic_register_vector(LAPIC_TIMER_VECTOR, lapic_timer_interrupt);
+		lapic_timer_start(lapic_timer_period());
+		printk("timer: lapic one-shot (%llu cycles/tick)\n",
+		       (unsigned long long)lapic_timer_period());
+		return;
+	}
 
 	irq_set_handler(IRQ_TIMER, timer_interrupt);
 
@@ -58,6 +78,7 @@ void timer_init(void)
 	outb((u8)((divisor >> 8) & 0xff), PIT_CHANNEL0);
 
 	irq_enable(IRQ_TIMER);
+	printk("timer: PIT periodic fallback\n");
 }
 
 u64 get_jiffies(void)

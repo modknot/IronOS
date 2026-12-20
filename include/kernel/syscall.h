@@ -85,6 +85,9 @@
 #define SYS_CONSOLE_POLL 67
 #define SYS_TRYWAIT 68
 #define SYS_TTY_SET_LOGIN 69
+#define SYS_INPUT_WAIT 70
+#define SYS_SETNICE 71
+#define SYS_CONSOLE_GEN 72
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

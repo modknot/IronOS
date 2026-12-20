@@ -119,6 +119,9 @@ int block_init(void)
 	}
 
 	abar = (volatile u32 *)(uintptr_t)bar;
+	ahci_pci_bus = bus;
+	ahci_pci_dev = dev;
+	ahci_pci_func = func;
 
 	{
 		u32 cmd = pci_read32(bus, dev, func, 0x04);
@@ -213,18 +216,19 @@ int block_init(void)
 	port_num = chosen;
 	port_base = PORT_BASE(port_num);
 	printk("ahci: disk on port %u\n", port_num);
+	ahci_irq_setup();
 
-	/* IDENTIFY DEVICE through the same command slot. */
+	/* IDENTIFY DEVICE through slot 0 (the IRQ poll path is active). */
 	{
 		u8 *ch = clb;
-		u8 *f = ct;
+		u8 *f = ahci_cts[0];
 
 		memset(ch, 0, 32);
-		memset(ct, 0, 1024);
+		memset(ahci_cts[0], 0, 1024);
 		((u32 *)ch)[0] = 5 | (1 << 7) | (1u << 16);
 		((u32 *)ch)[1] = 0;
 		{
-			u64 ctba = (u64)(uintptr_t)ct;
+			u64 ctba = (u64)(uintptr_t)ahci_cts[0];
 
 			((u32 *)ch)[2] = (u32)ctba;
 			((u32 *)ch)[3] = (u32)(ctba >> 32);
@@ -245,10 +249,10 @@ int block_init(void)
 		f[13] = 0;
 		f[14] = 0;
 		f[15] = 0;
-		((u32 *)ct)[0x80 / 4 + 0] = (u32)(uintptr_t)idbuf;
-		((u32 *)ct)[0x80 / 4 + 1] = 0;
-		((u32 *)ct)[0x80 / 4 + 2] = 0;
-		((u32 *)ct)[0x80 / 4 + 3] = (512 - 1) | (1u << 31);
+		((u32 *)ahci_cts[0])[0x80 / 4 + 0] = (u32)(uintptr_t)idbuf;
+		((u32 *)ahci_cts[0])[0x80 / 4 + 1] = 0;
+		((u32 *)ahci_cts[0])[0x80 / 4 + 2] = 0;
+		((u32 *)ahci_cts[0])[0x80 / 4 + 3] = (512 - 1) | (1u << 31);
 
 		w32(port_base + PX_CI, 1);
 		for (i = 0; i < 200000; i++) {

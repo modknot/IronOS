@@ -16,6 +16,8 @@ int rust_vmm_protect(u64 space, u64 virt, u32 flags);
 int rust_vmm_unmap(u64 space, u64 virt);
 u64 rust_vmm_translate(u64 space, u64 virt);
 void rust_vmm_destroy(u64 space);
+int rust_vmm_user_writable(u64 space, u64 virt);
+void rust_vmm_invlpg(u64 virt);
 int rust_vmm_selftest(void);
 
 #endif /* _IRONOS_VMM_H */

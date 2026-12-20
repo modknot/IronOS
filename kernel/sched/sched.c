@@ -42,10 +42,15 @@ static u64 sched_read_cr3(void)
 	return cr3;
 }
 static struct task *ready_head;
-static struct task *ready_tail;
 static struct task *all_head;
+static struct task *sleep_head;
+static u64 min_vruntime;
 static u32 next_pid = 1;
 static volatile int need_resched;
+
+static void enqueue(struct task *t);
+static void sleep_queue_remove(struct task *t);
+static void task_wake(struct task *t);
 
 static unsigned long irq_save(void)
 {
@@ -57,14 +62,40 @@ static void irq_restore(unsigned long flags)
 	irq_restore_flags(flags);
 }
 
+static u32 nice_charge(int nice)
+{
+	if (nice <= -10)
+		return 1;
+	if (nice <= -5)
+		return 2;
+	if (nice <= 0)
+		return 4;
+	if (nice <= 10)
+		return 8;
+	return 16;
+}
+
+static void place_entity(struct task *t)
+{
+	if (t->vruntime < min_vruntime)
+		t->vruntime = min_vruntime;
+}
+
 static void enqueue(struct task *t)
 {
+	struct task *prev = 0;
+	struct task *cur = ready_head;
+
 	t->next = 0;
-	if (ready_tail)
-		ready_tail->next = t;
+	while (cur && cur->vruntime <= t->vruntime) {
+		prev = cur;
+		cur = cur->next;
+	}
+	if (prev)
+		prev->next = t;
 	else
 		ready_head = t;
-	ready_tail = t;
+	t->next = cur;
 }
 
 static struct task *dequeue(void)
@@ -73,29 +104,72 @@ static struct task *dequeue(void)
 
 	if (!t)
 		return 0;
-
 	ready_head = t->next;
-	if (!ready_head)
-		ready_tail = 0;
 	t->next = 0;
-
+	if (t->vruntime > min_vruntime)
+		min_vruntime = t->vruntime;
 	return t;
+}
+
+static void sleep_queue_add(struct task *t)
+{
+	struct task **link = &sleep_head;
+
+	if (t->sleep_queued)
+		sleep_queue_remove(t);
+	while (*link && (*link)->sleep_until <= t->sleep_until)
+		link = &(*link)->sleep_next;
+	t->sleep_next = *link;
+	*link = t;
+	t->sleep_queued = 1;
+}
+
+static void sleep_queue_remove(struct task *t)
+{
+	struct task **link = &sleep_head;
+
+	while (*link) {
+		if (*link == t) {
+			*link = t->sleep_next;
+			t->sleep_next = 0;
+			t->sleep_queued = 0;
+			return;
+		}
+		link = &(*link)->sleep_next;
+	}
+	t->sleep_queued = 0;
+	t->sleep_next = 0;
+}
+
+static void task_wake(struct task *t)
+{
+	if (t->state != TASK_SLEEPING)
+		return;
+	if (t->sleep_queued)
+		sleep_queue_remove(t);
+	t->sleep_until = 0;
+	t->wait_input = 0;
+	t->state = TASK_READY;
+	place_entity(t);
+	enqueue(t);
+	need_resched = 1;
 }
 
 static int wake_sleepers(void)
 {
 	u64 now = get_jiffies();
-	struct task *t;
 	int woken = 0;
 
-	for (t = all_head; t; t = t->all_next) {
-		if (t->state == TASK_SLEEPING && t->sleep_until &&
-		    now >= t->sleep_until) {
-			t->sleep_until = 0;
-			t->state = TASK_READY;
-			enqueue(t);
-			woken = 1;
-		}
+	while (sleep_head && sleep_head->sleep_until &&
+	       now >= sleep_head->sleep_until) {
+		struct task *t = sleep_head;
+
+		sleep_queue_remove(t);
+		t->state = TASK_READY;
+		t->sleep_until = 0;
+		place_entity(t);
+		enqueue(t);
+		woken = 1;
 	}
 	return woken;
 }
@@ -152,6 +226,7 @@ static struct task *task_alloc(const char *name)
 	t->pid = next_pid++;
 	t->state = TASK_READY;
 	t->ticks = TASK_SLICE_TICKS;
+	t->vruntime = min_vruntime;
 	t->umask = current ? current->umask : 0022;
 	t->parent_pid = TASK_PARENT_NONE;
 	t->stack_base = stack;
@@ -431,9 +506,14 @@ void task_sleep_ms(u32 ms)
 {
 	unsigned long flags;
 
+	if (!ms) {
+		task_yield();
+		return;
+	}
 	flags = irq_save();
 	current->sleep_until = get_jiffies() + ms;
 	current->state = TASK_SLEEPING;
+	sleep_queue_add(current);
 	schedule();
 
 	while (current->state == TASK_SLEEPING) {
@@ -442,8 +522,65 @@ void task_sleep_ms(u32 ms)
 		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
 	}
 
+	if (current->sleep_queued)
+		sleep_queue_remove(current);
 	current->sleep_until = 0;
 	irq_restore(flags);
+}
+
+void task_wait_input(u64 deadline)
+{
+	unsigned long flags;
+
+	flags = irq_save();
+	current->wait_input = 1;
+	current->sleep_until = deadline;
+	current->state = TASK_SLEEPING;
+	if (deadline)
+		sleep_queue_add(current);
+	schedule();
+
+	while (current->state == TASK_SLEEPING) {
+		irq_restore(flags);
+		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
+	}
+	if (current->sleep_queued)
+		sleep_queue_remove(current);
+	current->sleep_until = 0;
+	current->wait_input = 0;
+	irq_restore(flags);
+}
+
+void sched_wake_input(void)
+{
+	unsigned long flags;
+	struct task *t;
+
+	flags = irq_save();
+	for (t = all_head; t; t = t->all_next) {
+		if (t->wait_input && t->state == TASK_SLEEPING)
+			task_wake(t);
+	}
+	irq_restore(flags);
+}
+
+int task_set_nice(u32 pid, int nice)
+{
+	unsigned long flags;
+	struct task *t;
+
+	if (nice < -20 || nice > 19)
+		return -22;
+	flags = irq_save();
+	for (t = all_head; t; t = t->all_next) {
+		if (t->pid == pid) {
+			t->nice = nice;
+			irq_restore(flags);
+			return 0;
+		}
+	}
+	irq_restore(flags);
+	return -3;
 }
 
 void task_exit(void)
@@ -519,11 +656,8 @@ int task_signal(u32 pid, u32 sig)
 		}
 		if (sig != 9 && task_has_signal_handler(t, sig)) {
 			t->sig_pending |= 1u << sig;
-			if (t->state == TASK_SLEEPING) {
-				t->sleep_until = 0;
-				t->state = TASK_READY;
-				enqueue(t);
-			}
+			if (t->state == TASK_SLEEPING)
+				task_wake(t);
 			if (t == current)
 				need_resched = 1;
 			ret = 0;
@@ -531,11 +665,8 @@ int task_signal(u32 pid, u32 sig)
 		}
 		t->flags |= TASK_FLAG_SIGNALED;
 		t->exit_code = 128 + sig;
-		if (t->state == TASK_SLEEPING) {
-			t->sleep_until = 0;
-			t->state = TASK_READY;
-			enqueue(t);
-		}
+		if (t->state == TASK_SLEEPING)
+			task_wake(t);
 		if (t == current)
 			need_resched = 1;
 		ret = 0;
@@ -570,8 +701,10 @@ void sched_tick(void)
 			need_resched = 1;
 		if (t->ticks)
 			t->ticks--;
-		if (!t->ticks)
+		if (!t->ticks) {
+			t->vruntime += (TASK_SLICE_TICKS * nice_charge(t->nice)) / 4;
 			need_resched = 1;
+		}
 	}
 
 	woken = wake_sleepers();

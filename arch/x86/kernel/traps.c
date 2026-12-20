@@ -3,6 +3,8 @@
 #include <asm/irq.h>
 #include <asm/ptrace.h>
 #include <kernel/printk.h>
+#include <kernel/lapic.h>
+#include <kernel/proc.h>
 #include <kernel/sched.h>
 #include <kernel/syscall.h>
 #include <kernel/types.h>
@@ -49,6 +51,9 @@ static void do_exception(struct pt_regs *regs)
 	const char *name = "unknown";
 
 	if ((regs->cs & 3) == 3) {
+		if (regs->vector == 14 && !(regs->error & 1) &&
+		    user_handle_page_fault(read_cr2()) == 0)
+			return;
 		if (regs->vector < 32)
 			name = exception_names[regs->vector];
 		printk("user: pid %u terminated by %s at 0x%llx\n",
@@ -123,10 +128,8 @@ void do_interrupt(struct pt_regs *regs)
 		return;
 	}
 
-	if (regs->vector == 0x40) {
-		extern void xhci_irq(void);
-
-		xhci_irq();
+	if (regs->vector >= 0x40 && regs->vector < 0x50) {
+		lapic_dispatch(regs->vector);
 		task_deliver_signal(regs);
 		return;
 	}

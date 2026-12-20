@@ -6,6 +6,108 @@
 #include <kernel/string.h>
 #include <kernel/types.h>
 
+
+#define PAGE_CACHE_PAGES 256U
+
+struct page_cache_entry {
+	const struct inode_ops *ops;
+	u64 ino;
+	u64 index;
+	u32 length;
+	u8 valid;
+	u8 data[4096];
+};
+
+static struct page_cache_entry *page_cache;
+
+static int page_cache_slot(const struct inode *inode, u64 index)
+{
+	u64 hash = (u64)(uintptr_t)inode->ops + inode->ino;
+
+	hash ^= index * 0x9e3779b97f4a7c15ULL;
+	hash ^= hash >> 32;
+	return (int)(hash % PAGE_CACHE_PAGES);
+}
+
+static void page_cache_invalidate(struct inode *inode)
+{
+	u32 i;
+
+	if (!page_cache || !inode || !inode->ops)
+		return;
+	for (i = 0; i < PAGE_CACHE_PAGES; i++) {
+		struct page_cache_entry *entry = &page_cache[i];
+
+		if (entry->valid && entry->ops == inode->ops &&
+		    entry->ino == inode->ino)
+			entry->valid = 0;
+	}
+}
+
+static ssize_t vfs_read_cached(struct inode *inode, void *buf, size_t count,
+			       u64 pos)
+{
+	u8 *page;
+	u8 *out = buf;
+	size_t done = 0;
+
+	if (!count)
+		return 0;
+	if (!page_cache) {
+		page_cache = kzalloc(sizeof(*page_cache) * PAGE_CACHE_PAGES);
+		if (!page_cache)
+			return inode->ops->read(inode, buf, count, pos);
+	}
+	page = kmalloc(4096);
+	if (!page)
+		return inode->ops->read(inode, buf, count, pos);
+
+	while (done < count) {
+		u64 index = pos >> 12;
+		u32 offset = (u32)(pos & 4095);
+		size_t chunk = 4096 - offset;
+		struct page_cache_entry *entry;
+		int slot;
+		ssize_t got;
+
+		if (chunk > count - done)
+			chunk = count - done;
+		slot = page_cache_slot(inode, index);
+		entry = &page_cache[slot];
+		if (entry->valid && entry->ops == inode->ops &&
+		    entry->ino == inode->ino && entry->index == index) {
+			if (offset >= entry->length)
+				break;
+			if (chunk > entry->length - offset)
+				chunk = entry->length - offset;
+			memcpy(out + done, entry->data + offset, chunk);
+			done += chunk;
+			pos += chunk;
+			continue;
+		}
+		got = inode->ops->read(inode, page, 4096, index << 12);
+		if (got < 0) {
+			kfree(page);
+			return done ? (ssize_t)done : got;
+		}
+		entry->ops = inode->ops;
+		entry->ino = inode->ino;
+		entry->index = index;
+		entry->length = (u32)got;
+		entry->valid = 1;
+		memcpy(entry->data, page, 4096);
+		if (!got || offset >= (u32)got)
+			break;
+		if (chunk > (size_t)got - offset)
+			chunk = (size_t)got - offset;
+		memcpy(out + done, page + offset, chunk);
+		done += chunk;
+		pos += chunk;
+	}
+	kfree(page);
+	return (ssize_t)done;
+}
+
 static struct inode *dir_lookup(struct inode *dir, const char *name)
 {
 	if (!dir)
@@ -242,8 +344,10 @@ static int vfs_remove(struct inode *cwd, const char *path, int want_dir)
 	if (sticky_denied(parent, target))
 		return -EPERM;
 
-	if (parent->ops)
+	if (parent->ops) {
+		page_cache_invalidate(target);
 		return parent->ops->unlink(parent, name);
+	}
 	return ramfs_unlink(parent, name);
 }
 
@@ -400,7 +504,7 @@ ssize_t vfs_read(struct inode *inode, void *buf, size_t count, u64 pos)
 		return -EACCES;
 
 	if (inode->ops && inode->ops->read)
-		return inode->ops->read(inode, buf, count, pos);
+		return vfs_read_cached(inode, buf, count, pos);
 
 	return ramfs_read(inode, buf, count, pos);
 }
@@ -413,9 +517,14 @@ ssize_t vfs_write(struct inode *inode, const void *buf, size_t count, u64 pos)
 		return -EACCES;
 
 	if (inode->ops) {
-		if (inode->ops->write)
-			return inode->ops->write(inode, buf, count, pos);
-		return -ENOSYS;
+		ssize_t ret;
+
+		if (!inode->ops->write)
+			return -ENOSYS;
+		page_cache_invalidate(inode);
+		ret = inode->ops->write(inode, buf, count, pos);
+		page_cache_invalidate(inode);
+		return ret;
 	}
 
 	return ramfs_write(inode, buf, count, pos);

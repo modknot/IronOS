@@ -94,13 +94,31 @@ isr80:
 
 	jmp isr_common
 
-/* MSI vector used by the xHCI controller (vector 64). */
-	.globl irq64
-irq64:
+.macro APIC_IRQ num, vector
+	.globl irq\num
+irq\num:
 	cli
 	pushq $0
-	pushq $64
+	pushq $\vector
 	jmp isr_common
+.endm
+
+APIC_IRQ 64, 64
+APIC_IRQ 65, 65
+APIC_IRQ 66, 66
+APIC_IRQ 67, 67
+APIC_IRQ 68, 68
+APIC_IRQ 69, 69
+APIC_IRQ 70, 70
+APIC_IRQ 71, 71
+APIC_IRQ 72, 72
+APIC_IRQ 73, 73
+APIC_IRQ 74, 74
+APIC_IRQ 75, 75
+APIC_IRQ 76, 76
+APIC_IRQ 77, 77
+APIC_IRQ 78, 78
+APIC_IRQ 79, 79
 
 	.globl isr_common
 isr_common:
@@ -195,6 +213,11 @@ isr_stub_table:
 irq_stub_table:
 	.quad irq0, irq1, irq2, irq3, irq4, irq5, irq6, irq7
 	.quad irq8, irq9, irq10, irq11, irq12, irq13, irq14, irq15
+
+	.globl apic_stub_table
+apic_stub_table:
+	.quad irq64, irq65, irq66, irq67, irq68, irq69, irq70, irq71
+	.quad irq72, irq73, irq74, irq75, irq76, irq77, irq78, irq79
 
 /*
  * Enter ring 3 from a freshly created task. No kernel context is saved:

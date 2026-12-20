@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
  * MSI-X instead of polling: one vector (0x40) to the local APIC, handler
- * clears IMAN.PCD and drains the event ring. The PIT still comes in over
- * the legacy PIC, so LINT0 stays in ExtINT mode. Enabling the APIC adds
- * MSI delivery; it replaces nothing.
+ * clears IMAN.IP and drains the event ring. The shared LAPIC module keeps
+ * LINT0 in ExtINT mode for the legacy PIC.
  */
 
 #include <asm/io.h>
 #include <kernel/printk.h>
+#include <kernel/lapic.h>
 #include <kernel/types.h>
 #include "xhci.h"
 
@@ -16,12 +16,7 @@
 #define PCI_CAP_PTR     0x34
 #define PCI_CAP_MSIX    0x11
 
-#define LAPIC_PHYS 0xfee00000UL
-#define LAPIC_SVR  0xf0
-#define LAPIC_TPR  0x80
-#define LAPIC_LVT0 0x350
-#define LAPIC_LVT1 0x360
-
+#define LAPIC_PHYS LAPIC_APIC_BASE
 #define XHCI_MSI_VECTOR 0x40
 
 #define IMAN_IP (1u << 0)
@@ -33,8 +28,6 @@ struct msix_entry {
 	u32 data;
 	u32 control;
 };
-
-static volatile u32 *lapic = (volatile u32 *)(uintptr_t)LAPIC_PHYS;
 
 static u32 pci_read32(u8 bus, u8 dev, u8 func, u8 off)
 {
@@ -54,33 +47,7 @@ static void pci_write32(u8 bus, u8 dev, u8 func, u8 off, u32 val)
 	outl(val, PCI_CONFIG_DATA);
 }
 
-static u64 rdmsr(u32 msr)
-{
-	u32 lo, hi;
-
-	__asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
-
-	return ((u64)hi << 32) | lo;
-}
-
-static void wrmsr(u32 msr, u64 val)
-{
-	u32 lo = (u32)val;
-	u32 hi = (u32)(val >> 32);
-
-	__asm__ volatile("wrmsr" : : "a"(lo), "d"(hi), "c"(msr));
-}
-
-static void apic_enable(void)
-{
-	/* APIC base 0xfee00000, global enable bit 11. */
-	wrmsr(0x1b, 0xfee00000UL | (1u << 11));
-
-	lapic[LAPIC_SVR / 4] = 0x1ff;	/* APIC enable, spurious vector 0xff */
-	lapic[LAPIC_TPR / 4] = 0;	/* accept all priorities */
-	lapic[LAPIC_LVT0 / 4] = 0x700;	/* ExtINT, unmasked: keep the PIC */
-	lapic[LAPIC_LVT1 / 4] = 0x400;	/* NMI */
-}
+void xhci_irq(void);
 
 void xhci_irq_setup(void)
 {
@@ -95,7 +62,8 @@ void xhci_irq_setup(void)
 	if (!mmio || !rt_base)
 		return;
 
-	apic_enable();
+	lapic_init();
+	lapic_register_vector(XHCI_MSI_VECTOR, xhci_irq);
 
 	cap = (u8)(pci_read32(xhci_bus, xhci_dev, xhci_func, PCI_CAP_PTR) & 0xfc);
 	while (cap && guard++ < 48) {
@@ -133,9 +101,10 @@ void xhci_irq_setup(void)
 	/* Controller-wide interrupt enable in USBCMD. */
 	mmio_write(op_base + 0x00, mmio_read(op_base + 0x00) | (1u << 2));
 
-	/* Enable MSI-X, clear the function mask. */
+	/* Enable MSI-X, clear the function mask (message control is upper 16). */
 	pci_write32(xhci_bus, xhci_dev, xhci_func, cap,
-		    (ctrl & ~(1u << 14)) | (1u << 15));
+		    (ctrl & 0xffff) |
+		    ((((ctrl >> 16) & ~(1u << 14)) | (1u << 15)) << 16));
 
 	printk("xhci: MSI-X enabled (%u vectors, table at 0x%x, vector 0x%x)\n",
 	       (unsigned int)nvec, (unsigned int)(tbl & ~7UL),

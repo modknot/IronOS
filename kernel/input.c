@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <kernel/input.h>
 #include <kernel/keyboard.h>
+#include <kernel/sched.h>
 #include <kernel/string.h>
 
 #define INPUT_MOUSE_QUEUE 128
@@ -32,6 +33,7 @@ void input_mouse_push(s8 dx, s8 dy, u8 buttons)
 	ev->c = buttons;
 	mouse_head = (mouse_head + 1) % INPUT_MOUSE_QUEUE;
 	mouse_count++;
+	sched_wake_input();
 }
 
 int input_desktop_claimed(void)

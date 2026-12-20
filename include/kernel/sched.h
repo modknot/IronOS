@@ -44,6 +44,8 @@ struct task {
 	u32 parent_pid;
 	u32 exit_code;
 	u64 sleep_until;	/* jiffies deadline when sleeping */
+	s32 nice;		/* -20..19, default 0 */
+	u64 vruntime;		/* weighted virtual runtime */
 	u64 kernel_rsp;		/* saved kernel stack pointer */
 	u64 stack_base;		/* allocated stack base, 0 for the boot task */
 	u64 kstack_top;		/* TSS.rsp0 while this task runs in ring 3 */
@@ -60,7 +62,10 @@ struct task {
 	char name[TASK_NAME_LEN];
 	struct security_cred cred;
 	struct task *next;	/* ready queue link */
+	struct task *sleep_next;	/* sorted sleep queue link */
 	struct task *all_next;	/* global task list link */
+	u8 sleep_queued;
+	u8 wait_input;		/* blocked in SYS_INPUT_WAIT */
 	int stack_slot;		/* static kernel stack pool slot, -1 for the boot task */
 	char *io_buf;		/* per-task syscall I/O buffer */
 	struct inode *out_inode;	/* redirected SYS_WRITE target, NULL for console */
@@ -87,6 +92,9 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 void schedule(void);
 void task_yield(void);
 void task_sleep_ms(u32 ms);
+void task_wait_input(u64 deadline);
+void sched_wake_input(void);
+int task_set_nice(u32 pid, int nice);
 void task_exit(void);
 void task_exit_code(u32 code);
 long task_wait_child(u32 pid, u32 *code);

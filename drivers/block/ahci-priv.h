@@ -14,6 +14,8 @@
 #define ATA_FLUSH_CACHE_EXT	0xea
 #define ATA_IDENTIFY		0xec
 
+#define AHCI_SLOTS		32
+
 #define HBA_CAP		0x00
 #define HBA_GHC		0x04
 #define HBA_PI		0x0c
@@ -41,7 +43,11 @@ extern u32 port_num;
 extern u32 port_base;
 extern u8 clb[1024];
 extern u8 fis[256];
-extern u8 ct[1024];
+extern u8 ahci_cts[AHCI_SLOTS][1024];
+extern u8 ahci_pci_bus;
+extern u8 ahci_pci_dev;
+extern u8 ahci_pci_func;
+extern volatile u32 ahci_irq_count;
 extern u8 idbuf[512];
 
 u32 r32(u32 off);
@@ -53,5 +59,7 @@ u64 find_ahci(u8 *bus_out, u8 *dev_out, u8 *func_out);
 int wait_idle(u32 bit, int set);
 int ahci_command(u64 lba, u32 count, void *buf, int is_write);
 int ahci_flush(void);
+
+void ahci_irq_setup(void);
 
 #endif /* _IRONOS_AHCI_PRIV_H */

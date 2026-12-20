@@ -326,8 +326,22 @@ pub unsafe extern "C" fn kernel_map_mmio(phys: u64, size: u64) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn rust_vmm_create() -> u64 {
     let page = rust_alloc_pages(1);
-    if page != 0 {
-        zero_page(page);
+    if page == 0 {
+        return 0;
+    }
+    zero_page(page);
+    // Share the supervisor-only kernel direct map (PML4[0]) and high MMIO
+    // windows with every user address space.  User mappings live in PML4
+    // slots 1..127, so the two ranges never overlap.
+    let kernel = core::ptr::addr_of!(KERNEL_PML4.0) as *const u64;
+    let root = entry(page, 0);
+    let mut i = 0u64;
+    while i < 512 {
+        let slot = *kernel.add(i as usize);
+        if slot & PRESENT != 0 && (i == 0 || (128..256).contains(&i)) {
+            *root.add(i as usize) = slot;
+        }
+        i += 1;
     }
     page
 }
@@ -346,6 +360,9 @@ pub unsafe extern "C" fn rust_vmm_map(space: u64, virt: u64, phys: u64, flags: u
     let _guard = VMM_LOCK.lock();
     let user = flags as u64 & USER != 0;
     let i4 = (virt >> 39) & 0x1ff;
+    if i4 == 0 || (128..256).contains(&i4) {
+        return -1;
+    }
     let i3 = (virt >> 30) & 0x1ff;
     let i2 = (virt >> 21) & 0x1ff;
     let i1 = (virt >> 12) & 0x1ff;
@@ -386,6 +403,9 @@ pub unsafe extern "C" fn rust_vmm_map_2m(space: u64, virt: u64, phys: u64, flags
     let _guard = VMM_LOCK.lock();
     let user = flags as u64 & USER != 0;
     let i4 = (virt >> 39) & 0x1ff;
+    if i4 == 0 || (128..256).contains(&i4) {
+        return -1;
+    }
     let i3 = (virt >> 30) & 0x1ff;
     let i2 = (virt >> 21) & 0x1ff;
 
@@ -416,6 +436,9 @@ pub unsafe extern "C" fn rust_vmm_protect(space: u64, virt: u64, flags: u32) -> 
 
     let _guard = VMM_LOCK.lock();
     let i4 = (virt >> 39) & 0x1ff;
+    if i4 == 0 || (128..256).contains(&i4) {
+        return -1;
+    }
     let i3 = (virt >> 30) & 0x1ff;
     let i2 = (virt >> 21) & 0x1ff;
     let i1 = (virt >> 12) & 0x1ff;
@@ -452,6 +475,9 @@ pub unsafe extern "C" fn rust_vmm_unmap(space: u64, virt: u64) -> i32 {
 
     let _guard = VMM_LOCK.lock();
     let i4 = (virt >> 39) & 0x1ff;
+    if i4 == 0 || (128..256).contains(&i4) {
+        return -1;
+    }
     let i3 = (virt >> 30) & 0x1ff;
     let i2 = (virt >> 21) & 0x1ff;
     let i1 = (virt >> 12) & 0x1ff;
@@ -495,6 +521,40 @@ pub unsafe extern "C" fn rust_vmm_unmap(space: u64, virt: u64) -> i32 {
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn rust_vmm_user_writable(space: u64, virt: u64) -> i32 {
+    if !valid_root(space) || !is_canonical(virt) {
+        return 0;
+    }
+    let _guard = VMM_LOCK.lock();
+    let i4 = (virt >> 39) & 0x1ff;
+    let i3 = (virt >> 30) & 0x1ff;
+    let i2 = (virt >> 21) & 0x1ff;
+    let i1 = (virt >> 12) & 0x1ff;
+    let e4 = *entry(space, i4);
+    if e4 & PRESENT == 0 || e4 & LARGE != 0 || e4 & USER == 0 {
+        return 0;
+    }
+    let e3 = *entry(e4 & PAGE_MASK, i3);
+    if e3 & PRESENT == 0 || e3 & LARGE != 0 || e3 & USER == 0 {
+        return 0;
+    }
+    let e2 = *entry(e3 & PAGE_MASK, i2);
+    if e2 & PRESENT == 0 || e2 & LARGE != 0 || e2 & USER == 0 {
+        return 0;
+    }
+    let leaf = *entry(e2 & PAGE_MASK, i1);
+    if leaf & PRESENT == 0 || leaf & USER == 0 || leaf & WRITE == 0 {
+        return 0;
+    }
+    1
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_vmm_invlpg(virt: u64) {
+    core::arch::asm!("invlpg [{}]", in(reg) virt, options(nostack, preserves_flags));
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn rust_vmm_translate(space: u64, virt: u64) -> u64 {
     if !valid_root(space) {
         return 0;
@@ -523,7 +583,7 @@ pub unsafe extern "C" fn rust_vmm_destroy(space: u64) {
     while i4 < 512 {
         let root_entry = entry(space, i4);
         let root_value = *root_entry;
-        if root_value & PRESENT == 0 {
+        if root_value & PRESENT == 0 || i4 == 0 || (128..256).contains(&i4) {
             i4 += 1;
             continue;
         }
@@ -574,15 +634,16 @@ pub unsafe extern "C" fn rust_vmm_selftest() -> i32 {
         return -1;
     }
 
-    let virt = 0x4000_0000u64;
+    let virt = 0x80_0000_0000u64;
     let virt2 = virt + 0x1000;
-    let large_virt = 0x8000_0000u64;
+    let large_virt = 0x80_2000_0000u64;
     let result = if rust_vmm_map(space, virt, phys, 3) != 0
         || rust_vmm_map(space, virt2, phys2, 3) != 0
         || rust_vmm_map(space, virt, phys, 3) == 0
         || rust_vmm_map_2m(space, large_virt, 0x20_0000, 3) != 0
         || rust_vmm_map_2m(space, large_virt, 0x20_0000, 3) == 0
-        || rust_vmm_map(space, 0x0000_8000_0000_0000, phys, 3) == 0
+        || rust_vmm_map(space, 0x100000, phys, 3) == 0
+        || rust_vmm_translate(space, 0x123450) != 0x123450
         || rust_vmm_translate(space, virt) != phys
         || rust_vmm_translate(space, virt + 0x345) != phys + 0x345
         || rust_vmm_translate(space, virt2) != phys2

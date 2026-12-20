@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+#include <asm/io.h>
 #include <kernel/errno.h>
 #include <kernel/fs.h>
 #include <kernel/mm.h>
@@ -52,6 +53,7 @@
 #define ELF_PAGE_MAX 32768
 #define ELF_STACK_PAGES USER_STACK_PAGES
 #define ELF_OBJECT_MAX USER_MODULE_MAX
+#define ELF_LAZY_MAX 8
 #define ELF_START_MAX_ARGS 32
 #define ELF_STACK_BYTES (PAGE_SIZE * ELF_STACK_PAGES)
 
@@ -124,16 +126,27 @@ struct image_page {
 	u64 phys;
 };
 
+struct exec_lazy {
+	u64 start;
+	u64 end;
+	u64 file_offset;
+	u64 filesz;
+	struct inode *inode;
+	u32 flags;
+};
+
 struct exec_image {
 	u64 space;
 	u32 page_count;
 	struct image_page *pages;
 	u64 heap_end;
+	u32 lazy_count;
+	struct exec_lazy lazy[ELF_LAZY_MAX];
 };
 
 struct elf_object {
 	char path[PATH_MAX];
-	u8 *file;
+	struct inode *inode;
 	u64 file_size;
 	u64 bias;
 	u64 entry;
@@ -154,6 +167,8 @@ struct elf_object {
 	u64 pltrel;
 	u32 symbol_count;
 };
+
+static int file_read_full(struct inode *inode, void *buf, u64 len, u64 pos);
 
 static void exec_image_release(struct task *task)
 {
@@ -207,6 +222,73 @@ static int image_map_page(struct exec_image *image, u64 virt, u32 flags)
 	return 0;
 }
 
+static int image_fault_page(struct exec_image *image, u64 virt)
+{
+	u64 page = virt & PAGE_MASK;
+	u64 phys;
+	u32 i;
+
+	if (rust_vmm_translate(image->space, page))
+		return 0;
+	for (i = 0; i < image->lazy_count; i++) {
+		struct exec_lazy *seg = &image->lazy[i];
+		u64 rel;
+		u64 chunk;
+
+		if (page < seg->start || page >= seg->end)
+			continue;
+		if (image->page_count >= ELF_PAGE_MAX)
+			return -E2BIG;
+		phys = alloc_pages(1);
+		if (!phys)
+			return -ENOMEM;
+		memset((void *)(uintptr_t)phys, 0, PAGE_SIZE);
+		rel = page - seg->start;
+		chunk = 0;
+		if (rel < seg->filesz) {
+			chunk = seg->filesz - rel;
+			if (chunk > PAGE_SIZE)
+				chunk = PAGE_SIZE;
+			if (file_read_full(seg->inode, (void *)(uintptr_t)phys,
+					   chunk, seg->file_offset + rel) < 0) {
+				free_pages(phys, 1);
+				return -EIO;
+			}
+		}
+		if (rust_vmm_map(image->space, page, phys, seg->flags) < 0) {
+			free_pages(phys, 1);
+			return -ENOMEM;
+		}
+		image->pages[image->page_count].virt = page;
+		image->pages[image->page_count].phys = phys;
+		image->page_count++;
+		return 0;
+	}
+	return -EFAULT;
+}
+
+int user_handle_page_fault(u64 addr)
+{
+	struct task *task = task_current();
+	struct exec_image *image;
+
+	if (!task || task->release != exec_image_release)
+		return -1;
+	image = task->user_data;
+	if (!image || image_fault_page(image, addr) < 0)
+		return -1;
+	{
+		u64 old = read_cr3();
+
+		if (old != image->space)
+			write_cr3(image->space);
+		rust_vmm_invlpg(addr & PAGE_MASK);
+		if (old != image->space)
+			write_cr3(old);
+	}
+	return 0;
+}
+
 static int image_copy_to(struct exec_image *image, u64 virt,
 			 const void *src, u64 len)
 {
@@ -229,7 +311,7 @@ static int image_copy_to(struct exec_image *image, u64 virt,
 	return 0;
 }
 
-static int image_copy_from(const struct exec_image *image, void *dst,
+static int image_copy_from(struct exec_image *image, void *dst,
 			   u64 virt, u64 len)
 {
 	u8 *output = dst;
@@ -239,6 +321,8 @@ static int image_copy_from(const struct exec_image *image, void *dst,
 		u64 offset = virt & (PAGE_SIZE - 1);
 		u64 count = PAGE_SIZE - offset;
 
+		if (!phys && image_fault_page(image, virt) == 0)
+			phys = rust_vmm_translate(image->space, virt);
 		if (!phys)
 			return -EFAULT;
 		if (count > len)
@@ -252,12 +336,12 @@ static int image_copy_from(const struct exec_image *image, void *dst,
 	return 0;
 }
 
-static int image_read_u32(const struct exec_image *image, u64 virt, u32 *out)
+static int image_read_u32(struct exec_image *image, u64 virt, u32 *out)
 {
 	return image_copy_from(image, out, virt, sizeof(*out));
 }
 
-static int image_string(const struct exec_image *image, u64 virt,
+static int image_string(struct exec_image *image, u64 virt,
 			char *out, size_t size)
 {
 	size_t i;
@@ -274,7 +358,7 @@ static int image_string(const struct exec_image *image, u64 virt,
 	return -ENAMETOOLONG;
 }
 
-static int object_string(const struct exec_image *image,
+static int object_string(struct exec_image *image,
 			 const struct elf_object *object, u32 offset,
 			 char *out, size_t size)
 {
@@ -314,11 +398,9 @@ static int object_has_load_range(const struct elf_object *object,
 }
 
 static int read_file(const char *path, int require_exec,
-		     u8 **buffer, u64 *size)
+		     struct inode **inode_out, u64 *size)
 {
 	struct inode *inode = vfs_lookup_path(path, ramfs_root());
-	u64 pos = 0;
-	u8 *data;
 
 	if (!inode || !S_ISREG(inode->mode))
 		return -ENOENT;
@@ -327,25 +409,25 @@ static int read_file(const char *path, int require_exec,
 		return -EACCES;
 	if (!inode->size || inode->size > (u64)(~(size_t)0))
 		return -EFBIG;
-	data = kmalloc((size_t)inode->size);
-	if (!data)
-		return -ENOMEM;
-
-	while (pos < inode->size) {
-		size_t count = (size_t)(inode->size - pos);
-		ssize_t ret;
-
-		if (count > 2048)
-			count = 2048;
-		ret = vfs_read(inode, data + pos, count, pos);
-		if (ret <= 0) {
-			kfree(data);
-			return ret < 0 ? (int)ret : -EIO;
-		}
-		pos += (u64)ret;
-	}
-	*buffer = data;
+	*inode_out = inode;
 	*size = inode->size;
+	return 0;
+}
+
+static int file_read_full(struct inode *inode, void *buf, u64 len, u64 pos)
+{
+	u8 *out = buf;
+
+	while (len) {
+		size_t chunk = len > 65536 ? 65536 : (size_t)len;
+		ssize_t ret = vfs_read(inode, out, chunk, pos);
+
+		if (ret <= 0)
+			return -EIO;
+		out += ret;
+		pos += (u64)ret;
+		len -= (u64)ret;
+	}
 	return 0;
 }
 
@@ -362,7 +444,8 @@ static int map_object(struct exec_image *image, struct elf_object *object,
 
 	if (object->file_size < sizeof(header))
 		return -ENOEXEC;
-	memcpy(&header, object->file, sizeof(header));
+	if (file_read_full(object->inode, &header, sizeof(header), 0) < 0)
+		return -EIO;
 	if (header.ident[0] != 0x7f || header.ident[1] != 'E' ||
 	    header.ident[2] != 'L' || header.ident[3] != 'F' ||
 	    header.ident[4] != ELF_CLASS_64 ||
@@ -383,8 +466,9 @@ static int map_object(struct exec_image *image, struct elf_object *object,
 	for (i = 0; i < object->phnum; i++) {
 		struct elf64_phdr *ph = &object->phdrs[i];
 
-		memcpy(ph, object->file + header.phoff +
-		       (u64)i * header.phentsize, sizeof(*ph));
+		if (file_read_full(object->inode, ph, sizeof(*ph),
+				   header.phoff + (u64)i * header.phentsize) < 0)
+			return -EIO;
 		if (ph->type == ELF_PT_INTERP)
 			return -ENOTSUP;
 		if (ph->type == ELF_PT_DYNAMIC)
@@ -419,12 +503,46 @@ static int map_object(struct exec_image *image, struct elf_object *object,
 		const struct elf64_phdr *ph = &object->phdrs[i];
 		u64 start;
 		u64 end;
+		u64 first;
+		u64 page_offset;
 		u64 page;
+		u64 copied;
+		int lazy = 0;
 
 		if (ph->type != ELF_PT_LOAD || !ph->memsz)
 			continue;
 		start = object->bias + ph->vaddr;
 		end = start + ph->memsz;
+		first = start & PAGE_MASK;
+		page_offset = start & (PAGE_SIZE - 1);
+		if ((ph->flags & (ELF_PF_X | ELF_PF_W)) == ELF_PF_X &&
+		    ph->offset >= page_offset && image->lazy_count < ELF_LAZY_MAX) {
+			u32 l;
+
+			lazy = 1;
+			for (page = first; page < end; page += PAGE_SIZE) {
+				if (image_page_index(image, page) >= 0) {
+					lazy = 0;
+					break;
+				}
+			}
+			for (l = 0; l < image->lazy_count && lazy; l++) {
+				if (first < image->lazy[l].end &&
+				    end > image->lazy[l].start)
+					lazy = 0;
+			}
+		}
+		if (lazy) {
+			struct exec_lazy *seg = &image->lazy[image->lazy_count++];
+
+			seg->start = first;
+			seg->end = end;
+			seg->file_offset = ph->offset - page_offset;
+			seg->filesz = ph->filesz + page_offset;
+			seg->inode = object->inode;
+			seg->flags = VMM_USER | VMM_EXEC;
+			continue;
+		}
 		for (page = start & PAGE_MASK; page < end;
 		     page += PAGE_SIZE) {
 			int ret = image_map_page(image, page, VMM_EXEC);
@@ -432,10 +550,23 @@ static int map_object(struct exec_image *image, struct elf_object *object,
 			if (ret < 0)
 				return ret;
 		}
-		if (ph->filesz &&
-		    image_copy_to(image, start, object->file + ph->offset,
-				  ph->filesz) < 0)
-			return -EFAULT;
+		for (copied = 0; copied < ph->filesz;) {
+			u64 virt = start + copied;
+			u64 phys = rust_vmm_translate(image->space,
+						      virt & PAGE_MASK);
+			u64 offset = virt & (PAGE_SIZE - 1);
+			u64 chunk = PAGE_SIZE - offset;
+
+			if (!phys)
+				return -EFAULT;
+			if (chunk > ph->filesz - copied)
+				chunk = ph->filesz - copied;
+			if (file_read_full(object->inode,
+					   (void *)(uintptr_t)(phys + offset),
+					   chunk, ph->offset + copied) < 0)
+				return -EIO;
+			copied += chunk;
+		}
 	}
 	object->entry = object->bias + header.entry;
 	if (header.entry >= USER_MODULE_SPAN ||
@@ -581,7 +712,7 @@ static int load_object(struct exec_image *image, struct elf_object *objects,
 	if (strlen(path) >= sizeof(object->path))
 		return -ENAMETOOLONG;
 	strcpy(object->path, path);
-	ret = read_file(path, require_exec, &object->file, &object->file_size);
+	ret = read_file(path, require_exec, &object->inode, &object->file_size);
 	if (ret < 0)
 		return ret;
 	*object_count = slot + 1;
@@ -811,10 +942,8 @@ static int protect_image(struct exec_image *image,
 
 static void free_objects(struct elf_object *objects, u32 object_count)
 {
-	u32 i;
-
-	for (i = 0; i < object_count; i++)
-		kfree(objects[i].file);
+	(void)objects;
+	(void)object_count;
 }
 
 static int stack_push_string(u8 *data, u64 *offset, const char *text,
@@ -927,13 +1056,6 @@ int user_exec_waited(const char *path, int argc, char **argv, u32 parent_pid)
 		return -ENOMEM;
 	}
 
-	for (u64 addr = 0; addr < 0x40000000ULL; addr += 0x200000ULL) {
-		if (rust_vmm_map_2m(image->space, addr, addr,
-				    VMM_WRITE | VMM_EXEC) < 0) {
-			ret = -ENOMEM;
-			goto fail;
-		}
-	}
 	ret = load_object(image, objects, &object_count, path, 1, &main_index);
 	if (ret < 0)
 		goto fail;

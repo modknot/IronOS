@@ -3,6 +3,7 @@
 #include <asm/irq.h>
 #include <kernel/keyboard.h>
 #include <kernel/printk.h>
+#include <kernel/sched.h>
 #include <kernel/types.h>
 
 #define KBD_DATA_PORT   0x60
@@ -71,6 +72,7 @@ static void keyboard_push(char c)
 
 	kbd_buffer[kbd_head] = c;
 	kbd_head = next;
+	sched_wake_input();
 }
 
 int keyboard_getc(void)

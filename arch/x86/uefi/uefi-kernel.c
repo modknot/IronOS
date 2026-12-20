@@ -22,6 +22,7 @@
 #include <kernel/security.h>
 #include <kernel/smp.h>
 #include <kernel/timer.h>
+#include <kernel/lapic.h>
 #include <kernel/types.h>
 #include <kernel/usb.h>
 #include <kernel/vmm.h>
@@ -59,6 +60,7 @@ void uefi_kernel_main(void)
 	slab_init();
 
 	setup_arch();
+	lapic_init();
 	smp_init();
 	smp_print_info();
 	timer_init();

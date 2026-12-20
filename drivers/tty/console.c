@@ -5,6 +5,7 @@
  */
 
 #include <kernel/console.h>
+#include <kernel/sched.h>
 #include <kernel/uart.h>
 #include <kernel/vga.h>
 
@@ -14,6 +15,7 @@
 static void (*console_fb_putc)(char);
 static void (*console_fb_clear)(void);
 static void (*console_dirty)(void);
+static volatile u32 console_generation;
 static int vga_off;
 
 static char vt_buf[VT_LINES][VT_COLS];
@@ -97,8 +99,15 @@ void console_write(const char *s, size_t len)
 		uart_putc(s[i]);
 	}
 
+	console_generation++;
 	if (console_dirty)
 		console_dirty();
+	sched_wake_input();
+}
+
+u32 console_generation_get(void)
+{
+	return console_generation;
 }
 
 void console_clear(void)
@@ -113,8 +122,10 @@ void console_clear(void)
 	else
 		vga_clear();
 
+	console_generation++;
 	if (console_dirty)
 		console_dirty();
+	sched_wake_input();
 }
 
 static int vt_history(void)

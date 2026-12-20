@@ -46,9 +46,11 @@ struct wal_volume {
 	u64 seq;
 	u64 stamp;
 	u32 count;
+	u32 written;
 	u32 recovered;
 	int ready;
 	int active;
+	u64 logged_lba[WAL_MAX_RECORDS];
 };
 
 int wal_mount(struct wal_volume *wal, u64 journal_lba, u64 data_start);
@@ -58,6 +60,7 @@ int wal_begin(struct wal_volume *wal);
 int wal_commit(struct wal_volume *wal);
 int wal_abort(struct wal_volume *wal);
 int wal_write_sector(struct wal_volume *wal, u64 lba, const void *data);
+int wal_read_sector(struct wal_volume *wal, u64 lba, void *data);
 u32 wal_generation(const struct wal_volume *wal);
 u32 wal_recovered(const struct wal_volume *wal);
 
