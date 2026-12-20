@@ -882,7 +882,8 @@ static int build_user_start(u8 *data, const char *path, int argc,
 	argv_slots[argc] = 0;
 
 	*start = USER_STACK_BASE + header_off;
-	*rsp = USER_STACK_BASE + header_off - 16;
+	/* SysV entry convention: RSP is 8 mod 16 at function entry. */
+	*rsp = USER_STACK_BASE + header_off - 8;
 	return 0;
 }
 
