@@ -58,12 +58,11 @@ the vectors that don't push one, plus one stub per legacy IRQ. They all
 converge on `isr_common`, which saves the GP registers into `struct
 pt_regs`, calls `do_interrupt` and `iretq`s back.
 
-`isr_common` also deals with address spaces. It records the CR3 it
-interrupted, switches to the kernel table for exceptions and IRQs, then
-restores the saved one before `iretq`. The switch is not optional: device
-MMIO lives far above the identity range a user table carries. The syscall
-gate at vector 0x80 is the one exception, because it has to keep the user
-table alive so `write` can read user buffers.
+`isr_common` leaves the active CR3 untouched. Every user table copies the
+supervisor-only kernel direct map from PML4 slot 0 and the high MMIO windows
+from slots 128..255, so exceptions, IRQs and syscalls can run on whichever
+task table is loaded; `schedule()` switches to `next->cr3` for a user task
+and `kernel_cr3_save` for a kernel task.
 
 PIC remap is 0x20..0x2f. PIT at 1 kHz, keyboard IRQ into a 256-byte ring.
 
@@ -308,10 +307,9 @@ Four-argument calls pass the fourth argument in `r10`; userspace uses
 `ironos_syscall4()`. Paths resolve relative to the task cwd and are lexically
 normalised before VFS lookup; `rename` and `rmdir` dispatch through VFS ops and
 work on ramfs, ext2 and FAT32. File handles live in the task struct (sixteen
-slots); file I/O switches to the kernel CR3 around VFS calls and returns
-negative errno values. `spawn` copies the path and up to 16 argv strings into
-kernel memory, switches to the kernel CR3 and starts the program through the
-ELF loader as a waitable child. `redirect` attaches a file inode to the task so
+slots); syscalls run on the caller's table and return negative errno values.
+`spawn` copies the path and up to 16 argv strings into kernel memory and
+starts the program through the ELF loader as a waitable child. `redirect` attaches a file inode to the task so
 later `write` calls append to it instead of the console. The heap lives between
 `USER_STACK_TOP` and `USER_STACK_TOP + 64 pages`; `MEM_ALLOC` and `MMAP` both
 advance the same per-image cursor and map pages on demand. `PIPE` allocates a

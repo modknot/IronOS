@@ -575,15 +575,13 @@ its `/iron/libs` dependencies, maps the 16-page user stack and builds the
 stack and enters ring 3 through `user_enter_task()`, which clears every
 register except `rdi` (the startup block pointer) before `iretq`.
 
-`isr_common` saves the incoming CR3 and switches to the kernel table for
-exceptions and IRQs, because xHCI, AHCI, HDA and network MMIO live above the
-1 GiB identity range of a user table. The syscall gate is exempt and keeps
-the user table so buffers passed by ring 3 can be read. Service calls that
-reach VFS/AHCI, authentication, network, HDA or sysinfo code switch to the
-kernel CR3 around the kernel-side work; network wait loops enable interrupts
-around the kernel call so jiffies advance. `struct task.ctx_cr3` records the
-active CR3 when a task is switched out, so a timer IRQ preempting inside one
-of those kernel service calls restores the right table on resume.
+User page tables share the supervisor-only kernel direct map (PML4 slot 0)
+and the high MMIO windows (slots 128..255), so `isr_common` keeps the active
+CR3 for exceptions, IRQs and syscalls; ring 3 buffers are read directly after
+the range is checked. `schedule()` loads `next->cr3` for a user task and
+`kernel_cr3_save` for a kernel task, which also restores the right user table
+after a timer IRQ preempts a blocking syscall. Network wait loops enable
+interrupts around the kernel call so jiffies advance.
 `SYS_EXIT` marks the task dead and the next `schedule()` reaps it, address
 space included.
 

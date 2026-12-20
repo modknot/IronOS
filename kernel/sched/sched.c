@@ -32,8 +32,6 @@ void user_enter_task(u64 cr3, u64 entry, u64 stack, u64 arg)
 
 extern u64 kernel_cr3_save;
 
-u64 sched_current_cr3;
-
 #define MSR_GS_BASE		0xc0000101u
 #define MSR_KERNEL_GS_BASE	0xc0000102u
 #define AP_IDLE_STACK_SIZE	16384
@@ -73,13 +71,6 @@ static void wrmsr_cpu(u32 msr, u64 value)
 
 static struct task main_task;
 
-static u64 sched_read_cr3(void)
-{
-	u64 cr3;
-
-	__asm__ volatile("mov %%cr3, %0" : "=r"(cr3));
-	return cr3;
-}
 static struct task *all_head;
 static struct task *sleep_head;
 static u64 min_vruntime;
@@ -304,8 +295,6 @@ static struct task *task_alloc(const char *name)
 
 	memset(t, 0, sizeof(*t));
 	t->stack_slot = i;
-	t->ctx_cr3 = kernel_cr3_save ? kernel_cr3_save :
-		     kernel_pagetable_cr3();
 	t->io_buf = task_io_buf[i];
 	stack = (u64)(uintptr_t)task_stack_pool[i];
 
@@ -431,8 +420,6 @@ void sched_init(void)
 	current = &main_task;
 	sched_percpu[0].idle = &main_task;
 	kernel_cr3_save = kernel_pagetable_cr3();
-	main_task.ctx_cr3 = kernel_cr3_save;
-	sched_current_cr3 = 0;
 
 	printk("sched: round-robin scheduler up (%u ms slice)\n",
 	       TASK_SLICE_TICKS);
@@ -461,7 +448,6 @@ void sched_prepare_ap_cpu(u32 cpu)
 	t->cpu = cpu;
 	t->ticks = TASK_SLICE_TICKS;
 	t->stack_slot = -1;
-	t->ctx_cr3 = kernel_cr3_save;
 	t->stack_base = (u64)(uintptr_t)ap_idle_stacks[cpu];
 	t->kstack_top = t->stack_base + AP_IDLE_STACK_SIZE;
 	t->fn = sched_idle_thread;
@@ -637,15 +623,14 @@ void schedule(void)
 
 	next->state = TASK_RUNNING;
 	next->ticks = TASK_SLICE_TICKS;
-	prev->ctx_cr3 = sched_read_cr3();
 	sc->cur = next;
 	if (next->flags & TASK_FLAG_USER) {
-		sched_current_cr3 = next->cr3;
 		tss_set_rsp0(next->kstack_top);
+		write_cr3(next->cr3);
+	} else {
+		write_cr3(kernel_cr3_save);
 	}
 	sc->resched = 0;
-	if (next->ctx_cr3)
-		write_cr3(next->ctx_cr3);
 
 	spin_unlock(&sched_lock);
 	switch_to(&prev->kernel_rsp, next->kernel_rsp);

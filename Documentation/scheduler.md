@@ -95,10 +95,9 @@ keyboard input were.
 task and `kernel_cr3_save` for a kernel task; a stale CR3 faults at
 `0x8000000000` after a timer preemption or sleep wake.
 
-**Framebuffer writes from user CR3.** The user table does not map the GOP
-framebuffer. `SYS_WRITE` copies the user buffer into the current task's
-`io_buf`, switches to `kernel_cr3_save`, calls `printk()`, then restores the
-user CR3.
+**Shared kernel mappings in user tables.** `rust_vmm_create()` copies the
+kernel PML4 slots 0 and 128..255 into every user table. Interrupts and
+syscalls therefore keep the active CR3; only a context switch changes it.
 
 **PIT EOI before schedule.** IRQ0 sends EOI before the handler because
 `timer_interrupt()` may switch away and never return.

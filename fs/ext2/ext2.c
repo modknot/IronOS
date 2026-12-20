@@ -99,8 +99,12 @@ int ext2_write_bytes(struct ext2_volume *vol, u64 offset,
 
 		if (chunk > length)
 			chunk = length;
-		if (block_read(lba, 1, sector) < 0)
+		if (wal_ready(&vol->wal)) {
+			if (wal_read_sector(&vol->wal, lba, sector) < 0)
+				return -EIO;
+		} else if (block_read(lba, 1, sector) < 0) {
 			return -EIO;
+		}
 		memcpy(sector + in_sector, in, chunk);
 		if ((wal_ready(&vol->wal) ?
 		     wal_write_sector(&vol->wal, lba, sector) :

@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+#include <ironos/syscall.h>
 #include <kernel/errno.h>
 #include <kernel/fs.h>
 #include <kernel/mexi.h>
@@ -424,6 +425,7 @@ void cmd_run(int argc, char **argv)
 				       argv[1], ret);
 			return;
 		}
+		ironos_tty_set_fg(0);
 		shell_job_prepare();
 		ret = user_exec_waited(path, argc - 1, argv + 1, parent);
 		if (ret < 0) {

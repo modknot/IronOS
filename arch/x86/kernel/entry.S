@@ -128,26 +128,10 @@ isr_common:
 	swapgs
 1:
 	/*
-	 * Interrupts may arrive while the user page table is active. The
-	 * kernel needs its own address space then: MMIO (xHCI, AHCI) lives
-	 * far above the identity mapped range of the user table. The syscall
-	 * gate keeps the user table so write() can read the buffer.
+	 * Every address space shares the supervisor kernel mappings, so
+	 * interrupts and syscalls run on the active CR3; schedule() loads
+	 * the incoming task's page table when it switches context.
 	 */
-	cmpl $0x80, (%rsp)
-	je 7f
-	pushq %rax
-	pushq %rdx
-	movq %cr3, %rax
-	movq kernel_cr3_save(%rip), %rdx
-	testq %rdx, %rdx
-	je 8f
-	cmpq %rdx, %rax
-	je 8f
-	movq %rdx, %cr3
-8:
-	popq %rdx
-	popq %rax
-7:
 	pushq %rax
 	pushq %rbx
 	pushq %rcx
@@ -184,25 +168,6 @@ isr_common:
 	popq %rax
 
  addq $16, %rsp
-	/*
-	 * Pick the page table from the privilege level in the frame, not
-	 * from a global saved during entry: schedule() may have run while
-	 * this frame was on the stack.  Keep the application's RAX across
-	 * the CR3 load; it is no longer on the stack at this point.
-	 */
-	pushq %rax
-	testb $3, 16(%rsp)
-	jz 5f
-	movq sched_current_cr3(%rip), %rax
-	jmp 9f
-5:
-	movq kernel_cr3_save(%rip), %rax
-9:
-	testq %rax, %rax
-	je 6f
-	movq %rax, %cr3
-6:
-	popq %rax
 	testb $3, 8(%rsp)
 	jz 4f
 	swapgs
