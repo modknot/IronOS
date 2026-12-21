@@ -8,10 +8,12 @@
 #include <kernel/display.h>
 #include <kernel/input.h>
 #include <kernel/initramfs.h>
+#include <kernel/nvme.h>
 #include <kernel/proc.h>
 #include <kernel/tty.h>
 #include <kernel/fat32.h>
 #include <kernel/ext2.h>
+#include <kernel/exfat.h>
 #include <kernel/hda.h>
 #include <kernel/mm.h>
 #include <kernel/net.h>
@@ -73,15 +75,24 @@ void uefi_kernel_main(void)
 	xhci_irq_setup();
 	boot_stage("input");
 	acpi_init();
+	nvme_init();
 	block_init();
 	part_scan();
 	part_print();
 	boot_stage("storage-scan");
 	fat32_mount();
 	fat32_vfs_init();
+	exfat_mount();
 	usb_fat32_mount();
 	ext2_mount_all();
 	persist_log_init();
+	{
+		char crash_buf[256];
+
+		if (persist_crash_read(crash_buf, sizeof(crash_buf)) > 0)
+			printk("persist: previous crash dump found (%s); run 'crash'\n",
+			       crash_buf);
+	}
 	boot_stage("filesystems");
 	printk("persist: boot log append=%d\n",
 	       persist_log_write("kernel boot, wal generation %u recovered %u",
@@ -114,6 +125,9 @@ void uefi_kernel_main(void)
 	input_init();
 	display_init((u64)(uintptr_t)fb_ptr, fb_width, fb_height,
 		      fb_stride, fb_fmt);
+	if (fb2_ptr && fb2_width && fb2_height)
+		display_init_second((u64)(uintptr_t)fb2_ptr, fb2_width,
+				    fb2_height, fb2_stride, fb2_fmt);
 	if (initramfs_seed() < 0)
 		panic("initramfs seed failed");
 	boot_stage("sched-initramfs");
@@ -135,7 +149,25 @@ void uefi_kernel_main(void)
 	       (unsigned long long)boot_elapsed_ms());
 
 	sti();
+	{
+		u64 last_hotplug = 0;
+		u64 last_power = 0;
+
 	for (;;) {
+		u64 now = boot_elapsed_ms();
+
+		if (now - last_hotplug >= 1000) {
+			last_hotplug = now;
+			xhci_hotplug_poll();
+		}
+		if (now - last_power >= 200) {
+			last_power = now;
+			if (acpi_poll_power_button()) {
+				printk("acpi: power button pressed, powering off\n");
+				persist_log_write("acpi power button");
+				(void)acpi_poweroff();
+			}
+		}
 #ifdef IRONOS_CI_ACPI_POWEROFF
 		if (boot_elapsed_ms() > 6000) {
 			printk("ci: requesting ACPI poweroff\n");
@@ -145,5 +177,6 @@ void uefi_kernel_main(void)
 #endif
 		tty_poll_idle();
 		__asm__ volatile("hlt");
+	}
 	}
 }

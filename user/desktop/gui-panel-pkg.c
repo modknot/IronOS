@@ -104,7 +104,23 @@ static void pkg_do_install(void)
 	else
 		snprintf(pkg_msg, sizeof(pkg_msg), "installed %s",
 			 pkg_files[pkg_sel]);
+	gui_notify("Packages", pkg_msg);
 	pkg_reload();
+}
+
+void gui_pkg_scroll(int delta)
+{
+	if (pkg_file_count <= 0)
+		return;
+	if (pkg_sel < 0)
+		pkg_sel = 0;
+	else
+		pkg_sel -= delta;
+	if (pkg_sel < 0)
+		pkg_sel = 0;
+	if (pkg_sel >= pkg_file_count)
+		pkg_sel = pkg_file_count - 1;
+	gui_mark_dirty();
 }
 
 int gui_pkg_click(int x, int y)

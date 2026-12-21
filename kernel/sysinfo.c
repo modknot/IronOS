@@ -13,6 +13,7 @@
 #include <kernel/mm.h>
 #include <kernel/net.h>
 #include <kernel/ntfs.h>
+#include <kernel/nvme.h>
 #include <kernel/persist.h>
 #include <kernel/rtc.h>
 #include <kernel/sysinfo.h>
@@ -145,11 +146,13 @@ int sysinfo_text(u64 op, const char *arg, char *buf, size_t size)
 	case IRONOS_SYSINFO_TXT_HW:
 		return snprintf(buf, size,
 				"hw: memory %llu MiB total, %llu KiB free\n"
-				"hw: block %llu sectors, fat32 %s, ext2 wal %s, ntfs %d\n"
+				"hw: block %llu sectors, nvme %s (%llu sectors), fat32 %s, ext2 wal %s, ntfs %d\n"
 				"hw: usb keyboard %s, usb mouse %s, hda %s, net %s%s%s%s\n",
 				(unsigned long long)(total_memory_bytes() >> 20),
 				(unsigned long long)(free_memory_bytes() >> 10),
 				(unsigned long long)block_sectors(),
+				nvme_ready() ? "ready" : "absent",
+				(unsigned long long)nvme_sectors(),
 				fat32_ready() ? "mounted" : "absent",
 				ext2_wal_ready() ? "ready" : "absent",
 				ntfs_mount_count(),
@@ -201,6 +204,14 @@ int sysinfo_text(u64 op, const char *arg, char *buf, size_t size)
 	case IRONOS_SYSINFO_TXT_HDA:
 		hda_print();
 		return 0;
+	case IRONOS_SYSINFO_TXT_CRASH:
+		n = persist_crash_read(buf, (u32)size);
+		if (n < 0)
+			return snprintf(buf, size, "crash: no crash dump\n");
+		return n;
+	case IRONOS_SYSINFO_TXT_CRASH_CLEAR:
+		(void)persist_crash_clear();
+		return snprintf(buf, size, "crash: cleared\n");
 	case IRONOS_SYSINFO_TXT_PDATA:
 		n = persist_user_read(buf, (u32)size - 1);
 		if (n < 0)

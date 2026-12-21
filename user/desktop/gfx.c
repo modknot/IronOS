@@ -14,7 +14,14 @@
 #include <ironos/io/font8x16.h>
 
 static u32 *front;
+static u32 *front2;
 static u32 *volatile back;
+static u32 mon1_w;
+static u32 mon1_h;
+static u32 mon1_stride;
+static u32 mon2_w;
+static u32 mon2_h;
+static u32 mon2_stride;
 static u32 fb_w;
 static u32 fb_h;
 static u32 fb_stride;
@@ -57,6 +64,9 @@ int gfx_init(u64 fb_base, u32 width, u32 height, u32 stride, u32 format)
 		return -1;
 	out_w = width;
 	out_h = height;
+	mon1_w = width;
+	mon1_h = height;
+	mon1_stride = stride ? stride : width;
 	fb_stride = stride ? stride : width;
 	fb_fmt = format;
 	ui_scale = 100;
@@ -101,6 +111,46 @@ int gfx_init(u64 fb_base, u32 width, u32 height, u32 stride, u32 format)
 		     "abcdefghijklmnopqrstuvwxyz{|}~");
 
 	return 0;
+}
+
+void gfx_init_second(void *fb2, u32 w2, u32 h2, u32 stride2, u32 format2,
+		     int virtual_extend)
+{
+	u32 new_w;
+	u32 new_h;
+	u64 bytes;
+	u32 pages;
+	u64 back_phys;
+
+	(void)format2;
+	if (!fb2 || !w2 || !h2 || mon2_w)
+		return;
+	front2 = (u32 *)fb2;
+	mon2_w = w2;
+	mon2_h = h2;
+	mon2_stride = stride2 ? stride2 : w2;
+	new_w = virtual_extend ? mon1_w + w2 : mon1_w;
+	new_h = h2 > mon1_h ? h2 : mon1_h;
+	bytes = (u64)new_w * new_h * 4;
+	pages = (u32)((bytes + IO_PAGE_SIZE - 1) >> IO_PAGE_SHIFT);
+	back_phys = io_pages_alloc(pages);
+	if (!back_phys) {
+		front2 = 0;
+		mon2_w = 0;
+		mon2_h = 0;
+		return;
+	}
+	back = (u32 *)(uintptr_t)back_phys;
+	fb_w = new_w;
+	fb_h = new_h;
+	out_w = fb_w;
+	out_h = fb_h;
+	clip_x0 = 0;
+	clip_y0 = 0;
+	clip_x1 = (int)fb_w;
+	clip_y1 = (int)fb_h;
+	io_print("gfx: second display %ux%u, desktop %ux%u\n", w2, h2,
+	       fb_w, fb_h);
 }
 
 int gfx_ui_scale(void)
@@ -754,27 +804,34 @@ void gfx_blur_area_round(int x, int y, int w, int h, int radius, int corner)
 void gfx_present(void)
 {
 	u32 y;
+	u32 copy_w;
 
 	if (!ready)
 		return;
-
-	if (back == front)
+	if (back == front && !front2)
 		return;
 
-	/*
-	 * The compositor already rendered at the scanout resolution; only a
-	 * row copy is needed.  gfx_width()/height() are device pixels.
-	 */
-	if (out_w == fb_w && fb_stride == fb_w) {
-		memcpy(front, back, (u64)out_h * (u64)fb_w * sizeof(u32));
-		return;
-	}
-
-	for (y = 0; y < out_h; y++) {
+	copy_w = mon2_w && fb_w > mon1_w ? mon1_w : fb_w;
+	for (y = 0; y < mon1_h && y < out_h; y++) {
 		u64 dst = (u64)y * fb_stride;
 		u64 src = (u64)y * fb_w;
 
-		memcpy(front + dst, back + src, (u64)out_w * sizeof(u32));
+		if (copy_w == mon1_w && fb_stride == mon1_w) {
+			memcpy(front + dst, back + src,
+			       (u64)copy_w * sizeof(u32));
+		} else {
+			memcpy(front + dst, back + src,
+			       (u64)copy_w * sizeof(u32));
+		}
+	}
+	if (front2 && mon2_w) {
+		for (y = 0; y < mon2_h && y < out_h; y++) {
+			u64 dst = (u64)y * mon2_stride;
+			u64 src = (u64)y * fb_w + mon1_w;
+
+			memcpy(front2 + dst, back + src,
+			       (u64)mon2_w * sizeof(u32));
+		}
 	}
 }
 
@@ -786,21 +843,42 @@ void gfx_present_rect(int x, int y, int w, int h)
 	int y1 = y + h;
 	int yy;
 
-	if (!ready || back == front)
+	if (!ready)
+		return;
+	if (back == front && !front2)
 		return;
 	if (x0 < 0)
 		x0 = 0;
 	if (y0 < 0)
 		y0 = 0;
-	if (x1 > (int)out_w)
-		x1 = (int)out_w;
-	if (y1 > (int)out_h)
-		y1 = (int)out_h;
+	if (x1 > (int)fb_w)
+		x1 = (int)fb_w;
+	if (y1 > (int)fb_h)
+		y1 = (int)fb_h;
 	if (x1 <= x0 || y1 <= y0)
 		return;
-	for (yy = y0; yy < y1; yy++) {
-		memcpy(front + (u64)yy * fb_stride + x0,
-		       back + (u64)yy * fb_w + x0,
-		       (u64)(x1 - x0) * sizeof(u32));
+	/* Primary scanout covers [0, mon1_w). */
+	if (x0 < (int)mon1_w) {
+		int px1 = x1 < (int)mon1_w ? x1 : (int)mon1_w;
+		int py1 = y1 < (int)mon1_h ? y1 : (int)mon1_h;
+
+		for (yy = y0; yy < py1; yy++) {
+			memcpy(front + (u64)yy * fb_stride + x0,
+			       back + (u64)yy * fb_w + x0,
+			       (u64)(px1 - x0) * sizeof(u32));
+		}
+	}
+	/* Secondary scanout covers [mon1_w, mon1_w + mon2_w). */
+	if (front2 && mon2_w && x1 > (int)mon1_w) {
+		int sx0 = x0 > (int)mon1_w ? x0 : (int)mon1_w;
+		int sx1 = x1 < (int)mon1_w + (int)mon2_w ? x1 :
+			  (int)mon1_w + (int)mon2_w;
+		int py1 = y1 < (int)mon2_h ? y1 : (int)mon2_h;
+
+		for (yy = y0; yy < py1; yy++) {
+			memcpy(front2 + (u64)yy * mon2_stride + (sx0 - mon1_w),
+			       back + (u64)yy * fb_w + sx0,
+			       (u64)(sx1 - sx0) * sizeof(u32));
+		}
 	}
 }

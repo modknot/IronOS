@@ -349,7 +349,7 @@ static int locate_database(void)
 	original = *cred;
 	cred->uid = 0;
 	cred->gid = 0;
-	cred->caps |= CAP_DAC_OVERRIDE | CAP_MAC_ADMIN;
+	cred->caps |= SECURITY_ROOT_CAPS;
 	mount = vfs_lookup_path("/iron", ramfs_root());
 	if (!mount) {
 		status = -ENODEV;
@@ -460,7 +460,7 @@ static int write_database(void)
 	original = *cred;
 	cred->uid = 0;
 	cred->gid = 0;
-	cred->caps |= CAP_DAC_OVERRIDE | CAP_CHOWN | CAP_MAC_ADMIN;
+	cred->caps |= SECURITY_ROOT_CAPS;
 	inode = vfs_lookup_path(AUTH_PATH, ramfs_root());
 	if (!inode) {
 		if (!vfs_lookup_path("/iron/cfg", ramfs_root())) {
@@ -617,9 +617,7 @@ int auth_login(const char *name, const char *password,
 		credentials->uid = account->uid;
 		credentials->gid = account->gid;
 		if (account->uid == 0) {
-			credentials->caps = CAP_DAC_OVERRIDE | CAP_CHOWN |
-					    CAP_SETUID | CAP_MAC_ADMIN |
-					    CAP_FOWNER;
+			credentials->caps = SECURITY_ROOT_CAPS;
 			strncpy(credentials->domain, "sysadm_t",
 				sizeof(credentials->domain) - 1);
 		} else {

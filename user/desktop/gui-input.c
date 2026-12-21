@@ -148,8 +148,30 @@ int gui_start_tile_at(int x, int y)
 	return -1;
 }
 
-void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
+void gui_mouse_wheel(s8 wheel)
 {
+	struct window *w;
+
+	if (!wheel || gui_is_locked() || gui_start_open)
+		return;
+	w = hit(cursor_x, cursor_y);
+	if (!w)
+		return;
+	top_win = w;
+	if (w->app == APP_FILES)
+		gui_files_scroll(wheel);
+	else if (w->app == APP_EDITOR)
+		gui_editor_scroll(wheel);
+	else if (w->app == APP_VIEWER)
+		gui_viewer_scroll(wheel);
+	else if (w->app == APP_PACKAGES)
+		gui_pkg_scroll(wheel);
+}
+
+void gui_mouse_event(s8 dx, s8 dy, u32 buttons_raw)
+{
+	u8 buttons = (u8)(buttons_raw & 0xff);
+	s8 wheel = (s8)((buttons_raw >> 8) & 0xff);
 	int nx;
 	int ny;
 	int oldx = cursor_x;
@@ -182,9 +204,27 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 	cursor_x = nx;
 	cursor_y = ny;
 
+	if (wheel && !(buttons & 1)) {
+		gui_mouse_wheel(wheel);
+		prev_buttons = buttons;
+		return;
+	}
+
 	if ((buttons & 1) && !(prev_buttons & 1)) {
 		int h = (int)gfx_height();
 
+		if (gui_notify_bell_at(cursor_x, cursor_y)) {
+			gui_notify_toggle();
+			dragging = 0;
+			prev_buttons = buttons;
+			gui_mark_dirty();
+			return;
+		}
+		if (gui_notify_click(cursor_x, cursor_y)) {
+			prev_buttons = buttons;
+			gui_mark_dirty();
+			return;
+		}
 		if (cursor_y >= h - TASKBAR_H) {
 			int app;
 
@@ -281,8 +321,30 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 			}
 		}
 	} else if (!(buttons & 1)) {
+		if (dragging && drag_win) {
+			int sw = (int)gfx_width();
+			int sh = (int)gfx_height() - TASKBAR_H;
+
+			if (cursor_y <= gui_scale_px(6)) {
+				drag_win->x = 0;
+				drag_win->y = 0;
+				drag_win->w = sw;
+				drag_win->h = sh;
+			} else if (cursor_x <= gui_scale_px(4)) {
+				drag_win->x = 0;
+				drag_win->y = 0;
+				drag_win->w = sw / 2;
+				drag_win->h = sh;
+			} else if (cursor_x >= sw - gui_scale_px(5)) {
+				drag_win->x = sw / 2;
+				drag_win->y = 0;
+				drag_win->w = sw - sw / 2;
+				drag_win->h = sh;
+			}
+		}
 		dragging = 0;
 		resizing = 0;
+		drag_win = 0;
 	}
 
 	if (resizing && drag_win) {

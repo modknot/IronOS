@@ -36,6 +36,7 @@ u32 ep1_idx;
 int ep1_busy;
 int keyboard_ready;
 
+static u8 port_was_connected[256];
 u8 xhci_bus;
 u8 xhci_dev;
 u8 xhci_func;
@@ -376,6 +377,7 @@ int xhci_init(void)
 		conn_speed[nconn] = (u8)((sc >> 10) & 0xf);
 		printk("xhci: port %u connected, speed %u\n",
 		       p, conn_speed[nconn]);
+		port_was_connected[p] = 1;
 		nconn++;
 	}
 
@@ -446,4 +448,33 @@ int xhci_init(void)
 		xhci_init_msc(conn_port[i], conn_speed[i]);
 
 	return 0;
+}
+
+void xhci_hotplug_poll(void)
+{
+	u32 p;
+
+	if (!mmio || !max_ports || max_ports > 255)
+		return;
+	for (p = 1; p <= max_ports; p++) {
+		u32 reg = 0x480 + (p - 1) * 0x10;
+		u32 sc = mmio_read(reg);
+		int present = (sc & 1) != 0;
+
+		if (port_was_connected[p] && !present) {
+			port_was_connected[p] = 0;
+			xhci_msc_disconnect(p);
+			continue;
+		}
+		if (!port_was_connected[p] && present) {
+			u8 speed = (u8)((sc >> 10) & 0xf);
+
+			printk("xhci: hotplug port %u speed %u\n", p, speed);
+			if (xhci_init_msc(p, speed) == 0) {
+				port_was_connected[p] = 1;
+				if (usb_fat32_mount() < 0)
+					printk("usb: inserted drive has no FAT32 volume\n");
+			}
+		}
+	}
 }

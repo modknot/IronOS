@@ -25,6 +25,7 @@ struct inode;
 #define VFS_FS_FAT32 2
 #define VFS_FS_NTFS 3
 #define VFS_FS_RAMFS 4
+#define VFS_FS_EXFAT 5
 
 struct vfs_statfs {
 	u64 block_size;

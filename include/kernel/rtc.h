@@ -15,5 +15,6 @@ struct rtc_time {
 
 int rtc_read(struct rtc_time *t);
 int rtc_format(char *buf, size_t len);
+int rtc_set_unix(u64 unix_seconds);
 
 #endif /* _IRONOS_RTC_H */

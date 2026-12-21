@@ -81,8 +81,7 @@ void security_init(void)
 		memset(cred, 0, sizeof(*cred));
 		cred->uid = 0;
 		cred->gid = 0;
-		cred->caps = CAP_DAC_OVERRIDE | CAP_CHOWN | CAP_SETUID |
-				     CAP_MAC_ADMIN | CAP_FOWNER;
+		cred->caps = SECURITY_ROOT_CAPS;
 		strncpy(cred->domain, "sysadm_t", sizeof(cred->domain) - 1);
 		task_current()->umask = 0022;
 	}

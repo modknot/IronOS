@@ -6,6 +6,7 @@
 #include <kernel/string.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
+#include <kernel/errno.h>
 
 #include "firewall.h"
 
@@ -382,12 +383,16 @@ int net_fw_filter_frame(const void *frame, u32 len, int outbound)
 	}
 	pkt.outbound = outbound ? 1 : 0;
 	fw_lock_acquire(&flags);
-	if (pkt.has_l4 && net_fw_conn_lookup(&pkt))
-		pkt.state = NET_FW_STATE_ESTABLISHED;
-	else if (fw_packet_new(&pkt))
-		pkt.state = NET_FW_STATE_NEW;
-	else
+	if (pkt.has_l4 && pkt.proto == NET_FW_PROTO_TCP &&
+	    !net_fw_conn_validate(&pkt)) {
 		pkt.state = NET_FW_STATE_INVALID;
+	} else if (pkt.has_l4 && net_fw_conn_lookup(&pkt)) {
+		pkt.state = NET_FW_STATE_ESTABLISHED;
+	} else if (fw_packet_new(&pkt)) {
+		pkt.state = NET_FW_STATE_NEW;
+	} else {
+		pkt.state = NET_FW_STATE_INVALID;
+	}
 
 	for (i = 0; i < fw_count; i++) {
 		struct net_fw_rule *r = &fw_rules[i];
@@ -401,6 +406,8 @@ int net_fw_filter_frame(const void *frame, u32 len, int outbound)
 			fw_allowed++;
 			if (pkt.state == NET_FW_STATE_NEW && pkt.has_l4)
 				net_fw_conn_create(&pkt);
+			else if (pkt.state == NET_FW_STATE_INVALID)
+				fw_dropped++;
 		} else {
 			fw_dropped++;
 			if (r->log || fw_log_enabled)
@@ -483,4 +490,56 @@ int net_fw_format(char *out, size_t outlen)
 	}
 	fw_lock_release(flags);
 	return (int)used;
+}
+
+int net_fw_export(struct net_fw_rule *rules, int max, u8 *policy_in,
+		  u8 *policy_out, u8 *log)
+{
+	unsigned long flags;
+	int n;
+
+	if (!rules || max < 0)
+		return -EINVAL;
+	fw_lock_acquire(&flags);
+	n = fw_count < max ? fw_count : max;
+	if (n)
+		memcpy(rules, fw_rules, (size_t)n * sizeof(*rules));
+	if (policy_in)
+		*policy_in = fw_policy[0];
+	if (policy_out)
+		*policy_out = fw_policy[1];
+	if (log)
+		*log = fw_log_enabled;
+	fw_lock_release(flags);
+	return n;
+}
+
+int net_fw_import(const struct net_fw_rule *rules, int count, u8 policy_in,
+		  u8 policy_out, u8 log)
+{
+	unsigned long flags;
+	int i;
+
+	if (!rules || count < 0 || count > NET_FW_MAX_RULES ||
+	    policy_in > NET_FW_POLICY_DENY || policy_out > NET_FW_POLICY_DENY)
+		return -EINVAL;
+	for (i = 0; i < count; i++) {
+		const struct net_fw_rule *r = &rules[i];
+
+		if (r->action > NET_FW_DENY || r->direction > NET_FW_DIR_OUT ||
+		    r->state > NET_FW_STATE_INVALID)
+			return -EINVAL;
+	}
+	fw_lock_acquire(&flags);
+	memset(fw_rules, 0, sizeof(fw_rules));
+	fw_count = 0;
+	fw_policy[0] = policy_in;
+	fw_policy[1] = policy_out;
+	fw_log_enabled = log ? 1 : 0;
+	if (count)
+		memcpy(fw_rules, rules, (size_t)count * sizeof(*rules));
+	fw_count = count;
+	net_fw_conn_init();
+	fw_lock_release(flags);
+	return 0;
 }

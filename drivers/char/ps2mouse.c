@@ -15,7 +15,8 @@
 #define IRQ_MOUSE  12
 
 static int ps2_ready;
-static u8 packet[3];
+static u8 packet[4];
+static int packet_size = 3;
 static int packet_index;
 
 static void ps2_mouse_irq(void);
@@ -69,6 +70,42 @@ void ps2_mouse_init(void)
 	outb(config, PS2_DATA);
 
 	ps2_write_aux(0xf6);	/* set defaults */
+	ps2_flush();
+	/* IntelliMouse magic: sample rates 200, 100, 80 then read device id. */
+	ps2_write_aux(0xf3);
+	ps2_write_aux(200);
+	ps2_flush();
+	ps2_write_aux(0xf3);
+	ps2_write_aux(100);
+	ps2_flush();
+	ps2_write_aux(0xf3);
+	ps2_write_aux(80);
+	ps2_flush();
+	ps2_write_aux(0xf2);
+	{
+		int i;
+		int got = 0;
+
+		for (i = 0; i < 100000 && got < 4; i++) {
+			u8 status = inb(PS2_STATUS);
+
+			if (!(status & 0x01))
+				continue;
+			if (!(status & 0x20))
+				continue;
+			{
+				u8 v = inb(PS2_DATA);
+
+				got++;
+				if (v == 0x03) {
+					packet_size = 4;
+					break;
+				}
+				if (v != 0xfa)
+					break;
+			}
+		}
+	}
 	ps2_write_aux(0xf4);	/* enable data reporting */
 	ps2_flush();
 
@@ -84,19 +121,30 @@ static int ps2_byte(u8 data)
 		return 0;
 
 	packet[packet_index++] = data;
-	if (packet_index < 3)
+	if (packet_index < packet_size)
 		return 0;
 
 	packet_index = 0;
 
 	if (packet[0] & 0xc0)
 		return 0;	/* overflow bits */
+	if (packet_size == 4 && !(packet[0] & 0x08))
+		return 0;
 
 	{
 		int dx = (int)packet[1] - ((packet[0] & 0x10) ? 256 : 0);
 		int dy = (int)packet[2] - ((packet[0] & 0x20) ? 256 : 0);
+		s8 wheel = 0;
 
-		input_mouse_push((s8)dx, (s8)(-dy), packet[0] & 0x07);
+		if (packet_size == 4) {
+			u8 w = packet[3] & 0x0f;
+
+			if (w & 8)
+				w = (u8)(w | 0xf0);
+			wheel = (s8)w;
+		}
+		input_mouse_push_wheel((s8)dx, (s8)(-dy), packet[0] & 0x07,
+				       wheel);
 	}
 
 	return 1;

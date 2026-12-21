@@ -31,6 +31,7 @@ static char files_path[IO_PATH_MAX] = "/disk";
 static struct files_entry files_entries[FILES_MAX_ENTRIES];
 static int files_count;
 static int files_sel = -1;
+static int files_top;
 static char files_msg[96];
 
 static const char *btn_labels[FILES_BTN_COUNT] = {
@@ -112,8 +113,24 @@ static void files_rescan(void)
 		io_fs_readdir(files_cwd, files_scan_cb, &ctx);
 	memcpy(files_entries, files_tmp, sizeof(files_tmp));
 	files_count = n;
+	for (int i = 1; i < files_count; i++) {
+		int j = i;
+
+		while (j > 0 &&
+		       (files_entries[j].is_dir > files_entries[j - 1].is_dir ||
+			(files_entries[j].is_dir == files_entries[j - 1].is_dir &&
+			 strcmp(files_entries[j].name, files_entries[j - 1].name) < 0))) {
+			struct files_entry tmp = files_entries[j];
+
+			files_entries[j] = files_entries[j - 1];
+			files_entries[j - 1] = tmp;
+			j--;
+		}
+	}
 	if (files_sel >= files_count)
 		files_sel = files_count - 1;
+	if (files_top > 0 && files_top >= files_count)
+		files_top = files_count > 0 ? files_count - 1 : 0;
 }
 
 static int btn_rect(const struct window *w, int index, int *bx, int *by,
@@ -244,6 +261,7 @@ static void files_do_new(int is_dir)
 		rc = io_fs_create_file(files_cwd, name) ? 0 : -EIO;
 	set_msg(is_dir ? "mkdir" : "create", name, rc);
 	files_rescan();
+	gui_notify("Files", files_msg);
 }
 
 static void files_do_rename(void)
@@ -265,6 +283,7 @@ static void files_do_rename(void)
 	set_msg("rename", name, rc);
 	files_sel = -1;
 	files_rescan();
+	gui_notify("Files", files_msg);
 }
 
 static void files_do_delete(void)
@@ -282,6 +301,33 @@ static void files_do_delete(void)
 	set_msg("delete", files_entries[files_sel].name, rc);
 	files_sel = -1;
 	files_rescan();
+	gui_notify("Files", files_msg);
+}
+
+void gui_files_scroll(int delta)
+{
+	int max_rows = (files_win.h - TITLE_H - gui_scale_px(104)) /
+		       gui_scale_px(22);
+
+	if (max_rows < 1)
+		max_rows = 1;
+	if (files_count <= 0)
+		return;
+	if (files_sel < 0)
+		files_sel = 0;
+	else
+		files_sel -= delta;
+	if (files_sel < 0)
+		files_sel = 0;
+	if (files_sel >= files_count)
+		files_sel = files_count - 1;
+	if (files_sel < files_top)
+		files_top = files_sel;
+	if (files_sel >= files_top + max_rows)
+		files_top = files_sel - max_rows + 1;
+	if (files_top < 0)
+		files_top = 0;
+	gui_mark_dirty();
 }
 
 int gui_files_click(int x, int y)
@@ -313,7 +359,7 @@ int gui_files_click(int x, int y)
 	}
 	list_y = w->y + TITLE_H + gui_scale_px(46);
 	if (y >= list_y) {
-		int row = (y - list_y) / gui_scale_px(22);
+		int row = files_top + (y - list_y) / gui_scale_px(22);
 
 		if (row >= 0 && row < files_count) {
 			files_sel = row;
@@ -372,7 +418,7 @@ void paint_files(const struct window *w)
 	if (files_count == 0)
 		gfx_text_size_transparent(x, y, gui_l("(empty folder)", "（空文件夹）"),
 			      COL_MUTED, FONT_PX_BODY);
-	for (int i = 0; i < files_count && i < max_rows; i++) {
+	for (int i = files_top; i < files_count && i < files_top + max_rows; i++) {
 		char meta[32];
 		int rx = w->x + w->w - gui_scale_px(16);
 

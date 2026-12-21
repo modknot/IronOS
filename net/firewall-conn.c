@@ -10,9 +10,13 @@ struct fw_conn {
 	u8 used;
 	u8 family;
 	u8 proto;
+	u8 tcp_state;
 	u16 sport;
 	u16 dport;
 	u64 last_seen;
+	u32 seq[2];
+	u8 has_seq[2];
+	u8 pad[2];
 	u8 src[16];
 	u8 dst[16];
 };
@@ -96,10 +100,43 @@ int net_fw_conn_lookup(const struct net_fw_packet *pkt)
 
 		if (!c->used)
 			continue;
-		if (!conn_match(c, pkt, 0) && !conn_match(c, pkt, 1))
-			continue;
-		c->last_seen = now;
-		return 1;
+		{
+			int rev = !conn_match(c, pkt, 0);
+			int dir;
+
+			if (!conn_match(c, pkt, 0) && !conn_match(c, pkt, 1))
+				continue;
+			dir = rev;
+			if (c->proto == NET_FW_PROTO_TCP && pkt->tcp_flags) {
+				s32 diff;
+
+				if (pkt->tcp_flags & TCP_RST) {
+					c->last_seen = now;
+					return 1;
+				}
+				if (!c->has_seq[dir]) {
+					c->seq[dir] = pkt->tcp_seq;
+					c->has_seq[dir] = 1;
+				}
+				diff = (s32)(pkt->tcp_seq - c->seq[dir]);
+				if (diff < -65535 || diff > 1048576)
+					return 0;
+				if (diff >= 0) {
+					u32 adv = pkt->payload_len;
+
+					if (pkt->tcp_flags & TCP_SYN)
+						adv++;
+					if (pkt->tcp_flags & TCP_FIN)
+						adv++;
+					c->seq[dir] = pkt->tcp_seq + adv;
+				}
+				if ((pkt->tcp_flags & (TCP_SYN | TCP_ACK)) ==
+				    (TCP_SYN | TCP_ACK) && c->tcp_state == 1)
+					c->tcp_state = 2;
+			}
+			c->last_seen = now;
+			return 1;
+		}
 	}
 	return 0;
 }
@@ -141,6 +178,11 @@ void net_fw_conn_create(const struct net_fw_packet *pkt)
 	slot->last_seen = now;
 	memcpy(slot->src, pkt->src, 16);
 	memcpy(slot->dst, pkt->dst, 16);
+	if (pkt->proto == NET_FW_PROTO_TCP && (pkt->tcp_flags & TCP_SYN)) {
+		slot->tcp_state = 1;
+		slot->seq[0] = pkt->tcp_seq + 1;
+		slot->has_seq[0] = 1;
+	}
 }
 
 int net_fw_conn_get_count(void)
@@ -195,4 +237,28 @@ int net_fw_conn_format(char *out, size_t outlen)
 		shown++;
 	}
 	return (int)used;
+}
+
+int net_fw_conn_validate(const struct net_fw_packet *pkt)
+{
+	int i;
+
+	if (!pkt || pkt->proto != NET_FW_PROTO_TCP)
+		return 1;
+	for (i = 0; i < NET_FW_MAX_CONNS; i++) {
+		struct fw_conn *c = &fw_conns[i];
+		int rev;
+		s32 diff;
+
+		if (!c->used || c->proto != NET_FW_PROTO_TCP)
+			continue;
+		rev = conn_match(c, pkt, 0) ? 0 : 1;
+		if (!conn_match(c, pkt, 0) && !conn_match(c, pkt, 1))
+			continue;
+		if (!c->has_seq[rev])
+			return 1;
+		diff = (s32)(pkt->tcp_seq - c->seq[rev]);
+		return diff >= -65535 && diff <= 1048576;
+	}
+	return 1;
 }

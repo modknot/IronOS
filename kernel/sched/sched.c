@@ -418,8 +418,7 @@ void sched_init(void)
 	main_task.cpu = 0;
 	main_task.cred.uid = 0;
 	main_task.cred.gid = 0;
-	main_task.cred.caps = CAP_DAC_OVERRIDE | CAP_CHOWN | CAP_SETUID |
-			      CAP_MAC_ADMIN | CAP_FOWNER;
+	main_task.cred.caps = SECURITY_ROOT_CAPS;
 	strncpy(main_task.cred.domain, "sysadm_t",
 		sizeof(main_task.cred.domain) - 1);
 	strncpy(main_task.name, "main", TASK_NAME_LEN - 1);
@@ -496,6 +495,7 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 			      u64 code_phys, u64 stack_phys,
 			      void *user_data,
 			      const struct security_cred *cred,
+			      const struct task_stdio *stdio,
 			      void (*release)(struct task *),
 			      const char *name, u32 parent_pid)
 {
@@ -505,6 +505,8 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 		return 0;
 
 	t->flags = TASK_FLAG_USER;
+	if (stdio)
+		t->stdio = *stdio;
 	if (parent_pid != TASK_PARENT_NONE) {
 		t->parent_pid = parent_pid;
 		t->flags |= TASK_FLAG_WAITABLE;

@@ -23,6 +23,7 @@ static u8 view_raw[VIEW_RAW_MAX];
 static int view_w;
 static int view_h;
 static int view_loaded;
+static int view_zoom = 100;
 static char view_msg[96] = "no image";
 static char view_name[80] = "image";
 
@@ -183,6 +184,7 @@ int gui_viewer_open(struct io_node *file)
 		return rc;
 	}
 	view_loaded = 1;
+	view_zoom = 100;
 	snprintf(view_msg, sizeof(view_msg), "%dx%d RGB", view_w, view_h);
 	return 0;
 }
@@ -191,7 +193,23 @@ int gui_viewer_click(int x, int y)
 {
 	(void)x;
 	(void)y;
+	if (view_loaded) {
+		view_zoom = 100;
+		gui_mark_dirty();
+	}
 	return 0;
+}
+
+void gui_viewer_scroll(int delta)
+{
+	if (!view_loaded)
+		return;
+	view_zoom += delta * 25;
+	if (view_zoom < 50)
+		view_zoom = 50;
+	if (view_zoom > 400)
+		view_zoom = 400;
+	gui_mark_dirty();
 }
 
 void paint_viewer(const struct window *w)
@@ -215,13 +233,20 @@ void paint_viewer(const struct window *w)
 		int sx;
 		int sy;
 
+		int ox0, oy0, ox1, oy1;
+
 		if (view_w * dh > view_h * dw)
 			dh = view_h * dw / view_w;
 		else
 			dw = view_w * dh / view_h;
+		dw = dw * view_zoom / 100;
+		dh = dh * view_zoom / 100;
 		sx = x + (area_w - dw) / 2;
 		sy = top + (area_h - dh) / 2;
+		gfx_clip_bounds(&ox0, &oy0, &ox1, &oy1);
+		gfx_set_clip_bounds(x, top, x + area_w, top + area_h);
 		gfx_blit_scaled(sx, sy, dw, dh, view_pixels, view_w, view_h);
+		gfx_set_clip_bounds(ox0, oy0, ox1, oy1);
 	} else {
 		const char *msg = gui_l("No image loaded. Open a BMP/PPM in Files.",
 					"未加载图片。请在文件管理中打开 BMP/PPM。");

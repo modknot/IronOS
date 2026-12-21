@@ -278,10 +278,11 @@ static int shell_tokenize(char *line, char **argv, int max)
 	return argc;
 }
 
-static void run_command(int argc, char **argv)
+void shell_run_argv(int argc, char **argv)
 {
 	if (!argc)
 		return;
+	shell_last_status = 0;
 
 	if (!strcmp(argv[0], "login")) {
 		shell_clear_credentials();
@@ -314,7 +315,7 @@ static void run_command(int argc, char **argv)
 			   !strcmp(argv[1], "sudo")) {
 			io_print("sudo: interactive auth commands are unsupported; use su\n");
 		} else if (io_auth_cred()->uid == 0) {
-			run_command(argc - 1, argv + 1);
+			shell_run_argv(argc - 1, argv + 1);
 		} else {
 			shell_join_args(argc, argv, 1, sudo_command,
 					sizeof(sudo_command));
@@ -352,6 +353,20 @@ static void run_command(int argc, char **argv)
 		}
 	} else if (!strcmp(argv[0], "whoami")) {
 		io_print("%s\n", auth_name[0] ? auth_name : "guest");
+	} else if (!strcmp(argv[0], "test") || !strcmp(argv[0], "[")) {
+		(void)shell_cmd_test(argc, argv);
+	} else if (!strcmp(argv[0], "sh")) {
+		if (argc >= 3 && !strcmp(argv[1], "-c")) {
+			char script[SHELL_LINE_MAX + 1];
+
+			strncpy(script, argv[2], SHELL_LINE_MAX);
+			script[SHELL_LINE_MAX] = '\0';
+			(void)shell_exec_line(script);
+		} else if (argc >= 2) {
+			(void)shell_run_script(argv[1]);
+		} else {
+			io_print("usage: sh [-c command | script]\n");
+		}
 	} else if (!strcmp(argv[0], "help"))
 		cmd_help();
 	else if (!strcmp(argv[0], "uname"))
@@ -444,6 +459,8 @@ static void run_command(int argc, char **argv)
 		cmd_persist();
 	else if (!strcmp(argv[0], "log"))
 			cmd_log();
+	else if (!strcmp(argv[0], "crash"))
+		cmd_crash(argc, argv);
 	else if (!strcmp(argv[0], "pdata"))
 		cmd_pdata(argc, argv);
 	else if (!strcmp(argv[0], "bootinfo"))
@@ -488,6 +505,8 @@ static void run_command(int argc, char **argv)
 		cmd_dns6(argc, argv);
 	else if (!strcmp(argv[0], "fw"))
 		cmd_fw(argc, argv);
+	else if (!strcmp(argv[0], "ntp"))
+		cmd_ntp(argc, argv);
 	else if (!strcmp(argv[0], "slab"))
 		io_slab_print_stats();
 	else if (!strcmp(argv[0], "clear"))
@@ -510,6 +529,11 @@ static void run_command(int argc, char **argv)
 			cmd_poweroff();
 		else
 			io_print("poweroff: requires root\n");
+	} else if (!strcmp(argv[0], "suspend")) {
+		if (io_auth_cred()->uid == 0)
+			cmd_suspend();
+		else
+			io_print("suspend: requires root\n");
 	}
 	else
 		io_print("%s: command not found\n", argv[0]);
@@ -600,8 +624,7 @@ static void shell_process_line(char *line)
 		return;
 	}
 	if (shell_auth_state == SHELL_AUTHENTICATED) {
-		argc = shell_tokenize(line, argv, SHELL_ARG_MAX);
-		run_command(argc, argv);
+		(void)shell_exec_line(line);
 		return;
 	}
 
@@ -677,7 +700,7 @@ static void shell_process_line(char *line)
 			strcpy(auth_name, "root");
 			shell_auth_state = SHELL_AUTHENTICATED;
 			argc = shell_tokenize(sudo_command, argv, SHELL_ARG_MAX);
-			run_command(argc, argv);
+			shell_run_argv(argc, argv);
 			shell_set_credentials(&original);
 			memcpy(auth_name, original_name, sizeof(auth_name));
 			memset(sudo_command, 0, sizeof(sudo_command));
@@ -852,8 +875,16 @@ void shell_run(void)
 
 int ironos_main(int argc, char **argv)
 {
-	(void)argc;
-	(void)argv;
+	if (argc >= 3 && !strcmp(argv[1], "-c")) {
+		shell_init_noninteractive();
+		(void)shell_exec_line(argv[2]);
+		return shell_last_status;
+	}
+	if (argc >= 2 && argv[1][0] != '-') {
+		shell_init_noninteractive();
+		(void)shell_run_script(argv[1]);
+		return shell_last_status;
+	}
 	shell_init();
 	shell_run();
 	return 0;

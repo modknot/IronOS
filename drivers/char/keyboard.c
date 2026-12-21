@@ -55,6 +55,7 @@ static volatile unsigned int kbd_head;
 static volatile unsigned int kbd_tail;
 
 static int shift_down;
+static int ctrl_down;
 static int caps_lock;
 static int num_lock = 1;
 extern int gui_keyboard_filter(char c) __attribute__((weak));
@@ -121,6 +122,8 @@ static void keyboard_interrupt(void)
 		e0_prefix = 0;
 		if (released == SC_LSHIFT || released == SC_RSHIFT)
 			shift_down = 0;
+		if (released == 0x1d)
+			ctrl_down = 0;
 		return;
 	}
 
@@ -137,6 +140,10 @@ static void keyboard_interrupt(void)
 
 	if (scancode == SC_LSHIFT || scancode == SC_RSHIFT) {
 		shift_down = 1;
+		return;
+	}
+	if (scancode == 0x1d) {
+		ctrl_down = 1;
 		return;
 	}
 
@@ -167,7 +174,16 @@ static void keyboard_interrupt(void)
 		c = (char)(c - 'a' + 'A');
 	else if (caps_lock && c >= 'A' && c <= 'Z')
 		c = (char)(c - 'A' + 'a');
-
+	if (ctrl_down) {
+		if (c >= 'a' && c <= 'z')
+			c = (char)(c - 'a' + 1);
+		else if (c >= 'A' && c <= 'Z')
+			c = (char)(c - 'A' + 1);
+		else if (c == ' ')
+			c = 0;
+		else
+			return;
+	}
 	keyboard_push(c);
 }
 

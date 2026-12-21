@@ -128,6 +128,12 @@ typedef EFI_STATUS (__attribute__((ms_abi)) *FN_EXIT_BOOT_SERVICES)(EFI_HANDLE i
 typedef EFI_STATUS (__attribute__((ms_abi)) *FN_HANDLE_PROTOCOL)(EFI_HANDLE handle,
 								GUID *guid,
 								void **iface);
+typedef EFI_STATUS (__attribute__((ms_abi)) *FN_LOCATE_HANDLE_BUFFER)(u32 type,
+								      GUID *guid,
+								      void *key,
+								      u64 *count,
+								      EFI_HANDLE **buf);
+typedef EFI_STATUS (__attribute__((ms_abi)) *FN_FREE_POOL)(void *buf);
 
 typedef struct boot_services {
 	EFI_TABLE_HEADER Hdr;
@@ -273,6 +279,63 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, SYSTEM_TABLE *st)
 		serial_puts(" fb=");
 		serial_hex((u64)fb_ptr);
 		serial_puts("\r\n");
+
+		fb2_ptr = 0;
+		fb2_width = 0;
+		fb2_height = 0;
+		fb2_stride = 0;
+		fb2_fmt = 0;
+		if (bs->LocateHandleBuffer) {
+			FN_LOCATE_HANDLE_BUFFER lhb =
+				(FN_LOCATE_HANDLE_BUFFER)bs->LocateHandleBuffer;
+			FN_FREE_POOL free_pool =
+				(FN_FREE_POOL)bs->FreePool;
+			EFI_HANDLE *handles = 0;
+			u64 hcount = 0;
+
+			if (lhb(2, &gop_guid, 0, &hcount, &handles) == 0 &&
+			    handles && hcount > 0) {
+				u64 hi;
+
+				for (hi = 0; hi < hcount && hi < 16; hi++) {
+					GOP *g2 = 0;
+
+					if (handle_protocol(handles[hi], &gop_guid,
+							    (void **)&g2) != 0)
+						continue;
+					if (!g2 || !g2->Mode || !g2->Mode->Info)
+						continue;
+					if (g2 == gop)
+						continue;
+					{
+						GOP_MODE_INFO *m2 = g2->Mode->Info;
+
+						if (!g2->Mode->FrameBufferBase ||
+						    !m2->HorizontalResolution ||
+						    !m2->VerticalResolution)
+							continue;
+						if ((u64)g2->Mode->FrameBufferBase ==
+						    (u64)(uintptr_t)fb_ptr)
+							continue;
+						fb2_ptr = (u32 *)g2->Mode->FrameBufferBase;
+						fb2_width = m2->HorizontalResolution;
+						fb2_height = m2->VerticalResolution;
+						fb2_stride = m2->PixelsPerScanLine;
+						fb2_fmt = m2->PixelFormat;
+						serial_puts("gop2 res=");
+						serial_hex(fb2_width);
+						serial_puts("x");
+						serial_hex(fb2_height);
+						serial_puts(" fb=");
+						serial_hex((u64)fb2_ptr);
+						serial_puts("\r\n");
+						break;
+					}
+				}
+				if (free_pool)
+					free_pool(handles);
+			}
+		}
 
 		fb_clear(bg_rgb);
 		fb_puts("IronOS " IRONOS_VERSION "\n");

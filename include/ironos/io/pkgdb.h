@@ -42,5 +42,9 @@ int pkgdb_add(struct pkgdb *db, const struct pkgdb_package *package);
 int pkgdb_dependencies_satisfied(const struct pkgdb *db,
 				 const struct pkgdb_package *package);
 int pkgdb_package_used(const struct pkgdb *db, const char *name);
+int pkgdb_version_compare(const char *a, const char *b);
+int pkgdb_version_match(const char *installed, const char *constraint);
+int pkg_rollback_save(const struct pkgdb_package *package);
+int pkg_rollback_restore(const char *name);
 
 #endif /* _IRONOS_PKGDB_H */

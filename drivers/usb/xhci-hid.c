@@ -8,6 +8,7 @@
 #include <kernel/keyboard.h>
 #include <kernel/printk.h>
 #include <kernel/types.h>
+#include <kernel/string.h>
 #include <kernel/usb.h>
 
 #include "xhci.h"
@@ -197,8 +198,10 @@ static void mouse_parse(u8 *r)
 {
 	s8 dx = (s8)r[1];
 	s8 dy = (s8)r[2];
+	s8 wheel = (s8)r[3];
 
-	input_mouse_push(dx, dy, r[0]);
+	input_mouse_push_wheel(dx, dy, r[0], wheel);
+	memset(mhid_buf, 0, sizeof(mhid_buf));
 }
 
 int xhci_init_mouse(u32 port, u8 speed)
@@ -255,10 +258,13 @@ int xhci_init_mouse(u32 port, u8 speed)
 static char keycode_to_ascii(u8 code, u8 mods)
 {
 	u8 shift = mods & 0x22;
+	u8 ctrl = mods & 0x11;
 
 	if (code >= 0x04 && code <= 0x1d) {
 		char c = (char)('a' + (code - 0x04));
 
+		if (ctrl)
+			return (char)(c - 'a' + 1);
 		return shift ? (char)(c - 32) : c;
 	}
 
@@ -271,6 +277,8 @@ static char keycode_to_ascii(u8 code, u8 mods)
 
 	if (code >= 0x59 && code <= 0x61)
 		return (char)('1' + (code - 0x59));
+	if (code == 0x2c && ctrl)
+		return (char)0;
 
 	switch (code) {
 	case 0x28:

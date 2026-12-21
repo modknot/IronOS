@@ -49,6 +49,9 @@ long ironos_readdir(const char *path, unsigned long index,
 
 long ironos_spawn(const char *path, char **argv);
 
+long ironos_spawn_io(const char *path, char **argv,
+		     const struct ironos_spawn_io *io);
+
 long ironos_chdir(const char *path);
 
 long ironos_getcwd(char *buf, size_t size);
@@ -170,6 +173,7 @@ long ironos_sysinfo_console_count(void);
 long ironos_sysinfo_console_line(unsigned int index, char *out,
 					       size_t size);
 
+long ironos_set_time(long unix_seconds);
 long ironos_net_cmd(unsigned int op, const char *in, char *out,
 				  size_t outlen);
 

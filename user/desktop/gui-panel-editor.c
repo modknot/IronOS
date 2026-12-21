@@ -23,6 +23,7 @@ static struct io_node *edit_file;
 static char edit_name[96] = "untitled.txt";
 static char edit_status[64] = "ready";
 static int edit_dirty;
+static int edit_scroll;
 
 void gui_mark_dirty(void);
 
@@ -35,6 +36,7 @@ int gui_editor_open(struct io_node *file)
 	edit_file = file;
 	edit_len = 0;
 	edit_dirty = 0;
+	edit_scroll = 0;
 	memset(edit_text, 0, sizeof(edit_text));
 	n = io_fs_read_at(file, edit_text, EDIT_MAX - 1, 0);
 	if (n < 0) {
@@ -72,6 +74,7 @@ static int editor_save(void)
 	}
 	edit_dirty = 0;
 	strcpy(edit_status, "saved");
+	gui_notify("Editor", "File saved");
 	return 0;
 }
 
@@ -130,6 +133,43 @@ int gui_editor_key(char c)
 	}
 	gui_mark_dirty();
 	return 1;
+}
+
+int gui_editor_insert(const char *text)
+{
+	size_t n;
+
+	if (!edit_file || !text)
+		return 0;
+	if (!top_win || top_win->app != APP_EDITOR)
+		return 0;
+	n = strlen(text);
+	if (edit_len + n + 1 >= EDIT_MAX)
+		return 0;
+	memcpy(edit_text + edit_len, text, n);
+	edit_len += n;
+	edit_text[edit_len] = 0;
+	edit_dirty = 1;
+	strcpy(edit_status, "modified");
+	gui_mark_dirty();
+	return 1;
+}
+
+void gui_editor_scroll(int delta)
+{
+	int lines = 1;
+	int max_scroll;
+
+	for (size_t i = 0; i < edit_len; i++)
+		if (edit_text[i] == '\n')
+			lines++;
+	max_scroll = lines > 12 ? lines - 12 : 0;
+	edit_scroll -= delta;
+	if (edit_scroll < 0)
+		edit_scroll = 0;
+	if (edit_scroll > max_scroll)
+		edit_scroll = max_scroll;
+	gui_mark_dirty();
 }
 
 int gui_keyboard_filter(char c)
@@ -195,21 +235,30 @@ void paint_editor(const struct window *w)
 		max_cols = 110;
 	if (max_cols < 8)
 		max_cols = 8;
-	while (pos < edit_len && y < w->y + w->h - gui_scale_px(24)) {
-		size_t n = 0;
-		size_t p = pos;
+	{
+		int skip = edit_scroll;
 
-		while (p < edit_len && edit_text[p] != '\n' && n < (size_t)max_cols) {
-			char c = edit_text[p++];
+		while (pos < edit_len && y < w->y + w->h - gui_scale_px(24)) {
+			size_t n = 0;
+			size_t p = pos;
 
-			line[n++] = (c == '\t') ? ' ' : c;
+			while (p < edit_len && edit_text[p] != '\n' &&
+			       n < (size_t)max_cols) {
+				char c = edit_text[p++];
+
+				line[n++] = (c == '\t') ? ' ' : c;
+			}
+			line[n] = 0;
+			pos = p;
+			if (pos < edit_len && edit_text[pos] == '\n')
+				pos++;
+			if (skip > 0) {
+				skip--;
+				continue;
+			}
+			gfx_text_mono(x, y, line, COL_TEXT, COL_BODY);
+			y += gui_scale_px(14);
 		}
-		line[n] = 0;
-		gfx_text_mono(x, y, line, COL_TEXT, COL_BODY);
-		y += gui_scale_px(14);
-		pos = p;
-		if (pos < edit_len && edit_text[pos] == '\n')
-			pos++;
 	}
 	{
 		int cx = x + (int)((edit_len % 1) ? 0 : 0);

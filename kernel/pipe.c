@@ -102,8 +102,18 @@ void task_files_close(struct task *t)
 		f->flags = 0;
 		f->pos = 0;
 	}
-	t->out_inode = 0;
-	t->out_pos = 0;
+	if (t->stdio.stdin_pipe) {
+		pipe_close(t->stdio.stdin_pipe, 0);
+		t->stdio.stdin_pipe = 0;
+	}
+	if (t->stdio.stdout_pipe) {
+		pipe_close(t->stdio.stdout_pipe, 1);
+		t->stdio.stdout_pipe = 0;
+	}
+	t->stdio.in_inode = 0;
+	t->stdio.in_pos = 0;
+	t->stdio.out_inode = 0;
+	t->stdio.out_pos = 0;
 }
 
 long pipe_read(struct pipe *p, void *buf, u32 len)

@@ -213,8 +213,8 @@ static int dependencies_satisfied(const struct pkgdb *db,
 				   package->dependencies[i].name);
 
 		if (!dependency ||
-		    strcmp(dependency->version,
-			   package->dependencies[i].version))
+		    !pkgdb_version_match(dependency->version,
+					 package->dependencies[i].version))
 			return 0;
 	}
 	return 1;
@@ -499,35 +499,6 @@ fail:
 	return ret;
 }
 
-static int version_compare(const char *a, const char *b)
-{
-	const char *pa = a;
-	const char *pb = b;
-
-	while (*pa || *pb) {
-		u64 va = 0;
-		u64 vb = 0;
-
-		while (*pa >= '0' && *pa <= '9')
-			va = va * 10 + (u64)(*pa++ - '0');
-		while (*pb >= '0' && *pb <= '9')
-			vb = vb * 10 + (u64)(*pb++ - '0');
-		if (va < vb)
-			return -1;
-		if (va > vb)
-			return 1;
-		if (*pa == '.')
-			pa++;
-		if (*pb == '.')
-			pb++;
-		if (*pa && *pa != '.' && (*pa < '0' || *pa > '9'))
-			return strcmp(pa, pb);
-		if (*pb && *pb != '.' && (*pb < '0' || *pb > '9'))
-			return strcmp(pa, pb);
-	}
-	return 0;
-}
-
 static int package_db_from_archive(const struct mexi_package *package,
 				   struct pkgdb_package *record)
 {
@@ -641,7 +612,7 @@ static int install_archive(struct io_node *cwd, const char *archive_path)
 		goto fail_db;
 	}
 	existing = pkgdb_find(&db, package.name);
-	if (existing && version_compare(package.version, existing->version) < 0) {
+	if (existing && pkgdb_version_compare(package.version, existing->version) < 0) {
 		io_print("pkg: refusing downgrade from %s to %s\n",
 		       existing->version, package.version);
 		ret = -EPERM;
@@ -720,6 +691,14 @@ static int install_archive(struct io_node *cwd, const char *archive_path)
 		}
 	}
 
+	if (existing) {
+		ret = pkg_rollback_save(existing);
+		if (ret < 0) {
+			io_print("pkg: cannot snapshot %s for rollback (%d)\n",
+				 package.name, ret);
+			goto fail_db;
+		}
+	}
 	for (i = 0; i < package.file_count; i++) {
 		struct mexi_file *file = &package.files[i];
 

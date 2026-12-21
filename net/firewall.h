@@ -17,6 +17,10 @@ struct net_fw_packet {
 	u8 state;
 	u16 sport;
 	u16 dport;
+	u16 payload_len;
+	u16 reserved;
+	u32 tcp_seq;
+	u32 tcp_ack;
 	u32 bytes;
 	u8 src[16];
 	u8 dst[16];
@@ -28,6 +32,7 @@ void net_fw_format_addr(u8 family, const u8 addr[16], u8 prefix, char *buf,
 			size_t size);
 
 void net_fw_conn_init(void);
+int net_fw_conn_validate(const struct net_fw_packet *pkt);
 void net_fw_conn_expire(void);
 int net_fw_conn_lookup(const struct net_fw_packet *pkt);
 void net_fw_conn_create(const struct net_fw_packet *pkt);

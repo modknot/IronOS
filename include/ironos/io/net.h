@@ -221,6 +221,7 @@ void net_route_show(void);
 #define IO_NET_ROUTE 6
 #define IO_NET_FW 7
 #define IO_NET_TCPSTREAM 8
+#define IO_NET_NTP 9
 
 long io_net_cmd(unsigned int op, const char *in, char *out, size_t outlen);
 long io_net_connect(unsigned int ip, unsigned int port,

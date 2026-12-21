@@ -140,13 +140,21 @@ void gui_run(void)
 		for (i = 0; i < n; i++) {
 			if (events[i].type == 0) {
 				gui_mouse_event((s8)events[i].a, (s8)events[i].b,
-						(u8)events[i].c);
+						(u32)events[i].c);
 				continue;
 			}
 			int c = events[i].a;
 
 			if (gui_is_locked()) {
 				gui_lock_input(c);
+				continue;
+			}
+			if (c == 0) {
+				gui_ime_toggle();
+				continue;
+			}
+			if (gui_ime_key((char)c)) {
+				gui_mark_dirty();
 				continue;
 			}
 			if (gui_keyboard_filter((char)c)) {
@@ -220,6 +228,16 @@ int ironos_main(int argc, char **argv)
 	if (gfx_init(0, disp.width, disp.height, disp.stride, disp.format) < 0) {
 		io_print("desktop: display map failed\n");
 		return 1;
+	}
+	{
+		void *map = io_display_map();
+
+		if (disp.monitors > 1 && disp.width2 && disp.height2 &&
+		    (u64)disp.offset2 < 0xffffffffULL) {
+			gfx_init_second((u8 *)map + disp.offset2,
+					disp.width2, disp.height2,
+					disp.stride2, disp.format2, 1);
+		}
 	}
 	gui_init();
 	(void)gui_settings_load();

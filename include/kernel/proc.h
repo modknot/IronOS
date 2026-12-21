@@ -16,10 +16,14 @@
 #define USER_HEAP_END   (USER_HEAP_BASE + USER_HEAP_PAGES * 0x1000ULL)
 #define USER_REGION_END (USER_HEAP_END)
 
+struct task_stdio;
+
 int user_spawn(void);
 int user_exec(const char *path, int argc, char **argv);
 int user_exec_waited(const char *path, int argc, char **argv,
 		     u32 parent_pid);
+int user_exec_stdio(const char *path, int argc, char **argv,
+		    u32 parent_pid, const struct task_stdio *stdio);
 u64 user_mem_alloc(u64 size);
 u64 user_mem_map(u64 length, u32 prot);
 u64 user_mem_map_phys(const u64 *phys, u32 page_count, u32 prot);

@@ -22,6 +22,15 @@ struct task_fpu {
 	u8 data[TASK_FPU_BYTES] __attribute__((aligned(16)));
 };
 
+struct task_stdio {
+	struct pipe *stdin_pipe;
+	struct pipe *stdout_pipe;
+	struct inode *in_inode;
+	u64 in_pos;
+	struct inode *out_inode;
+	u64 out_pos;
+};
+
 struct inode;
 struct pipe;
 
@@ -73,8 +82,7 @@ struct task {
 	u8 wait_input;		/* blocked in SYS_INPUT_WAIT */
 	int stack_slot;		/* static kernel stack pool slot, -1 for the boot task */
 	char *io_buf;		/* per-task syscall I/O buffer */
-	struct inode *out_inode;	/* redirected SYS_WRITE target, NULL for console */
-	u64 out_pos;
+	struct task_stdio stdio;
 	char cwd[PATH_MAX];
 	struct task_file files[TASK_FILE_MAX];
 	u64 sig_handler[TASK_SIG_MAX + 1];
@@ -93,6 +101,7 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 			      u64 code_phys, u64 stack_phys,
 			      void *user_data,
 			      const struct security_cred *cred,
+			      const struct task_stdio *stdio,
 			      void (*release)(struct task *),
 			      const char *name, u32 parent_pid);
 void schedule(void);

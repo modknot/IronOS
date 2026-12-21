@@ -532,8 +532,11 @@ int vfs_mount_dir(const char *name, struct inode *dir)
 		return -EINVAL;
 	if (!S_ISDIR(dir->mode))
 		return -ENOTDIR;
-	if (ramfs_lookup(root, name))
-		return -EEXIST;
+	entry = ramfs_lookup(root, name);
+	if (entry) {
+		entry->inode = dir;
+		return 0;
+	}
 
 	entry = kzalloc(sizeof(*entry));
 	if (!entry)

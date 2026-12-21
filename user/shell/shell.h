@@ -6,10 +6,22 @@
 #include <ironos/io/mexi.h>
 #include <ironos/io/types.h>
 
+struct shell_stage;
+
 #define SHELL_LINE_MAX 256
 #define SHELL_ARG_MAX 16
 
 extern struct io_node *shell_cwd;
+extern int shell_noninteractive;
+extern int shell_last_status;
+
+void shell_run_argv(int argc, char **argv);
+int shell_exec_line(char *line);
+int shell_exec_stage(struct shell_stage *stage);
+int shell_init_noninteractive(void);
+int shell_run_script(const char *path);
+int shell_prepare_line(const char *line, char *out, size_t size);
+int shell_cmd_test(int argc, char **argv);
 
 void path_of(struct io_node *inode, char *buf, size_t size);
 int shell_parse_uint(const char *s, u32 *out);
@@ -68,6 +80,7 @@ void cmd_ntfsw(void);
 void cmd_settings(int argc, char **argv);
 void cmd_persist(void);
 void cmd_log(void);
+void cmd_crash(int argc, char **argv);
 void cmd_pdata(int argc, char **argv);
 void cmd_bootinfo(void);
 void cmd_boottime(void);
@@ -88,6 +101,7 @@ void cmd_dhcp(int argc, char **argv);
 void cmd_tcp(int argc, char **argv);
 void cmd_tcpstream(int argc, char **argv);
 void cmd_dns(int argc, char **argv);
+void cmd_ntp(int argc, char **argv);
 void cmd_dns6(int argc, char **argv);
 void cmd_fw(int argc, char **argv);
 void cmd_poweroff(void);
@@ -96,5 +110,6 @@ void cmd_df(void);
 void cmd_clip(int argc, char **argv);
 void cmd_audit(int argc, char **argv);
 void cmd_reboot(void);
+void cmd_suspend(void);
 
 #endif /* _IRONOS_SHELL_INTERNAL_H */

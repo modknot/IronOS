@@ -39,6 +39,9 @@ static int probe_fs(u64 start, u64 sectors)
 	if (!sectors || read_sector(start, vbr) < 0)
 		return PART_FS_UNKNOWN;
 
+	if (!memcmp(vbr + 3, "EXFAT   ", 8) &&
+	    vbr[510] == 0x55 && vbr[511] == 0xaa)
+		return PART_FS_EXFAT;
 	if (!memcmp(vbr + 3, "NTFS    ", 8))
 		return PART_FS_NTFS;
 	if (looks_like_fat32(vbr))
@@ -235,6 +238,8 @@ const char *part_fs_name(int fs)
 		return "NTFS";
 	case PART_FS_EXT2:
 		return "ext2";
+	case PART_FS_EXFAT:
+		return "exFAT";
 	default:
 		return "unknown";
 	}

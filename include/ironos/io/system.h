@@ -32,6 +32,8 @@
 #define IO_SYSINFO_TXT_NET 12
 #define IO_SYSINFO_TXT_HDA 13
 #define IO_SYSINFO_TXT_PDATA 14
+#define IO_SYSINFO_TXT_CRASH 15
+#define IO_SYSINFO_TXT_CRASH_CLEAR 16
 
 #define IO_SYSCTL_POLICY_LOAD 1
 #define IO_SYSCTL_POLICY_STATUS 12
@@ -40,6 +42,7 @@
 
 #define IO_POWER_REBOOT 0
 #define IO_POWER_OFF 1
+#define IO_POWER_SLEEP 2
 
 struct io_sysinfo {
 	u64 total_mem;

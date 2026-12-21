@@ -11,6 +11,7 @@
 #define PERSIST_USER_PATH	"/disk/USERDATA.TXT"
 #define PERSIST_BOOT_PATH	"/disk/BOOTOK.BIN"
 #define PERSIST_REQUEST_PATH	"/disk/BOOTREQ.CFG"
+#define PERSIST_CRASH_PATH	"/disk/CRASH.TXT"
 
 struct iron_settings {
 	u8 language_zh;
@@ -37,5 +38,9 @@ int persist_user_read(char *buf, u32 max);
 int persist_boot_mark(void);
 int persist_boot_info(char *buf, u32 max);
 u32 persist_boot_request(char *slot);
+
+int persist_crash_write(const char *msg);
+int persist_crash_read(char *buf, u32 max);
+int persist_crash_clear(void);
 
 #endif /* _IRONOS_PERSIST_H */

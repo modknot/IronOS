@@ -75,6 +75,22 @@ long io_spawn(const char *path, char **argv)
 	return ironos_spawn(path, argv);
 }
 
+long io_spawn_io(const char *path, char **argv, int in_fd, int out_fd,
+		 const char *in_path, const char *out_path, int append)
+{
+	struct ironos_spawn_io io;
+
+	memset(&io, 0, sizeof(io));
+	io.in_fd = in_fd;
+	io.out_fd = out_fd;
+	io.flags = append ? IRONOS_SPAWN_OUT_APPEND : 0;
+	if (in_path)
+		strncpy(io.in_path, in_path, sizeof(io.in_path) - 1);
+	if (out_path)
+		strncpy(io.out_path, out_path, sizeof(io.out_path) - 1);
+	return ironos_spawn_io(path, argv, &io);
+}
+
 long io_wait(long pid, unsigned int *code)
 {
 	return ironos_wait(pid, code);

@@ -170,6 +170,26 @@ void gui_redraw_cursor(void);
 void gui_mark_terminal_dirty(void);
 void gui_mark_widget_dirty(void);
 void gui_mark_cursor_dirty(void);
+void gui_mouse_wheel(s8 wheel);
+
+/* Notification center (gui-notify.c). */
+void gui_notify(const char *title, const char *body);
+void gui_notify_toggle(void);
+int gui_notify_visible(void);
+int gui_notify_bell_at(int x, int y);
+int gui_notify_click(int x, int y);
+void gui_notify_clear(void);
+void draw_notifications(void);
+void draw_notify_bell(int taskbar_y, int width);
+
+/* Input method (gui-ime.c). */
+void gui_ime_toggle(void);
+int gui_ime_active(void);
+int gui_ime_key(char c);
+void gui_ime_paint(void);
+void gui_ime_reset(void);
+int gui_display_count(void);
+void gui_set_display_count(int count);
 void gui_desktop_invalidate(void);
 void gui_relayout(void);
 void gui_fill_circle(int cx, int cy, int r, u32 color);
@@ -236,13 +256,18 @@ void paint_packages(const struct window *w);
 
 struct io_node;
 int gui_files_click(int x, int y);
+void gui_files_scroll(int delta);
 void gui_files_init(void);
 int gui_editor_open(struct io_node *file);
 int gui_editor_click(int x, int y);
+void gui_editor_scroll(int delta);
+int gui_editor_insert(const char *text);
 int gui_editor_key(char c);
 int gui_viewer_open(struct io_node *file);
 int gui_viewer_click(int x, int y);
+void gui_viewer_scroll(int delta);
 int gui_pkg_click(int x, int y);
+void gui_pkg_scroll(int delta);
 void gui_pkg_init(void);
 
 #endif /* _IRONOS_GUI_INTERNAL_H */

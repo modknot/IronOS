@@ -23,6 +23,8 @@ struct io_proc_info {
 struct io_process *io_process_self(void);
 void io_process_yield(void);
 long io_spawn(const char *path, char **argv);
+long io_spawn_io(const char *path, char **argv, int in_fd, int out_fd,
+		 const char *in_path, const char *out_path, int append);
 int io_exec(const char *path, int argc, char **argv);
 int io_exec_wait(const char *path, int argc, char **argv, u32 parent_pid);
 int io_spawn_default(void);

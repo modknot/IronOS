@@ -145,6 +145,30 @@ void cmd_log(void)
 	io_print("%s", buf);
 }
 
+void cmd_crash(int argc, char **argv)
+{
+	char buf[1024];
+	long n;
+
+	if (argc > 1 && !strcmp(argv[1], "clear")) {
+		char ok[64];
+
+		n = io_sysinfo_text(IO_SYSINFO_TXT_CRASH_CLEAR, ok,
+				    sizeof(ok));
+		if (n > 0)
+			io_print("%s", ok);
+		return;
+	}
+	(void)argv;
+	n = io_sysinfo_text(IO_SYSINFO_TXT_CRASH, buf, sizeof(buf) - 1);
+	if (n <= 0) {
+		io_print("crash: no crash dump\n");
+		return;
+	}
+	buf[(size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1] = '\0';
+	io_print("%s\n", buf);
+}
+
 void cmd_pdata(int argc, char **argv)
 {
 	char text[512];
@@ -405,6 +429,14 @@ void cmd_poweroff(void)
 {
 	io_print("powering off...\n");
 	(void)io_power(IO_POWER_OFF);
+	for (;;)
+		io_sleep(1000);
+}
+
+void cmd_suspend(void)
+{
+	io_print("suspending to S3...\n");
+	(void)io_power(IO_POWER_SLEEP);
 	for (;;)
 		io_sleep(1000);
 }

@@ -283,6 +283,29 @@ int io_rtc_read(struct io_rtc *t)
 	return 0;
 }
 
+int io_time_set_unix(long unix_seconds)
+{
+	return ironos_set_time(unix_seconds) < 0 ? -1 : 0;
+}
+
+long io_time_unix(void)
+{
+	struct io_rtc t;
+	long y, era, yoe, doy, doe;
+
+	if (io_rtc_read(&t) < 0 || t.year < 1970 || t.month < 1 ||
+	    t.month > 12 || t.day < 1 || t.day > 31)
+		return -1;
+	y = (long)t.year - (t.month <= 2);
+	era = (y >= 0 ? y : y - 399) / 400;
+	yoe = y - era * 400;
+	doy = (153 * (t.month + (t.month > 2 ? -3 : 9)) + 2) / 5 +
+	      t.day - 1;
+	doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	return (era * 146097 + doe - 719468) * 86400L +
+	       (long)t.hour * 3600L + (long)t.min * 60L + t.sec;
+}
+
 int io_rtc_format(char *buf, size_t len)
 {
 	struct io_rtc t;

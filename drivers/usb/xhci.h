@@ -116,6 +116,7 @@ int xhci_init_mouse(u32 port, u8 speed);
 int xhci_init_msc(u32 port, u8 speed);
 int xhci_msc_event_hook(const struct trb *ev);
 int xhci_msc_ready(void);
+void xhci_msc_disconnect(u32 port);
 u64 xhci_msc_sectors(void);
 int xhci_msc_read(u64 lba, u32 count, void *buf);
 int xhci_msc_write(u64 lba, u32 count, const void *buf);

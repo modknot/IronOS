@@ -145,6 +145,7 @@ void draw_taskbar(void)
 	}
 
 	draw_tray_icons(y, w - gui_scale_px(100));
+	draw_notify_bell(y, w);
 
 	{
 		struct io_rtc t;

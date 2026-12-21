@@ -138,3 +138,51 @@ int persist_boot_info(char *buf, u32 max)
 		     (unsigned int)r->boot_id);
 	return n;
 }
+
+static u8 crash_buf[1024];
+
+int persist_crash_write(const char *msg)
+{
+	u32 len;
+
+	if (!fat32_ready() || !msg)
+		return -1;
+	len = (u32)strlen(msg);
+	if (len > sizeof(crash_buf) - 1)
+		len = sizeof(crash_buf) - 1;
+	memset(crash_buf, 0, sizeof(crash_buf));
+	memcpy(crash_buf, msg, len);
+	if (fat32_write(PERSIST_CRASH_PATH, crash_buf, sizeof(crash_buf)) < 0)
+		return -1;
+	return block_flush() == 0 ? 0 : -1;
+}
+
+int persist_crash_read(char *buf, u32 max)
+{
+	int n;
+
+	if (!fat32_ready() || !buf || !max)
+		return -1;
+	if (max > sizeof(crash_buf))
+		max = sizeof(crash_buf);
+	n = fat32_read(PERSIST_CRASH_PATH, crash_buf, max);
+	if (n <= 0)
+		return -1;
+	memcpy(buf, crash_buf, (size_t)n);
+	if ((u32)n >= max)
+		n = (int)max - 1;
+	buf[n] = 0;
+	return n;
+}
+
+int persist_crash_clear(void)
+{
+	u8 empty[16];
+
+	memset(empty, 0, sizeof(empty));
+	if (!fat32_ready())
+		return -1;
+	if (fat32_write(PERSIST_CRASH_PATH, empty, sizeof(empty)) < 0)
+		return -1;
+	return block_flush() == 0 ? 0 : -1;
+}

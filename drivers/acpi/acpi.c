@@ -28,6 +28,10 @@ static u32 pm1b_cnt;
 static u8 pm1_cnt_len;
 static int s5_typ_a = -1;
 static int s5_typ_b = -1;
+static int s3_typ_a = -1;
+static int s3_typ_b = -1;
+static u32 pm1a_evt;
+static u8 pm1_evt_len;
 static u8 reset_space;
 static u64 reset_addr;
 static u8 reset_value;
@@ -231,6 +235,41 @@ static void parse_s5(const u8 *dsdt, u32 length)
 	}
 }
 
+static void parse_s3(const u8 *dsdt, u32 length)
+{
+	const u8 *end = dsdt + length;
+
+	for (const u8 *p = dsdt; p + 6 < end; p++) {
+		const u8 *q;
+		const u8 *pkg_end;
+		u32 pkg_len;
+		u64 a, b;
+		const u8 *next;
+
+		if (p[0] != 0x08 || memcmp(p + 1, "_S3_", 4))
+			continue;
+		q = p + 5;
+		if (q >= end || *q != 0x12)
+			continue;
+		q = skip_pkg_length(q + 1, end, &pkg_len);
+		if (!q || q >= end)
+			continue;
+		pkg_end = q + pkg_len;
+		if (pkg_end > end)
+			pkg_end = end;
+		q++;
+		if (aml_integer(q, pkg_end, &a, &next) < 0)
+			continue;
+		q = next;
+		if (aml_integer(q, pkg_end, &b, &next) < 0)
+			continue;
+		s3_typ_a = (int)(a & 7);
+		s3_typ_b = (int)(b & 7);
+		printk("acpi: _S3 SLP_TYP %d/%d\n", s3_typ_a, s3_typ_b);
+		return;
+	}
+}
+
 static int generic_read(const u8 *reg, u64 *addr)
 {
 	u8 space = reg[0];
@@ -293,6 +332,8 @@ int acpi_init(void)
 	pm1a_cnt = *(const u32 *)(fadt + 64);
 	pm1b_cnt = *(const u32 *)(fadt + 68);
 	pm1_cnt_len = fadt[89];
+	pm1a_evt = *(const u32 *)(fadt + 56);
+	pm1_evt_len = fadt[88];
 	if (fadt_len >= 148)
 		dsdt_addr = *(const u64 *)(fadt + 140);
 	if (!dsdt_addr)
@@ -312,8 +353,17 @@ int acpi_init(void)
 		dsdt = (const u8 *)(uintptr_t)dsdt_addr;
 		dsdt_len = *(const u32 *)(dsdt + 4);
 		if (dsdt_len >= 36 && !memcmp(dsdt, "DSDT", 4) &&
-		    checksum_ok(dsdt, dsdt_len))
+		    checksum_ok(dsdt, dsdt_len)) {
 			parse_s5(dsdt, dsdt_len);
+			parse_s3(dsdt, dsdt_len);
+		}
+	}
+	if (pm1a_evt && pm1_evt_len >= 2) {
+		u16 en_addr = (u16)(pm1a_evt + pm1_evt_len / 2);
+
+		outw(1u << 8, (u16)pm1a_evt);
+		outw((u16)(inw(en_addr) | (1u << 8)), en_addr);
+		printk("acpi: power button enabled\n");
 	}
 	acpi_ok = pm1a_cnt && s5_typ_a >= 0;
 	printk("acpi: pm1a 0x%x len %u, s5 %d/%d, reset %s\n",
@@ -352,4 +402,36 @@ int acpi_reboot(void)
 		return 0;
 	}
 	return -1;
+}
+
+int acpi_poll_power_button(void)
+{
+	u16 sts;
+
+	if (!pm1a_evt || pm1_evt_len < 2)
+		return 0;
+	sts = inw((u16)pm1a_evt);
+	if (!(sts & (1u << 8)))
+		return 0;
+	outw(1u << 8, (u16)pm1a_evt);
+	return 1;
+}
+
+int acpi_s3_sleep(void)
+{
+	u16 value;
+
+	if (s3_typ_a < 0 || !pm1a_cnt || pm1_cnt_len < 2)
+		return -1;
+	if (pm1a_evt && pm1_evt_len >= 2)
+		outw((u16)(inw((u16)pm1a_evt) | (1u << 15)), (u16)pm1a_evt);
+	value = (u16)((s3_typ_a << 10) | (1u << 13) | ACPI_PM1_EN);
+	outw(value, (u16)pm1a_cnt);
+	if (pm1b_cnt) {
+		value = (u16)((s3_typ_b << 10) | (1u << 13) | ACPI_PM1_EN);
+		outw(value, (u16)pm1b_cnt);
+	}
+	for (;;)
+		__asm__ volatile("hlt");
+	return 0;
 }

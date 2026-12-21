@@ -5,6 +5,7 @@
 #include <ironos/io/types.h>
 
 long io_write(const void *buffer, size_t length);
+long io_console_read(void *buffer, size_t length);
 long io_console_poll(void *buffer, size_t length);
 long io_console_generation(void);
 long io_tty_set_foreground(u32 pid);

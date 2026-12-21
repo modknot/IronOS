@@ -167,6 +167,7 @@ u32 net_csum_add(u32 sum, const void *data, u32 len);
 u16 net_csum_fold(u32 sum);
 u16 net_csum_pseudo(u32 src, u32 dst, u8 proto, const void *data, u32 len);
 int ip_send(u32 dst, u8 proto, const void *payload, u32 len);
+int net_route_mac(u32 dst, u8 mac[ETH_ALEN]);
 void ip_input(const u8 *frame, u32 len);
 int net_ping(u32 ip, u32 count);
 int net_ping_ex(u32 ip, u32 count, u32 payload_len);

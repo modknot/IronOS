@@ -47,11 +47,19 @@ static int parse_l4(struct net_fw_packet *pkt, const u8 *l4, u32 l4len)
 
 	pkt->has_l4 = 1;
 	if (proto == IP_PROTO_TCP) {
+		u32 hlen;
+
 		if (l4len < 20)
+			return -1;
+		hlen = (u32)(l4[12] >> 4) * 4;
+		if (hlen < 20 || hlen > l4len)
 			return -1;
 		pkt->sport = rd16(l4);
 		pkt->dport = rd16(l4 + 2);
+		pkt->tcp_seq = ((u32)rd16(l4 + 4) << 16) | rd16(l4 + 6);
+		pkt->tcp_ack = ((u32)rd16(l4 + 8) << 16) | rd16(l4 + 10);
 		pkt->tcp_flags = l4[13];
+		pkt->payload_len = (u16)(l4len - hlen);
 		pkt->has_ports = 1;
 		return 0;
 	}

@@ -11,10 +11,14 @@
 #define PKGREPO_URL_MAX 512
 #define PKGREPO_ENTRY_PATH_MAX 384
 #define PKGREPO_MAX_REPOS 4
+#define PKGREPO_MAX_KEYS 2
 
 struct pkgrepo_slot {
 	char base_url[PKGREPO_URL_MAX];
 	u8 public_key[32];
+	u8 public_key2[32];
+	u32 key_count;
+	u64 last_timestamp;
 } __attribute__((packed));
 
 struct pkgrepo_config {
@@ -22,6 +26,18 @@ struct pkgrepo_config {
 	u32 version;
 	u32 count;
 	struct pkgrepo_slot slots[PKGREPO_MAX_REPOS];
+} __attribute__((packed));
+
+struct pkgrepo_slot_v2 {
+	char base_url[PKGREPO_URL_MAX];
+	u8 public_key[32];
+} __attribute__((packed));
+
+struct pkgrepo_config_v2 {
+	u8 magic[8];
+	u32 version;
+	u32 count;
+	struct pkgrepo_slot_v2 slots[PKGREPO_MAX_REPOS];
 } __attribute__((packed));
 
 struct pkgrepo_entry {

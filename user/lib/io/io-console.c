@@ -58,6 +58,11 @@ long io_write(const void *buffer, size_t length)
 	return ironos_write(buffer, length);
 }
 
+long io_console_read(void *buffer, size_t length)
+{
+	return ironos_console_read((char *)buffer, length);
+}
+
 long io_console_poll(void *buffer, size_t length)
 {
 	return ironos_console_poll((char *)buffer, length);

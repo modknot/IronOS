@@ -174,3 +174,25 @@ void cmd_fw(int argc, char **argv)
 	arg[used] = '\0';
 	net_cmd_print(IO_NET_FW, arg);
 }
+
+void cmd_ntp(int argc, char **argv)
+{
+	char arg[64];
+	char out[256];
+
+	if (argc < 2) {
+		io_print("usage: ntp <server-ip> [port]\n");
+		return;
+	}
+	if (argc > 2)
+		snprintf(arg, sizeof(arg), "%s %s", argv[1], argv[2]);
+	else
+		snprintf(arg, sizeof(arg), "%s", argv[1]);
+	out[0] = '\0';
+	if (io_net_cmd(IO_NET_NTP, arg, out, sizeof(out) - 1) < 0) {
+		io_print("ntp: sync failed\n");
+		return;
+	}
+	if (out[0])
+		io_print("%s", out);
+}

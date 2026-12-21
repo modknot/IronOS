@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
 #include <ironos/io/console.h>
+#include <ironos/io/display.h>
 #include <ironos/io/gfx.h>
 #include <ironos/io/io.h>
 #include <ironos/io/gui.h>
@@ -138,6 +139,8 @@ static void paint_desktop_layers(void)
 	draw_taskbar();
 	if (gui_start_visible())
 		draw_start_menu();
+	draw_notifications();
+	gui_ime_paint();
 }
 
 static void rebuild_desktop_cache(void)
@@ -159,6 +162,20 @@ static int hover_cache_changed(void)
 	return cached_hover_app != gui_hover_app ||
 	       cached_hover_zone != gui_hover_zone ||
 	       cached_hover_anim != gui_hover_progress();
+}
+
+int gui_display_count(void)
+{
+	struct io_display disp;
+
+	if (io_display_info(&disp) < 0)
+		return 1;
+	return disp.monitors > 1 ? (int)disp.monitors : 1;
+}
+
+void gui_set_display_count(int count)
+{
+	(void)count;
 }
 
 void gui_desktop_invalidate(void)
@@ -270,6 +287,8 @@ void gui_redraw_region(int x, int y, int w, int h)
 		draw_taskbar();
 		if (gui_start_visible())
 			draw_start_menu();
+		draw_notifications();
+		gui_ime_paint();
 	}
 	gfx_set_clip_bounds(ocx0, ocy0, ocx1, ocy1);
 

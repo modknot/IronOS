@@ -3,7 +3,12 @@
 #include <kernel/net_svc.h>
 #include <kernel/errno.h>
 #include <kernel/firewall.h>
+#include <kernel/fs.h>
 #include <kernel/net.h>
+#include <kernel/rtc.h>
+#include <kernel/net_nat.h>
+#include <kernel/net_svc.h>
+#include <kernel/sched.h>
 #include <kernel/string.h>
 
 static int split_tokens(const char *arg, char *copy, size_t size,
@@ -393,10 +398,227 @@ static int fw_parse_rule(int argc, char **argv, struct net_fw_rule *rule)
 	return 0;
 }
 
+#define FW_CONFIG_PATH "/iron/cfg/ironos-fw.bin"
+#define FW_CONFIG_MAGIC "IFWCFG01"
+#define FW_CONFIG_VERSION 1
+
+struct fw_config_image {
+	char magic[8];
+	u32 version;
+	u32 count;
+	u8 policy_in;
+	u8 policy_out;
+	u8 log;
+	u8 reserved[5];
+	struct net_fw_rule rules[NET_FW_MAX_RULES];
+};
+
+static struct fw_config_image fw_image;
+
+int net_fw_save(void)
+{
+	struct inode *dir;
+	struct inode *inode;
+	int count;
+
+	dir = vfs_lookup_path("/iron/cfg", ramfs_root());
+	if (!dir) {
+		int ret = vfs_mkdir(ramfs_root(), "/iron/cfg");
+
+		if (ret < 0 && ret != -EEXIST)
+			return ret;
+		dir = vfs_lookup_path("/iron/cfg", ramfs_root());
+		if (!dir)
+			return -ENOENT;
+	}
+	memset(&fw_image, 0, sizeof(fw_image));
+	memcpy(fw_image.magic, FW_CONFIG_MAGIC, 8);
+	fw_image.version = FW_CONFIG_VERSION;
+	count = net_fw_export(fw_image.rules, NET_FW_MAX_RULES,
+			      &fw_image.policy_in, &fw_image.policy_out,
+			      &fw_image.log);
+	if (count < 0)
+		return count;
+	fw_image.count = (u32)count;
+	inode = vfs_lookup_path(FW_CONFIG_PATH, ramfs_root());
+	if (!inode)
+		inode = vfs_create_file(ramfs_root(), FW_CONFIG_PATH);
+	if (!inode)
+		return -EIO;
+	if (vfs_truncate(inode, 0) < 0)
+		return -EIO;
+	if (vfs_write(inode, &fw_image, sizeof(fw_image), 0) !=
+	    (ssize_t)sizeof(fw_image))
+		return -EIO;
+	(void)vfs_fsync(inode);
+	return 0;
+}
+
+int net_fw_load(void)
+{
+	struct inode *inode = vfs_lookup_path(FW_CONFIG_PATH, ramfs_root());
+
+	if (!inode || !S_ISREG(inode->mode))
+		return -ENOENT;
+	if (inode->size != sizeof(fw_image))
+		return -EINVAL;
+	if (vfs_read(inode, &fw_image, sizeof(fw_image), 0) !=
+	    (ssize_t)sizeof(fw_image))
+		return -EIO;
+	if (memcmp(fw_image.magic, FW_CONFIG_MAGIC, 8) ||
+	    fw_image.version != FW_CONFIG_VERSION ||
+	    fw_image.count > NET_FW_MAX_RULES)
+		return -EINVAL;
+	return net_fw_import(fw_image.rules, (int)fw_image.count,
+			     fw_image.policy_in, fw_image.policy_out,
+			     fw_image.log);
+}
+
+#define NAT_CONFIG_PATH "/iron/cfg/ironos-nat.bin"
+#define NAT_CONFIG_MAGIC "INATCFG1"
+#define NAT_CONFIG_VERSION 1
+
+struct nat_config_image {
+	char magic[8];
+	u32 version;
+	u32 count;
+	struct net_nat_forward rules[NET_NAT_MAX_FORWARDS];
+};
+
+static struct nat_config_image nat_image;
+
+int net_nat_save(void)
+{
+	struct inode *dir;
+	struct inode *inode;
+	int count;
+
+	dir = vfs_lookup_path("/iron/cfg", ramfs_root());
+	if (!dir) {
+		int ret = vfs_mkdir(ramfs_root(), "/iron/cfg");
+
+		if (ret < 0 && ret != -EEXIST)
+			return ret;
+		dir = vfs_lookup_path("/iron/cfg", ramfs_root());
+		if (!dir)
+			return -ENOENT;
+	}
+	memset(&nat_image, 0, sizeof(nat_image));
+	memcpy(nat_image.magic, NAT_CONFIG_MAGIC, 8);
+	nat_image.version = NAT_CONFIG_VERSION;
+	count = net_nat_export(nat_image.rules, NET_NAT_MAX_FORWARDS);
+	if (count < 0)
+		return count;
+	nat_image.count = (u32)count;
+	inode = vfs_lookup_path(NAT_CONFIG_PATH, ramfs_root());
+	if (!inode)
+		inode = vfs_create_file(ramfs_root(), NAT_CONFIG_PATH);
+	if (!inode)
+		return -EIO;
+	if (vfs_truncate(inode, 0) < 0)
+		return -EIO;
+	if (vfs_write(inode, &nat_image, sizeof(nat_image), 0) !=
+	    (ssize_t)sizeof(nat_image))
+		return -EIO;
+	(void)vfs_fsync(inode);
+	return 0;
+}
+
+int net_nat_load(void)
+{
+	struct inode *inode = vfs_lookup_path(NAT_CONFIG_PATH, ramfs_root());
+
+	if (!inode || !S_ISREG(inode->mode))
+		return -ENOENT;
+	if (inode->size != sizeof(nat_image))
+		return -EINVAL;
+	if (vfs_read(inode, &nat_image, sizeof(nat_image), 0) !=
+	    (ssize_t)sizeof(nat_image))
+		return -EIO;
+	if (memcmp(nat_image.magic, NAT_CONFIG_MAGIC, 8) ||
+	    nat_image.version != NAT_CONFIG_VERSION ||
+	    nat_image.count > NET_NAT_MAX_FORWARDS)
+		return -EINVAL;
+	return net_nat_import(nat_image.rules, (int)nat_image.count);
+}
+
+static int nat_dispatch(int argc, char **argv, char *out, size_t outlen)
+{
+	if (argc < 1 || !strcmp(argv[0], "list")) {
+		if (out && outlen)
+			net_nat_format(out, outlen);
+		return 0;
+	}
+	if (!strcmp(argv[0], "add")) {
+		u8 proto;
+		u32 ext, ip, internal;
+		int ret;
+
+		if (argc < 5)
+			return -EINVAL;
+		if (!strcmp(argv[1], "tcp"))
+			proto = IP_PROTO_TCP;
+		else if (!strcmp(argv[1], "udp"))
+			proto = IP_PROTO_UDP;
+		else
+			return -EINVAL;
+		if (parse_u32(argv[2], &ext) < 0 || !ext || ext > 65535 ||
+		    net_parse_ip(argv[3], &ip) < 0 ||
+		    parse_u32(argv[4], &internal) < 0 || !internal ||
+		    internal > 65535)
+			return -EINVAL;
+		ret = net_nat_add(proto, (u16)ext, ip, (u16)internal);
+		if (ret < 0)
+			return ret;
+		(void)net_nat_save();
+		if (out && outlen)
+			net_nat_format(out, outlen);
+		return 0;
+	}
+	if (!strcmp(argv[0], "del")) {
+		u32 index;
+
+		if (argc < 2 || parse_u32(argv[1], &index) < 0 ||
+		    net_nat_delete((int)index) < 0)
+			return -EINVAL;
+		(void)net_nat_save();
+		if (out && outlen)
+			net_nat_format(out, outlen);
+		return 0;
+	}
+	if (!strcmp(argv[0], "save")) {
+		int ret = net_nat_save();
+
+		if (out && outlen)
+			snprintf(out, outlen, "nat: %s\n",
+				 ret < 0 ? "save failed" : "saved");
+		return ret < 0 ? ret : 0;
+	}
+	if (!strcmp(argv[0], "load")) {
+		int ret = net_nat_load();
+
+		if (ret < 0)
+			return ret;
+		if (out && outlen)
+			net_nat_format(out, outlen);
+		return 0;
+	}
+	if (!strcmp(argv[0], "clear")) {
+		net_nat_clear();
+		(void)net_nat_save();
+		if (out && outlen)
+			net_nat_format(out, outlen);
+		return 0;
+	}
+	return -EINVAL;
+}
+
 static int fw_dispatch(int argc, char **argv, char *out, size_t outlen)
 {
 	if (argc < 1)
 		return -EINVAL;
+	if (!strcmp(argv[0], "nat"))
+		return nat_dispatch(argc - 1, argv + 1, out, outlen);
 	if (!strcmp(argv[0], "list")) {
 		if (out && outlen)
 			net_fw_format(out, outlen);
@@ -405,6 +627,28 @@ static int fw_dispatch(int argc, char **argv, char *out, size_t outlen)
 	if (!strcmp(argv[0], "conn")) {
 		if (out && outlen)
 			net_fw_conn_format(out, outlen);
+		return 0;
+	}
+	if (!strcmp(argv[0], "save")) {
+		int ret = net_fw_save();
+
+		if (out && outlen)
+			snprintf(out, outlen, "firewall: %s\n",
+				 ret < 0 ? "save failed" : "saved");
+		return ret < 0 ? ret : 0;
+	}
+	if (!strcmp(argv[0], "load")) {
+		int ret = net_fw_load();
+
+		if (ret < 0) {
+			if (out && outlen)
+				snprintf(out, outlen,
+					 "firewall: no saved configuration (%d)\n",
+					 ret);
+			return ret;
+		}
+		if (out && outlen)
+			net_fw_format(out, outlen);
 		return 0;
 	}
 	if (!strcmp(argv[0], "clear")) {
@@ -533,6 +777,45 @@ int netcmd_dispatch(const char *cmd, const char *arg, char *out, size_t outlen)
 			snprintf(out, outlen,
 				 "udp: %d bytes from %s:%u: %s\n", rlen,
 				 ipbuf, (unsigned int)rport, (char *)reply);
+		return 0;
+	}
+	if (!strcmp(cmd, "ntp")) {
+		u8 req[48];
+		u8 reply[48];
+		u32 rip;
+		u16 rport;
+		int rlen;
+		u64 secs;
+		u64 unix_secs;
+
+		if (argc < 1 || net_parse_ip(argv[0], &ip) < 0)
+			return -EINVAL;
+		port = 123;
+		if (argc > 1 && (parse_u32(argv[1], &port) < 0 || !port ||
+				 port > 65535))
+			return -EINVAL;
+		memset(req, 0, sizeof(req));
+		req[0] = 0x1b;
+		net_udp_flush();
+		if (net_udp_send(ip, (u16)port, 40123, req, sizeof(req)) < 0)
+			return -EIO;
+		rlen = net_udp_recv(&rip, &rport, reply, sizeof(reply), 3000);
+		if (rlen < 48)
+			return -ETIMEDOUT;
+		if ((reply[0] & 7) != 4 || reply[1] == 0)
+			return -EINVAL;
+		secs = 0;
+		for (int i = 0; i < 8; i++)
+			secs = (secs << 8) | reply[40 + (u32)i];
+		if (secs < 2208988800ULL)
+			return -EINVAL;
+		unix_secs = secs - 2208988800ULL;
+		if (rtc_set_unix(unix_secs) < 0)
+			return -EIO;
+		if (out && outlen)
+			snprintf(out, outlen,
+				 "ntp: synchronized RTC to unix %llu\n",
+				 (unsigned long long)unix_secs);
 		return 0;
 	}
 	if (!strcmp(cmd, "tcp")) {

@@ -9,6 +9,7 @@
 #include <ironos/io/print.h>
 #include <ironos/io/auth.h>
 #include <ironos/io/string.h>
+#include <ironos/io/time.h>
 
 #include "shell.h"
 
@@ -144,17 +145,51 @@ static int load_config(struct pkgrepo_config *config)
 	u32 i;
 	int ret;
 
-	if (!inode || !IO_IS_FILE(inode->mode) ||
-	    inode->size != sizeof(*config))
+	if (!inode || !IO_IS_FILE(inode->mode))
 		return -ENOENT;
+	if (inode->size == sizeof(struct pkgrepo_config_v2)) {
+		struct pkgrepo_config_v2 *old =
+			io_mem_alloc(sizeof(struct pkgrepo_config_v2));
+
+		if (!old)
+			return -ENOMEM;
+		ret = read_exact(inode, old, sizeof(*old), 0);
+		if (ret < 0 || memcmp(old->magic, "IPREPO02", 8) ||
+		    old->version != 2 || !old->count ||
+		    old->count > PKGREPO_MAX_REPOS) {
+			io_mem_free(old);
+			return -EINVAL;
+		}
+		memset(config, 0, sizeof(*config));
+		config->count = old->count;
+		for (i = 0; i < config->count; i++) {
+			if (!valid_url(old->slots[i].base_url)) {
+				io_mem_free(old);
+				return -EINVAL;
+			}
+			strcpy(config->slots[i].base_url,
+			       old->slots[i].base_url);
+			memcpy(config->slots[i].public_key,
+			       old->slots[i].public_key, 32);
+			config->slots[i].key_count = 1;
+		}
+		io_mem_free(old);
+		memcpy(config->magic, "IPREPO03", 8);
+		config->version = 3;
+		return 0;
+	}
+	if (inode->size != sizeof(*config))
+		return -EINVAL;
 	ret = read_exact(inode, config, sizeof(*config), 0);
-	if (ret < 0 || memcmp(config->magic, "IPREPO02", 8) ||
-	    config->version != 2)
+	if (ret < 0 || memcmp(config->magic, "IPREPO03", 8) ||
+	    config->version != 3)
 		return -EINVAL;
 	if (!config->count || config->count > PKGREPO_MAX_REPOS)
 		return -EINVAL;
 	for (i = 0; i < config->count; i++) {
-		if (!valid_url(config->slots[i].base_url))
+		if (!valid_url(config->slots[i].base_url) ||
+		    !config->slots[i].key_count ||
+		    config->slots[i].key_count > PKGREPO_MAX_KEYS)
 			return -EINVAL;
 	}
 	return 0;
@@ -210,9 +245,11 @@ static int verify_metadata(struct io_node *inode,
 			   const struct pkgrepo_slot *slot)
 {
 	struct pkgrepo_metadata_header header;
-	u8 signature[PKGREPO_SIGNATURE_SIZE];
+	u8 signatures[PKGREPO_MAX_KEYS][PKGREPO_SIGNATURE_SIZE];
 	u64 count;
 	u64 metadata_size;
+	u64 sig_bytes;
+	u64 sig_count;
 	u64 i;
 	int ret;
 
@@ -224,16 +261,27 @@ static int verify_metadata(struct io_node *inode,
 	    header.version != 1)
 		return -EINVAL;
 	count = header.count;
-	if (count > (inode->size - PKGREPO_METADATA_HEADER_SIZE -
-		     PKGREPO_SIGNATURE_SIZE) / sizeof(struct pkgrepo_entry))
-		return -EINVAL;
 	metadata_size = PKGREPO_METADATA_HEADER_SIZE +
 			count * sizeof(struct pkgrepo_entry);
-	if (metadata_size > inode->size - PKGREPO_SIGNATURE_SIZE)
+	if (metadata_size > inode->size)
 		return -EINVAL;
-	ret = read_exact(inode, signature, sizeof(signature), metadata_size);
-	if (ret < 0)
-		return ret;
+	sig_bytes = inode->size - metadata_size;
+	if (!sig_bytes || (sig_bytes % PKGREPO_SIGNATURE_SIZE))
+		return -EINVAL;
+	sig_count = sig_bytes / PKGREPO_SIGNATURE_SIZE;
+	if (sig_count > PKGREPO_MAX_KEYS || sig_count != slot->key_count)
+		return -EACCES;
+	if (sig_count > 1) {
+		ret = read_exact(inode, signatures, (size_t)sig_bytes,
+				 metadata_size);
+		if (ret < 0)
+			return ret;
+	} else {
+		ret = read_exact(inode, signatures[0], PKGREPO_SIGNATURE_SIZE,
+				 metadata_size);
+		if (ret < 0)
+			return ret;
+	}
 	for (i = 0; i < count; i++) {
 		struct pkgrepo_entry entry;
 
@@ -246,7 +294,7 @@ static int verify_metadata(struct io_node *inode,
 	}
 	{
 		u8 *message;
-		int ok;
+		u64 s;
 
 		if (metadata_size > PKGREPO_METADATA_MAX)
 			return -EINVAL;
@@ -258,10 +306,18 @@ static int verify_metadata(struct io_node *inode,
 			io_mem_free(message);
 			return ret;
 		}
-		ok = iron_ed25519_verify(slot->public_key, signature, message,
-					 (size_t)metadata_size);
+		for (s = 0; s < sig_count; s++) {
+			const u8 *key = s == 0 ? slot->public_key :
+					slot->public_key2;
+
+			if (!iron_ed25519_verify(key, signatures[s], message,
+						 (size_t)metadata_size)) {
+				io_mem_free(message);
+				return -EACCES;
+			}
+		}
 		io_mem_free(message);
-		return ok ? 0 : -EACCES;
+		return 0;
 	}
 }
 
@@ -562,10 +618,11 @@ static int repo_install_package(const struct pkgrepo_config *config,
 		if (pkgdb_load(&db) == 0) {
 			installed = pkgdb_find(&db, info.dependencies[i].name);
 			if (installed) {
-				int cmp = version_compare(installed->version,
-							  info.dependencies[i].version);
+				int cmp = pkgdb_version_compare(installed->version,
+								info.dependencies[i].version);
 
-				if (cmp > 0) {
+				if (cmp > 0 && !pkgdb_version_match(installed->version,
+								    info.dependencies[i].version)) {
 					io_print("pkg: dependency conflict: %s %s "
 					       "required, %s installed\n",
 					       info.dependencies[i].name,
@@ -575,7 +632,8 @@ static int repo_install_package(const struct pkgrepo_config *config,
 					(void)io_fs_unlink(io_fs_root(), target);
 					return -EINVAL;
 				}
-				if (cmp == 0)
+				if (pkgdb_version_match(installed->version,
+							info.dependencies[i].version))
 					satisfied = 1;
 			}
 			pkgdb_free(&db);
@@ -595,7 +653,7 @@ static int repo_install_package(const struct pkgrepo_config *config,
 	return ret;
 }
 
-static int repo_update_slot(const struct pkgrepo_config *config, u32 index)
+static int repo_update_slot(struct pkgrepo_config *config, u32 index)
 {
 	char cache[64];
 	char url[PKGREPO_URL_MAX];
@@ -629,6 +687,24 @@ static int repo_update_slot(const struct pkgrepo_config *config, u32 index)
 	ret = read_exact(metadata, &header, sizeof(header), 0);
 	if (ret < 0)
 		return ret;
+	if (!header.timestamp ||
+	    header.timestamp < config->slots[index].last_timestamp) {
+		(void)io_fs_unlink(io_fs_root(), cache);
+		io_print("pkg: repository %u metadata rejected: rollback timestamp\n",
+			 index + 1);
+		return -EACCES;
+	}
+	{
+		long now = io_time_unix();
+
+		if (now > 0 && header.timestamp + 30L * 86400L < (u64)now) {
+			(void)io_fs_unlink(io_fs_root(), cache);
+			io_print("pkg: repository %u metadata expired\n",
+				 index + 1);
+			return -ETIMEDOUT;
+		}
+	}
+	config->slots[index].last_timestamp = header.timestamp;
 	count = header.count;
 	for (i = 0; i < count; i++) {
 		struct pkgrepo_entry entry;
@@ -643,6 +719,7 @@ static int repo_update_slot(const struct pkgrepo_config *config, u32 index)
 			       entry.name, entry.version, ret);
 		}
 	}
+	(void)save_config(config);
 	io_print("pkg: repository %u: %llu entries\n", index + 1,
 	       (unsigned long long)count);
 	return failed ? -EIO : (int)count;
@@ -661,7 +738,7 @@ void cmd_pkg_repo(struct io_node *cwd, int argc, char **argv)
 		io_print("pkg: repository management requires root\n");
 		return;
 	}
-	if (argc == 4 && !strcmp(argv[1], "add")) {
+	if ((argc == 4 || argc == 5) && !strcmp(argv[1], "add")) {
 		struct pkgrepo_slot slot;
 
 		memset(&slot, 0, sizeof(slot));
@@ -670,6 +747,15 @@ void cmd_pkg_repo(struct io_node *cwd, int argc, char **argv)
 			      sizeof(slot.public_key)) < 0) {
 			io_print("pkg: repository URL or public key is invalid\n");
 			return;
+		}
+		slot.key_count = 1;
+		if (argc == 5) {
+			if (parse_hex(argv[4], slot.public_key2,
+				      sizeof(slot.public_key2)) < 0) {
+				io_print("pkg: second public key is invalid\n");
+				return;
+			}
+			slot.key_count = 2;
 		}
 		strcpy(slot.base_url, argv[2]);
 		memset(&config, 0, sizeof(config));
@@ -692,8 +778,8 @@ void cmd_pkg_repo(struct io_node *cwd, int argc, char **argv)
 			}
 			config.slots[config.count++] = slot;
 		}
-		memcpy(config.magic, "IPREPO02", 8);
-		config.version = 2;
+		memcpy(config.magic, "IPREPO03", 8);
+		config.version = 3;
 		ret = save_config(&config);
 		io_print("pkg: repository %s (%u configured)\n",
 		       ret < 0 ? "configuration failed" : "configured",
@@ -805,7 +891,7 @@ void cmd_pkg_repo(struct io_node *cwd, int argc, char **argv)
 		return;
 	}
 	if (argc != 2 || strcmp(argv[1], "update")) {
-		io_print("usage: pkg repo add <http-url> <ed25519-public-key> | "
+		io_print("usage: pkg repo add <http-url> <ed25519-public-key> [second-key] | "
 		       "pkg repo list | pkg repo remove <url|index> | "
 		       "pkg repo update\n");
 		return;

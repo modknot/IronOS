@@ -7,6 +7,7 @@
 #define BLOCK_SECTOR_SIZE 512
 #define BLOCK_DEV_AHCI 0
 #define BLOCK_DEV_USB 1
+#define BLOCK_DEV_NVME 2
 
 int block_init(void);
 int block_ready(void);

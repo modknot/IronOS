@@ -5,6 +5,7 @@
 
 #include <kernel/firewall.h>
 #include <kernel/net.h>
+#include <kernel/net_nat.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
 
@@ -87,10 +88,28 @@ void net_poll(void)
 	u32 len;
 
 	while (net_ready() && net_receive_raw(&frame, &len) == 0) {
-		struct eth_hdr *eth = (struct eth_hdr *)frame;
+		struct eth_hdr *eth;
+		u8 rxcopy[NET_FRAME_MAX];
 
-		if (len < ETH_HDR_LEN || len > NET_FRAME_MAX ||
-		    !eth_frame_for_us(eth)) {
+		if (len < ETH_HDR_LEN || len > NET_FRAME_MAX) {
+			stats.rx_dropped++;
+			continue;
+		}
+		memcpy(rxcopy, frame, len);
+		eth = (struct eth_hdr *)rxcopy;
+		if (!eth_frame_for_us(eth) && !net_nat_enabled()) {
+			stats.rx_dropped++;
+			continue;
+		}
+		if (net_ntohs(eth->type) == ETH_TYPE_IP) {
+			int nat = net_nat_pre_rx(rxcopy, len);
+
+			if (nat == 1)
+				continue;
+		}
+		frame = rxcopy;
+		eth = (struct eth_hdr *)rxcopy;
+		if (!eth_frame_for_us(eth)) {
 			stats.rx_dropped++;
 			continue;
 		}
@@ -118,6 +137,7 @@ void net_poll(void)
 
 int net_send_frame(const void *frame, u32 len)
 {
+	u8 copy[NET_FRAME_MAX];
 	int rc;
 
 	if (!net_ready())
@@ -125,6 +145,9 @@ int net_send_frame(const void *frame, u32 len)
 
 	if (!frame || len < ETH_HDR_LEN || len > NET_FRAME_MAX)
 		return -1;
+	memcpy(copy, frame, len);
+	if (net_nat_post_tx(copy, len))
+		frame = copy;
 	if (!net_fw_filter_frame(frame, len, 1))
 		return -1;
 

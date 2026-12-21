@@ -51,7 +51,8 @@ void cmd_cat(struct io_node *cwd, int argc, char **argv)
 	u64 pos = 0;
 
 	if (argc < 2) {
-		io_print("usage: cat <file>\n");
+		while ((n = io_console_read(buf, sizeof(buf))) > 0)
+			io_console_write(buf, (size_t)n);
 		return;
 	}
 

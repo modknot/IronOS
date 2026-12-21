@@ -28,6 +28,7 @@ static u32 msc_tag = 1;
 static int msc_bulk_ready;
 static int msc_ready;
 static u64 msc_sector_count;
+static u8 msc_port;
 
 #define MSC_RING_LEN 32
 #define MSC_RING_TRBS (MSC_RING_LEN - 1)
@@ -343,6 +344,7 @@ int xhci_init_msc(u32 port, u8 speed)
 	u32 block_len;
 
 	msc_speed = speed;
+	msc_port = (u8)port;
 	if (xhci_command(0, TRB_ENABLE_SLOT, 0, (u32 *)&msc_slot) < 0)
 		return -1;
 	maxp = (speed == 3) ? 64 : 8;
@@ -395,4 +397,12 @@ int xhci_init_msc(u32 port, u8 speed)
 	       msc_slot, (unsigned long long)msc_sector_count,
 	       (unsigned long long)(msc_sector_count >> 11));
 	return 0;
+}
+void xhci_msc_disconnect(u32 port)
+{
+	if (msc_port && port == msc_port) {
+		msc_ready = 0;
+		msc_bulk_ready = 0;
+		printk("usb-msc: port %u disconnected\n", (unsigned int)port);
+	}
 }

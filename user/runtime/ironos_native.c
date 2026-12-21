@@ -143,6 +143,13 @@ long ironos_spawn(const char *path, char **argv)
 			       (uintptr_t)argv);
 }
 
+long ironos_spawn_io(const char *path, char **argv,
+		     const struct ironos_spawn_io *io)
+{
+	return ironos_syscall4(IRONOS_SYS_SPAWN_IO, (uintptr_t)path,
+			       (uintptr_t)argv, (uintptr_t)io, 0);
+}
+
 long ironos_chdir(const char *path)
 {
 	return ironos_syscall2(IRONOS_SYS_CHDIR, (uintptr_t)path, 0);
@@ -544,4 +551,9 @@ long ironos_desktop_cmd(unsigned int cmd, const void *in,
 long ironos_tty_set_login(const char *name)
 {
 	return ironos_syscall2(IRONOS_SYS_TTY_SET_LOGIN, (uintptr_t)name, 0);
+}
+
+long ironos_set_time(long unix_seconds)
+{
+	return ironos_syscall2(IRONOS_SYS_SETTIME, (uintptr_t)unix_seconds, 0);
 }

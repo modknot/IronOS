@@ -86,6 +86,19 @@
 #define IRONOS_SYS_NET_DNS6 78
 #define IRONOS_SYS_FLOCK 79
 #define IRONOS_SYS_AUDIT 80
+#define IRONOS_SYS_SPAWN_IO 81
+#define IRONOS_SYS_SETTIME 82
+
+#define IRONOS_SPAWN_OUT_APPEND 1
+#define IRONOS_ABI_VERSION 2
+
+struct ironos_spawn_io {
+	int32_t in_fd;
+	int32_t out_fd;
+	uint32_t flags;
+	char in_path[256];
+	char out_path[256];
+};
 #define IRONOS_LOCK_SH 1
 #define IRONOS_LOCK_EX 2
 #define IRONOS_LOCK_NB 4
@@ -138,6 +151,8 @@
 #define IRONOS_SYSINFO_TXT_NET 12
 #define IRONOS_SYSINFO_TXT_HDA 13
 #define IRONOS_SYSINFO_TXT_PDATA 14
+#define IRONOS_SYSINFO_TXT_CRASH 15
+#define IRONOS_SYSINFO_TXT_CRASH_CLEAR 16
 
 #define IRONOS_SYSCTL_POLICY_LOAD 1
 #define IRONOS_SYSCTL_POLICY_STATUS 12
@@ -151,6 +166,7 @@
 #define IRONOS_NETCMD_ROUTE 6
 #define IRONOS_NETCMD_FW 7
 #define IRONOS_NETCMD_TCPSTREAM 8
+#define IRONOS_NETCMD_NTP 9
 
 #define IRONOS_HDA_INFO 1
 #define IRONOS_HDA_BEEP 2
@@ -164,6 +180,7 @@
 
 #define IRONOS_POWER_REBOOT 0
 #define IRONOS_POWER_OFF 1
+#define IRONOS_POWER_SLEEP 2
 
 #define IRONOS_DESKTOP_CMD_PERF 1
 #define IRONOS_DESKTOP_CMD_LOCK 2
@@ -214,6 +231,15 @@ struct ironos_display {
 	uint64_t phys;
 	uint32_t pixel_size;
 	uint32_t reserved;
+	uint32_t monitors;
+	uint32_t offset2;
+	uint32_t width2;
+	uint32_t height2;
+	uint32_t stride2;
+	uint32_t format2;
+	uint64_t phys2;
+	uint32_t pages2;
+	uint32_t reserved2;
 };
 
 struct ironos_cred {

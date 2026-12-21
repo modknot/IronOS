@@ -304,6 +304,19 @@ void cmd_pkg(struct io_node *cwd, int argc, char **argv)
 			       argv[2]);
 		return;
 	}
+	if (argc == 3 && !strcmp(argv[1], "rollback") &&
+	    package_name_valid(argv[2])) {
+		if (io_auth_cred()->uid != 0) {
+			io_print("pkg: rollback requires root\n");
+			return;
+		}
+		ret = pkg_rollback_restore(argv[2]);
+		if (ret < 0)
+			io_print("pkg: rollback %s failed (%d)\n", argv[2], ret);
+		else
+			io_print("rolled back package %s\n", argv[2]);
+		return;
+	}
 	if (argc == 2 && !strcmp(argv[1], "policy")) {
 		io_print("package policy:\n");
 		io_print("  formats: only app and lib records; no scripts or hooks\n");
@@ -338,6 +351,7 @@ void cmd_pkg(struct io_node *cwd, int argc, char **argv)
 		       "pkg list | pkg install <archive|name> [version] | "
 		       "pkg fetch <http-url> <sha256> | "
 		       "pkg search [text] | pkg info <name> | pkg upgrade | "
+		       "pkg rollback <name> | "
 		       "pkg policy | "
 		       "pkg repo add <http-url> <ed25519-public-key> | "
 		       "pkg repo list | pkg repo remove <url|index> | "
@@ -439,6 +453,20 @@ void cmd_run(int argc, char **argv)
 			else
 				io_print("run: %s started in background (pid %d)\n",
 				       argv[1], ret);
+			return;
+		}
+		if (shell_noninteractive) {
+			unsigned int code = 0;
+
+			ret = io_exec(exec_path, argc - 1, argv + 1);
+			if (ret < 0) {
+				io_print("run: cannot start %s (%d)\n",
+					 exec_path, ret);
+				shell_last_status = 127;
+				return;
+			}
+			if (io_wait((long)ret, &code) > 0)
+				shell_last_status = (int)code;
 			return;
 		}
 		io_tty_set_foreground(0);

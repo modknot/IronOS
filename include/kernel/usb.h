@@ -14,6 +14,8 @@ int xhci_msc_write(u64 lba, u32 count, const void *buf);
 
 /* USB FAT32 mount at /usb (fs/usb/usb-fat32.c). */
 int usb_fat32_mount(void);
+void xhci_hotplug_poll(void);
+void xhci_msc_disconnect(u32 port);
 int usb_fat32_ready(void);
 
 #endif /* _IRONOS_USB_H */

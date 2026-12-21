@@ -68,5 +68,9 @@ int net_fw_filter_frame(const void *frame, u32 len, int outbound);
 void net_fw_init(void);
 u64 net_fw_dropped(void);
 u64 net_fw_allowed(void);
+int net_fw_export(struct net_fw_rule *rules, int max, u8 *policy_in,
+		  u8 *policy_out, u8 *log);
+int net_fw_import(const struct net_fw_rule *rules, int count, u8 policy_in,
+		  u8 policy_out, u8 log);
 
 #endif /* _IRONOS_FIREWALL_H */

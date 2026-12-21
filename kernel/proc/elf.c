@@ -44,8 +44,42 @@
 #define ELF_DT_RELSZ 18
 #define ELF_DT_TEXTREL 22
 #define ELF_DT_VERSYM 0x6ffffff0
+#define ELF_DT_SONAME 14
 #define ELF_DT_VERDEF 0x6ffffffc
+#define ELF_DT_VERDEFNUM 0x6ffffffd
 #define ELF_DT_VERNEED 0x6ffffffe
+#define ELF_DT_VERNEEDNUM 0x6fffffff
+
+struct elf64_verneed {
+	u16 vn_version;
+	u16 vn_cnt;
+	u32 vn_file;
+	u32 vn_aux;
+	u32 vn_next;
+};
+
+struct elf64_vernaux {
+	u32 vna_hash;
+	u16 vna_flags;
+	u16 vna_other;
+	u32 vna_name;
+	u32 vna_next;
+};
+
+struct elf64_verdef {
+	u16 vd_version;
+	u16 vd_flags;
+	u16 vd_ndx;
+	u16 vd_cnt;
+	u32 vd_hash;
+	u32 vd_aux;
+	u32 vd_next;
+};
+
+struct elf64_verdaux {
+	u32 vda_name;
+	u32 vda_next;
+};
 
 #define ELF_PHDR_MAX 16
 #define ELF_NEEDED_MAX 16
@@ -165,6 +199,12 @@ struct elf_object {
 	u64 jmprel;
 	u64 pltrel_size;
 	u64 pltrel;
+	u64 versym;
+	u64 verdef;
+	u64 verneed;
+	u32 verdefnum;
+	u32 verneednum;
+	u32 soname;
 	u32 symbol_count;
 };
 
@@ -628,12 +668,15 @@ static int parse_dynamic(struct exec_image *image, struct elf_object *object)
 		case ELF_DT_JMPREL: object->jmprel = object->bias + dyn.value; break;
 		case ELF_DT_PLTRELSZ: object->pltrel_size = dyn.value; break;
 		case ELF_DT_PLTREL: object->pltrel = dyn.value; break;
+		case ELF_DT_SONAME: object->soname = (u32)dyn.value; break;
+		case ELF_DT_VERSYM: object->versym = object->bias + dyn.value; break;
+		case ELF_DT_VERDEF: object->verdef = object->bias + dyn.value; break;
+		case ELF_DT_VERDEFNUM: object->verdefnum = (u32)dyn.value; break;
+		case ELF_DT_VERNEED: object->verneed = object->bias + dyn.value; break;
+		case ELF_DT_VERNEEDNUM: object->verneednum = (u32)dyn.value; break;
 		case ELF_DT_REL:
 		case ELF_DT_RELSZ:
 		case ELF_DT_TEXTREL:
-		case ELF_DT_VERSYM:
-		case ELF_DT_VERDEF:
-		case ELF_DT_VERNEED:
 			return -ENOTSUP;
 		default:
 			break;
@@ -772,9 +815,10 @@ static int load_dependencies(struct exec_image *image,
 	return 0;
 }
 
-static int find_symbol(struct exec_image *image,
-		       struct elf_object *objects, u32 object_count,
-		       const char *name, u64 *value, int *weak_undefined)
+static int find_symbol_ex(struct exec_image *image,
+			  struct elf_object *objects, u32 object_count,
+			  const char *name, u64 *value, int *weak_undefined,
+			  u32 *def_object, u32 *def_symbol)
 {
 	u32 i;
 
@@ -808,11 +852,159 @@ static int find_symbol(struct exec_image *image,
 				return -ENOEXEC;
 			if (!strcmp(symbol_name, name)) {
 				*value = object->bias + sym.value;
+				if (def_object)
+					*def_object = i;
+				if (def_symbol)
+					*def_symbol = symbol_index;
 				return 0;
 			}
 		}
 	}
 	return -ENOENT;
+}
+
+static int find_symbol(struct exec_image *image,
+		       struct elf_object *objects, u32 object_count,
+		       const char *name, u64 *value, int *weak_undefined)
+{
+	return find_symbol_ex(image, objects, object_count, name, value,
+			      weak_undefined, 0, 0);
+}
+
+static int read_versym(struct exec_image *image, struct elf_object *object,
+		       u32 symbol, u16 *out)
+{
+	u64 address;
+	u16 value;
+	int ret;
+
+	if (!object->versym || symbol >= object->symbol_count)
+		return -ENOENT;
+	address = object->versym + (u64)symbol * sizeof(value);
+	if (!object_has_load_range(object, address, sizeof(value), ELF_PF_R))
+		return -ENOEXEC;
+	ret = image_copy_from(image, &value, address, sizeof(value));
+	if (ret < 0)
+		return ret;
+	*out = value;
+	return 0;
+}
+
+static int verneed_name(struct exec_image *image, struct elf_object *object,
+			u16 index, char *name, size_t size)
+{
+	u64 ptr = object->verneed;
+	u32 i;
+	int guard = 0;
+
+	if (!ptr || !object->verneednum)
+		return -ENOENT;
+	for (i = 0; i < object->verneednum && guard++ < 256; i++) {
+		struct elf64_verneed need;
+		u64 aux;
+		int j;
+
+		if (!object_has_load_range(object, ptr, sizeof(need),
+					   ELF_PF_R) ||
+		    image_copy_from(image, &need, ptr, sizeof(need)) < 0)
+			return -ENOEXEC;
+		aux = ptr + need.vn_aux;
+		for (j = 0; j < need.vn_cnt; j++) {
+			struct elf64_vernaux vna;
+
+			if (!aux || !object_has_load_range(object, aux,
+							   sizeof(vna),
+							   ELF_PF_R) ||
+			    image_copy_from(image, &vna, aux, sizeof(vna)) < 0)
+				return -ENOEXEC;
+			if (vna.vna_other == index) {
+				if (object_string(image, object, vna.vna_name,
+						  name, size) < 0)
+					return -ENOEXEC;
+				return 0;
+			}
+			if (!vna.vna_next)
+				break;
+			aux += vna.vna_next;
+		}
+		if (!need.vn_next)
+			break;
+		ptr += need.vn_next;
+	}
+	return -ENOENT;
+}
+
+static int verdef_name(struct exec_image *image, struct elf_object *object,
+		       u16 index, char *name, size_t size)
+{
+	u64 ptr = object->verdef;
+	u32 i;
+	int guard = 0;
+
+	if (!ptr || !object->verdefnum)
+		return -ENOENT;
+	for (i = 0; i < object->verdefnum && guard++ < 256; i++) {
+		struct elf64_verdef def;
+		struct elf64_verdaux vda;
+		u64 aux;
+
+		if (!object_has_load_range(object, ptr, sizeof(def),
+					   ELF_PF_R) ||
+		    image_copy_from(image, &def, ptr, sizeof(def)) < 0)
+			return -ENOEXEC;
+		if (def.vd_ndx == index) {
+			aux = ptr + def.vd_aux;
+			if (!def.vd_cnt || !aux ||
+			    !object_has_load_range(object, aux, sizeof(vda),
+						   ELF_PF_R) ||
+			    image_copy_from(image, &vda, aux, sizeof(vda)) < 0)
+				return -ENOEXEC;
+			if (object_string(image, object, vda.vda_name,
+					  name, size) < 0)
+				return -ENOEXEC;
+			return 0;
+		}
+		if (!def.vd_next)
+			break;
+		ptr += def.vd_next;
+	}
+	return -ENOENT;
+}
+
+static int check_symbol_version(struct exec_image *image,
+				struct elf_object *consumer, u32 symbol,
+				struct elf_object *provider, u32 def_symbol)
+{
+	u16 raw;
+	u16 index;
+	char want[ELF_NAME_MAX + 1];
+	char have[ELF_NAME_MAX + 1];
+	int ret;
+
+	ret = read_versym(image, consumer, symbol, &raw);
+	if (ret < 0)
+		return ret;
+	index = raw & 0x7fff;
+	if (index <= 1)
+		return 0;
+	ret = verneed_name(image, consumer, index, want, sizeof(want));
+	if (ret < 0)
+		return -ENOEXEC;
+	ret = read_versym(image, provider, def_symbol, &raw);
+	if (ret < 0)
+		return -ENOENT;
+	index = raw & 0x7fff;
+	if (index <= 1)
+		return -ENOENT;
+	ret = verdef_name(image, provider, index, have, sizeof(have));
+	if (ret < 0)
+		return -ENOENT;
+	if (strcmp(want, have)) {
+		printk("exec: symbol version mismatch: need %s, have %s\n",
+		       want, have);
+		return -ENOENT;
+	}
+	return 0;
 }
 
 static int relocate_table(struct exec_image *image,
@@ -849,6 +1041,8 @@ static int relocate_table(struct exec_image *image,
 			char name[ELF_NAME_MAX + 1];
 			u64 sym_addr = object->symtab +
 				       (u64)symbol * object->syment;
+			u32 def_object = 0;
+			u32 def_symbol = 0;
 
 			if (symbol >= object->symbol_count ||
 			    image_copy_from(image, &sym, sym_addr,
@@ -858,12 +1052,24 @@ static int relocate_table(struct exec_image *image,
 				return -ENOEXEC;
 			if (!name[0]) {
 				value = 0;
-			} else if (find_symbol(image, objects, object_count,
-					       name, &value,
-					       &weak_undefined) < 0) {
+			} else if (find_symbol_ex(image, objects, object_count,
+						  name, &value,
+						  &weak_undefined, &def_object,
+						  &def_symbol) < 0) {
 				if (!weak_undefined)
 					return -ENOENT;
 				value = 0;
+			} else if (object->versym) {
+				int vret = check_symbol_version(image, object,
+								symbol,
+								&objects[def_object],
+								def_symbol);
+
+				if (vret < 0) {
+					printk("exec: %s: versioned symbol %s unavailable (%d)\n",
+					       object->path, name, vret);
+					return vret;
+				}
 			}
 			value += rela.addend;
 		} else {
@@ -1016,11 +1222,14 @@ static int build_user_start(u8 *data, const char *path, int argc,
 	return 0;
 }
 
-int user_exec_waited(const char *path, int argc, char **argv, u32 parent_pid)
+int user_exec_stdio(const char *path, int argc, char **argv, u32 parent_pid,
+		    const struct task_stdio *stdio)
 {
 	struct exec_image *image;
 	struct elf_object *objects;
 	struct security_cred *cred = security_current_cred();
+	struct security_cred exec_cred;
+	struct inode *main_inode;
 	u32 object_count = 0;
 	u32 main_index;
 	u64 entry;
@@ -1034,6 +1243,20 @@ int user_exec_waited(const char *path, int argc, char **argv, u32 parent_pid)
 
 	if (!path || !cred)
 		return -EINVAL;
+	exec_cred = *cred;
+	main_inode = vfs_lookup_path(path, ramfs_root());
+	if (main_inode && S_ISREG(main_inode->mode)) {
+		if (main_inode->mode & S_ISUID) {
+			exec_cred.uid = main_inode->uid;
+			if (exec_cred.uid == 0)
+				exec_cred.caps = SECURITY_ROOT_CAPS;
+			else if (cred->uid != 0)
+				exec_cred.caps = 0;
+		}
+		if (main_inode->mode & S_ISGID)
+			exec_cred.gid = main_inode->gid;
+	}
+	cred = &exec_cred;
 	objects = kzalloc(sizeof(*objects) * ELF_OBJECT_MAX);
 	if (!objects)
 		return -ENOMEM;
@@ -1120,7 +1343,7 @@ int user_exec_waited(const char *path, int argc, char **argv, u32 parent_pid)
 	object_count = 0;
 
 	task = task_create_user(image->space, entry, stack, user_start,
-				0, 0, image, cred, exec_image_release,
+				0, 0, image, cred, stdio, exec_image_release,
 				task_name, parent_pid);
 	if (!task) {
 		ret = -EAGAIN;
@@ -1142,6 +1365,11 @@ fail:
 	kfree(image);
 	printk("exec: %s rejected or could not be loaded (%d)\n", path, ret);
 	return ret;
+}
+
+int user_exec_waited(const char *path, int argc, char **argv, u32 parent_pid)
+{
+	return user_exec_stdio(path, argc, argv, parent_pid, 0);
 }
 
 int user_exec(const char *path, int argc, char **argv)

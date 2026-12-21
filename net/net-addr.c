@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
 #include <kernel/firewall.h>
+#include <kernel/net_nat.h>
 #include <kernel/net.h>
+#include <kernel/net_svc.h>
 #include <kernel/printk.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
@@ -16,6 +18,11 @@ int net_init(void)
 	int rc;
 
 	net_fw_init();
+	net_nat_init();
+	if (net_fw_load() == 0)
+		printk("net: firewall configuration restored\n");
+	if (net_nat_load() == 0 && net_nat_count() > 0)
+		printk("net: NAT port forwarding restored\n");
 
 	rc = rtl8168_init();
 	if (rc < 0)

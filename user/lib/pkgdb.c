@@ -402,6 +402,73 @@ fail:
 	return -ENOMEM;
 }
 
+int pkgdb_version_compare(const char *a, const char *b)
+{
+	const char *pa = a;
+	const char *pb = b;
+
+	while (*pa || *pb) {
+		u64 va = 0;
+		u64 vb = 0;
+
+		while (*pa >= '0' && *pa <= '9')
+			va = va * 10 + (u64)(*pa++ - '0');
+		while (*pb >= '0' && *pb <= '9')
+			vb = vb * 10 + (u64)(*pb++ - '0');
+		if (va < vb)
+			return -1;
+		if (va > vb)
+			return 1;
+		if (*pa == '.')
+			pa++;
+		if (*pb == '.')
+			pb++;
+		if (*pa && *pa != '.' && (*pa < '0' || *pa > '9'))
+			return strcmp(pa, pb);
+		if (*pb && *pb != '.' && (*pb < '0' || *pb > '9'))
+			return strcmp(pa, pb);
+	}
+	return 0;
+}
+
+int pkgdb_version_match(const char *installed, const char *constraint)
+{
+	int cmp;
+
+	if (!constraint || !*constraint || !strcmp(constraint, "*") ||
+	    !strcmp(constraint, "any"))
+		return 1;
+	if (!strncmp(constraint, ">=", 2)) {
+		cmp = pkgdb_version_compare(installed, constraint + 2);
+		return cmp >= 0;
+	}
+	if (!strncmp(constraint, "<=", 2)) {
+		cmp = pkgdb_version_compare(installed, constraint + 2);
+		return cmp <= 0;
+	}
+	if (!strncmp(constraint, "==", 2)) {
+		cmp = pkgdb_version_compare(installed, constraint + 2);
+		return cmp == 0;
+	}
+	if (!strncmp(constraint, "!=", 2)) {
+		cmp = pkgdb_version_compare(installed, constraint + 2);
+		return cmp != 0;
+	}
+	if (constraint[0] == '>') {
+		cmp = pkgdb_version_compare(installed, constraint + 1);
+		return cmp > 0;
+	}
+	if (constraint[0] == '<') {
+		cmp = pkgdb_version_compare(installed, constraint + 1);
+		return cmp < 0;
+	}
+	if (constraint[0] == '=') {
+		cmp = pkgdb_version_compare(installed, constraint + 1);
+		return cmp == 0;
+	}
+	return pkgdb_version_compare(installed, constraint) == 0;
+}
+
 int pkgdb_dependencies_satisfied(const struct pkgdb *db,
 				 const struct pkgdb_package *package)
 {
@@ -413,8 +480,8 @@ int pkgdb_dependencies_satisfied(const struct pkgdb *db,
 				   package->dependencies[i].name);
 
 		if (!dependency ||
-		    strcmp(dependency->version,
-			   package->dependencies[i].version))
+		    !pkgdb_version_match(dependency->version,
+					 package->dependencies[i].version))
 			return 0;
 	}
 	return 1;

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <kernel/block.h>
+#include <kernel/nvme.h>
 #include <kernel/usb.h>
 #include <kernel/mm.h>
 #include <kernel/printk.h>
@@ -9,6 +10,7 @@
 #include "ahci-priv.h"
 
 static int ready;
+static int primary_dev;
 static u64 disk_sectors;
 
 static u8 probe_buf[512] __attribute__((aligned(16)));
@@ -106,9 +108,15 @@ int block_init(void)
 	u32 first_ext2 = 0xffffffff;
 	u32 chosen = 0xffffffff;
 
+	primary_dev = BLOCK_DEV_AHCI;
 	bar = find_ahci(&bus, &dev, &func);
 	if (!bar) {
 		printk("ahci: controller not found\n");
+		if (nvme_ready()) {
+			primary_dev = BLOCK_DEV_NVME;
+			printk("block: using NVMe as primary disk\n");
+			return 0;
+		}
 		return -1;
 	}
 
@@ -210,6 +218,11 @@ int block_init(void)
 
 	if (chosen == 0xffffffff) {
 		printk("ahci: no ata disk on any port\n");
+		if (nvme_ready()) {
+			primary_dev = BLOCK_DEV_NVME;
+			printk("block: using NVMe as primary disk\n");
+			return 0;
+		}
 		return -1;
 	}
 
@@ -286,16 +299,22 @@ int block_init(void)
 
 int block_ready(void)
 {
+	if (primary_dev == BLOCK_DEV_NVME)
+		return nvme_ready();
 	return ready;
 }
 
 u64 block_sectors(void)
 {
+	if (primary_dev == BLOCK_DEV_NVME)
+		return nvme_sectors();
 	return disk_sectors;
 }
 
 int block_read(u64 lba, u32 count, void *buf)
 {
+	if (primary_dev == BLOCK_DEV_NVME)
+		return nvme_read(lba, count, buf);
 	if (!ready || !count)
 		return -1;
 	if (lba + count > disk_sectors)
@@ -305,6 +324,8 @@ int block_read(u64 lba, u32 count, void *buf)
 
 int block_write(u64 lba, u32 count, const void *buf)
 {
+	if (primary_dev == BLOCK_DEV_NVME)
+		return nvme_write(lba, count, buf);
 	if (!ready || !count)
 		return -1;
 	if (lba + count > disk_sectors)
@@ -314,6 +335,8 @@ int block_write(u64 lba, u32 count, const void *buf)
 
 int block_flush(void)
 {
+	if (primary_dev == BLOCK_DEV_NVME)
+		return nvme_flush();
 	if (!ready)
 		return -1;
 	return ahci_flush();
@@ -323,6 +346,8 @@ int block_dev_ready(int dev)
 {
 	if (dev == BLOCK_DEV_USB)
 		return xhci_msc_ready();
+	if (dev == BLOCK_DEV_NVME)
+		return nvme_ready();
 	return block_ready();
 }
 
@@ -330,6 +355,8 @@ u64 block_dev_sectors(int dev)
 {
 	if (dev == BLOCK_DEV_USB)
 		return xhci_msc_sectors();
+	if (dev == BLOCK_DEV_NVME)
+		return nvme_sectors();
 	return block_sectors();
 }
 
@@ -337,6 +364,8 @@ int block_dev_read(int dev, u64 lba, u32 count, void *buf)
 {
 	if (dev == BLOCK_DEV_USB)
 		return xhci_msc_read(lba, count, buf);
+	if (dev == BLOCK_DEV_NVME)
+		return nvme_read(lba, count, buf);
 	return block_read(lba, count, buf);
 }
 
@@ -344,5 +373,7 @@ int block_dev_write(int dev, u64 lba, u32 count, const void *buf)
 {
 	if (dev == BLOCK_DEV_USB)
 		return xhci_msc_write(lba, count, buf);
+	if (dev == BLOCK_DEV_NVME)
+		return nvme_write(lba, count, buf);
 	return block_write(lba, count, buf);
 }

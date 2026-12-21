@@ -2,6 +2,7 @@
 #include <asm/io.h>
 #include <kernel/printk.h>
 #include <kernel/types.h>
+#include <kernel/persist.h>
 
 void panic(const char *fmt, ...)
 {
@@ -14,6 +15,7 @@ void panic(const char *fmt, ...)
 	vsnprintf(buf, sizeof(buf), fmt, args);
 	va_end(args);
 
+	(void)persist_crash_write(buf);
 	printk("\nKERNEL PANIC: %s\n", buf);
 	printk("System halted.\n");
 

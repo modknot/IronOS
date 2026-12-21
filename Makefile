@@ -62,6 +62,7 @@ UEFI_C_SRCS := \
 	drivers/usb/xhci-irq.c \
 	drivers/acpi/acpi.c \
 	drivers/block/ahci.c \
+	drivers/block/nvme.c \
 	drivers/block/ahci-cmd.c \
 	drivers/block/part.c \
 	drivers/net/virtio-net.c \
@@ -83,7 +84,7 @@ UEFI_C_SRCS := \
 	net/tcp.c \
 	net/ipv6.c \
 	net/dns.c \
-	net/firewall.c \
+	net/firewall.c net/nat.c \
 	net/firewall-parse.c \
 	net/firewall-conn.c \
 	fs/vfs.c \
@@ -92,7 +93,7 @@ UEFI_C_SRCS := \
 	security/security.c \
 	security/auth.c \
 	fs/persist/wal.c \
-	fs/fat/fat32.c \
+	fs/fat/fat32.c fs/exfat/exfat.c fs/exfat/exfat-dir.c fs/exfat/exfat-vfs.c \
 	fs/fat/fat32-io.c \
 	fs/fat/fat32-dir.c \
 	fs/fat/fat32-lfn.c \
@@ -251,8 +252,18 @@ build/tests/firewall_test: $(FW_TEST_SRCS) include/kernel/firewall.h net/firewal
 test-fw: build/tests/firewall_test
 	$<
 
-test: test-ed25519 test-ext2 test-wal test-fw
+EXFAT_TEST_SRCS := tests/exfat_test.c fs/exfat/exfat.c fs/exfat/exfat-dir.c \
+	lib/string.c
 
-.PHONY: all apps uefi bootmap clean test test-ed25519 test-ext2 test-wal test-fw
+build/tests/exfat_test: $(EXFAT_TEST_SRCS)
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOST_CFLAGS) -o $@ $(EXFAT_TEST_SRCS)
+
+test-exfat: build/tests/exfat_test
+	$<
+
+test: test-ed25519 test-ext2 test-wal test-fw test-exfat
+
+.PHONY: all apps uefi bootmap clean test test-ed25519 test-ext2 test-wal test-fw test-exfat
 
 all: uefi

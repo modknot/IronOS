@@ -96,6 +96,8 @@
 #define SYS_NET_DNS6 78
 #define SYS_FLOCK 79
 #define SYS_AUDIT 80
+#define SYS_SPAWN_IO 81
+#define SYS_SETTIME 82
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

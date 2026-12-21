@@ -65,7 +65,7 @@ u16 net_csum_pseudo(u32 src, u32 dst, u8 proto, const void *data, u32 len)
 	return net_csum_fold(sum);
 }
 
-static int route_mac(u32 dst, u8 mac[ETH_ALEN])
+int net_route_mac(u32 dst, u8 mac[ETH_ALEN])
 {
 	u32 nexthop;
 
@@ -73,6 +73,11 @@ static int route_mac(u32 dst, u8 mac[ETH_ALEN])
 		return -1;
 
 	return net_arp_resolve(nexthop, mac, 1000);
+}
+
+static int route_mac(u32 dst, u8 mac[ETH_ALEN])
+{
+	return net_route_mac(dst, mac);
 }
 
 static int ip_emit(u32 dst, u8 proto, u16 id, u16 frag, const void *payload,

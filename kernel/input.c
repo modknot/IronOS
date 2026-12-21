@@ -20,7 +20,7 @@ void input_init(void)
 	claimed = 0;
 }
 
-void input_mouse_push(s8 dx, s8 dy, u8 buttons)
+void input_mouse_push_wheel(s8 dx, s8 dy, u8 buttons, s8 wheel)
 {
 	struct ironos_input_event *ev;
 
@@ -30,10 +30,15 @@ void input_mouse_push(s8 dx, s8 dy, u8 buttons)
 	ev->type = IRONOS_INPUT_MOUSE;
 	ev->a = dx;
 	ev->b = dy;
-	ev->c = buttons;
+	ev->c = (int32_t)((buttons & 0xff) | ((u32)(u8)wheel << 8));
 	mouse_head = (mouse_head + 1) % INPUT_MOUSE_QUEUE;
 	mouse_count++;
 	sched_wake_input();
+}
+
+void input_mouse_push(s8 dx, s8 dy, u8 buttons)
+{
+	input_mouse_push_wheel(dx, dy, buttons, 0);
 }
 
 int input_desktop_claimed(void)

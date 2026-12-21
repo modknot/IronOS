@@ -907,22 +907,36 @@ static long sys_console_read(struct task *task, u64 addr, u64 length)
 		return -EFAULT;
 	if (length > sizeof(kbuf))
 		length = sizeof(kbuf);
-	for (;;) {
-		u32 fg;
-
-		if (task->flags & TASK_FLAG_SIGNALED)
-			return -EINTR;
-		fg = tty_get_fg();
-		if (!fg) {
-			tty_set_fg(task->pid);
-			fg = task->pid;
-		}
-		if (fg != task->pid)
-			return -EPERM;
-		n = tty_poll_raw(kbuf, (size_t)length);
+	if (task->stdio.in_inode) {
+		n = (int)vfs_read(task->stdio.in_inode, kbuf,
+				  (size_t)length, task->stdio.in_pos);
 		if (n > 0)
-			break;
-		task_sleep_ms(5);
+			task->stdio.in_pos += (u64)n;
+		if (n <= 0)
+			return n < 0 ? n : 0;
+	} else if (task->stdio.stdin_pipe) {
+		n = (int)pipe_read(task->stdio.stdin_pipe, kbuf,
+				   (u32)length);
+		if (n <= 0)
+			return n;
+	} else {
+		for (;;) {
+			u32 fg;
+
+			if (task->flags & TASK_FLAG_SIGNALED)
+				return -EINTR;
+			fg = tty_get_fg();
+			if (!fg) {
+				tty_set_fg(task->pid);
+				fg = task->pid;
+			}
+			if (fg != task->pid)
+				return -EPERM;
+			n = tty_poll_raw(kbuf, (size_t)length);
+			if (n > 0)
+				break;
+			task_sleep_ms(5);
+		}
 	}
 	copy = (size_t)n;
 	if (copy > length)
@@ -1309,6 +1323,18 @@ static long sys_setlabel(struct task *task, u64 path_addr, u64 label_addr)
 	return ret;
 }
 
+static long sys_settime(struct task *task, u64 unix_seconds)
+{
+	if (!task || task->cred.uid != 0 || !security_has_cap(CAP_SYS_TIME))
+		return -EPERM;
+	if (unix_seconds < 946684800ULL || unix_seconds > 4102444800ULL)
+		return -EINVAL;
+	if (rtc_set_unix(unix_seconds) < 0)
+		return -EIO;
+	audit_log(AUDIT_POWER, 0, task->pid, 0, "clock set");
+	return 0;
+}
+
 static long sys_power(struct task *task, u64 how)
 {
 	if (task->cred.uid != 0)
@@ -1322,6 +1348,8 @@ static long sys_power(struct task *task, u64 how)
 	} else if (how == IRONOS_POWER_OFF) {
 		if (acpi_poweroff() < 0)
 			outw(0x3400, 0x604);
+	} else if (how == IRONOS_POWER_SLEEP) {
+		acpi_s3_sleep();
 	} else {
 		return -EINVAL;
 	}
@@ -1411,6 +1439,8 @@ static const char *netcmd_name(u64 op)
 		return "fw";
 	case IRONOS_NETCMD_TCPSTREAM:
 		return "tcpstream";
+	case IRONOS_NETCMD_NTP:
+		return "ntp";
 	default:
 		return 0;
 	}
@@ -1436,12 +1466,19 @@ static long sys_net_cmd(struct task *task, u64 op, u64 in_addr, u64 out_addr,
 	int ret;
 	size_t len;
 
-	(void)task;
 	if (!name)
 		return -EINVAL;
 	arg[0] = '\0';
 	if (in_addr && copy_user_path(in_addr, arg, sizeof(arg)) < 0)
 		return -EFAULT;
+	if ((!strcmp(name, "dhcp") ||
+	     (!strcmp(name, "fw") && strncmp(arg, "list", 4) &&
+	      strncmp(arg, "conn", 4))) &&
+	    !security_has_cap(CAP_NET_ADMIN))
+		return -EPERM;
+	if (!strcmp(name, "ntp") && !security_has_cap(CAP_SYS_TIME))
+		return -EPERM;
+	(void)task;
 	memset(out, 0, sizeof(out));
 	if (outlen > sizeof(out))
 		outlen = sizeof(out);
@@ -1819,8 +1856,8 @@ static long sys_redirect(struct task *task, u64 path_addr, u64 flags)
 	int ret;
 
 	if (!path_addr) {
-		task->out_inode = 0;
-		task->out_pos = 0;
+		task->stdio.out_inode = 0;
+		task->stdio.out_pos = 0;
 		return 0;
 	}
 	if (flags & ~(u64)(OPEN_WRITE | OPEN_CREATE | OPEN_TRUNC))
@@ -1860,8 +1897,8 @@ static long sys_redirect(struct task *task, u64 path_addr, u64 flags)
 			goto out;
 		}
 	}
-	task->out_inode = inode;
-	task->out_pos = (flags & OPEN_TRUNC) ? 0 : inode->size;
+	task->stdio.out_inode = inode;
+	task->stdio.out_pos = (flags & OPEN_TRUNC) ? 0 : inode->size;
 	ret = 0;
 
 out:
@@ -1871,16 +1908,24 @@ out:
 #define SPAWN_ARG_MAX 16
 #define SPAWN_ARG_LEN 128
 
-static long sys_spawn(struct task *task, u64 path_addr, u64 argv_addr)
+struct user_spawn_io {
+	s32 in_fd;
+	s32 out_fd;
+	u32 flags;
+	char in_path[256];
+	char out_path[256];
+};
+
+static int copy_spawn_args(struct task *task, u64 path_addr, u64 argv_addr,
+			   char *path, size_t path_size,
+			   char args[SPAWN_ARG_MAX][SPAWN_ARG_LEN],
+			   char **argv, int *argc_out)
 {
-	char path[PATH_MAX];
-	char args[SPAWN_ARG_MAX][SPAWN_ARG_LEN];
-	char *argv[SPAWN_ARG_MAX + 1];
 	u64 cr3 = read_cr3();
 	int argc = 0;
 	int ret;
 
-	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
+	ret = copy_normalized_path(task, path_addr, path, path_size);
 	if (ret < 0)
 		return ret;
 	if (!path[0])
@@ -1907,8 +1952,158 @@ static long sys_spawn(struct task *task, u64 path_addr, u64 argv_addr)
 		}
 	}
 	argv[argc] = 0;
+	*argc_out = argc;
+	return 0;
+}
 
-	ret = user_exec_waited(path, argc, argv, task->pid);
+static long sys_spawn(struct task *task, u64 path_addr, u64 argv_addr)
+{
+	char path[PATH_MAX];
+	char args[SPAWN_ARG_MAX][SPAWN_ARG_LEN];
+	char *argv[SPAWN_ARG_MAX + 1];
+	int argc = 0;
+	int ret;
+
+	ret = copy_spawn_args(task, path_addr, argv_addr, path, sizeof(path),
+			      args, argv, &argc);
+	if (ret < 0)
+		return ret;
+	return user_exec_waited(path, argc, argv, task->pid);
+}
+
+static long sys_spawn_io(struct task *task, u64 path_addr, u64 argv_addr,
+			 u64 io_addr)
+{
+	char path[PATH_MAX];
+	char args[SPAWN_ARG_MAX][SPAWN_ARG_LEN];
+	char *argv[SPAWN_ARG_MAX + 1];
+	struct user_spawn_io *req = 0;
+	struct task_stdio stdio;
+	struct inode *inode;
+	char *file_path = 0;
+	u64 cr3 = read_cr3();
+	int argc = 0;
+	int ret;
+
+	req = kmalloc(sizeof(*req));
+	file_path = kmalloc(PATH_MAX);
+	if (!req || !file_path) {
+		kfree(req);
+		kfree(file_path);
+		return -ENOMEM;
+	}
+	memset(&stdio, 0, sizeof(stdio));
+	memset(req, 0, sizeof(*req));
+	req->in_fd = -1;
+	req->out_fd = -1;
+	if (io_addr) {
+		if (!user_range_mapped(cr3, io_addr, sizeof(*req))) {
+			ret = -EFAULT;
+			goto out;
+		}
+		memcpy(req, (const void *)(uintptr_t)io_addr, sizeof(*req));
+	}
+	if (req->flags & ~IRONOS_SPAWN_OUT_APPEND) {
+		ret = -EINVAL;
+		goto out;
+	}
+	if (req->in_fd >= 0 && req->in_path[0]) {
+		ret = -EINVAL;
+		goto out;
+	}
+	if (req->out_fd >= 0 && req->out_path[0]) {
+		ret = -EINVAL;
+		goto out;
+	}
+	ret = copy_spawn_args(task, path_addr, argv_addr, path, sizeof(path),
+			      args, argv, &argc);
+	if (ret < 0)
+		goto out;
+	if (req->in_fd >= 0) {
+		struct task_file *f;
+
+		if ((u64)req->in_fd >= TASK_FILE_MAX ||
+		    !(f = file_handle(task, (u64)req->in_fd)) ||
+		    !f->pipe || f->pipe_write) {
+			ret = -EBADF;
+			goto out;
+		}
+		stdio.stdin_pipe = f->pipe;
+	}
+	if (req->out_fd >= 0) {
+		struct task_file *f;
+
+		if ((u64)req->out_fd >= TASK_FILE_MAX ||
+		    !(f = file_handle(task, (u64)req->out_fd)) ||
+		    !f->pipe || !f->pipe_write) {
+			ret = -EBADF;
+			goto out;
+		}
+		stdio.stdout_pipe = f->pipe;
+	}
+	if (req->in_path[0]) {
+		ret = normalize_path(task, req->in_path, file_path, PATH_MAX);
+		if (ret < 0)
+			goto out;
+		inode = vfs_lookup_path(file_path, ramfs_root());
+		if (!inode || !S_ISREG(inode->mode)) {
+			ret = -ENOENT;
+			goto out;
+		}
+		if (security_inode_permission(inode, MAY_READ) < 0) {
+			ret = -EACCES;
+			goto out;
+		}
+		stdio.in_inode = inode;
+	}
+	if (req->out_path[0]) {
+		ret = normalize_path(task, req->out_path, file_path, PATH_MAX);
+		if (ret < 0)
+			goto out;
+		inode = vfs_lookup_path(file_path, ramfs_root());
+		if (inode) {
+			if (!S_ISREG(inode->mode)) {
+				ret = -EISDIR;
+				goto out;
+			}
+			if (security_inode_permission(inode, MAY_WRITE) < 0) {
+				ret = -EACCES;
+				goto out;
+			}
+			if (!(req->flags & IRONOS_SPAWN_OUT_APPEND)) {
+				ret = vfs_truncate(inode, 0);
+				if (ret < 0)
+					goto out;
+			}
+		} else {
+			inode = vfs_create_file(ramfs_root(), file_path);
+			if (!inode) {
+				ret = -EACCES;
+				goto out;
+			}
+			if (security_inode_permission(inode, MAY_WRITE) < 0) {
+				ret = -EACCES;
+				goto out;
+			}
+		}
+		stdio.out_inode = inode;
+		stdio.out_pos = (req->flags & IRONOS_SPAWN_OUT_APPEND) ?
+			inode->size : 0;
+	}
+	if (stdio.stdin_pipe)
+		pipe_dup(stdio.stdin_pipe, 0);
+	if (stdio.stdout_pipe)
+		pipe_dup(stdio.stdout_pipe, 1);
+	ret = user_exec_stdio(path, argc, argv, task->pid, &stdio);
+	if (ret < 0) {
+		if (stdio.stdin_pipe)
+			pipe_close(stdio.stdin_pipe, 0);
+		if (stdio.stdout_pipe)
+			pipe_close(stdio.stdout_pipe, 1);
+	}
+out:
+	kfree(file_path);
+	kfree(req);
 	return ret;
 }
 
@@ -1938,7 +2133,7 @@ static void do_syscall_inner(struct pt_regs *regs)
 			regs->rax = (u64)-1;
 			return;
 		}
-		if (task->out_inode) {
+		if (task->stdio.out_inode) {
 			long n;
 
 			if (!user_range_mapped_limit(user_cr3, addr, len,
@@ -1946,15 +2141,41 @@ static void do_syscall_inner(struct pt_regs *regs)
 				regs->rax = (u64)-1;
 				return;
 			}
-			n = (long)vfs_write(task->out_inode,
+			n = (long)vfs_write(task->stdio.out_inode,
 					    (const void *)(uintptr_t)addr,
-					    (size_t)len, task->out_pos);
+					    (size_t)len, task->stdio.out_pos);
 			if (n < 0) {
 				regs->rax = (u64)n;
 				return;
 			}
-			task->out_pos += (u64)n;
+			task->stdio.out_pos += (u64)n;
 			regs->rax = (u64)n;
+			return;
+		}
+		if (task->stdio.stdout_pipe) {
+			while (i < len) {
+				u64 chunk = len - i;
+				long n;
+
+				if (chunk > USER_IO_MAX)
+					chunk = USER_IO_MAX;
+				if (!user_range_mapped(user_cr3, addr + i,
+						       chunk)) {
+					regs->rax = (u64)(i ? i : (u64)-1);
+					return;
+				}
+				memcpy(kbuf, buf + i, (size_t)chunk);
+				n = pipe_write(task->stdio.stdout_pipe, kbuf,
+					       (u32)chunk);
+				if (n < 0) {
+					regs->rax = (u64)(i ? (long)i : n);
+					return;
+				}
+				if (!n)
+					break;
+				i += (u64)n;
+			}
+			regs->rax = i;
 			return;
 		}
 		while (i < len) {
@@ -2279,6 +2500,13 @@ static void do_syscall_inner(struct pt_regs *regs)
 		return;
 	case SYS_AUDIT:
 		regs->rax = (u64)sys_audit(regs->rdi, regs->rsi, regs->rdx);
+		return;
+	case SYS_SPAWN_IO:
+		regs->rax = (u64)sys_spawn_io(task, regs->rdi, regs->rsi,
+					      regs->rdx);
+		return;
+	case SYS_SETTIME:
+		regs->rax = (u64)sys_settime(task, regs->rdi);
 		return;
 
 	default:
