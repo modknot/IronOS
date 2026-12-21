@@ -292,6 +292,22 @@ guest_cmd 'fw list' '1 rules' 20
 guest_cmd 'fw clear' '0 rules' 20
 guest_cmd 'dns6' 'usage: dns6' 20
 guest_cmd 'tcpstream 10.0.2.2 8020 20000' 'tcpstream: 20000 bytes echoed' 80
+guest_cmd 'fw policy in deny' 'in=deny' 20
+guest_cmd 'fw policy out deny' 'out=deny' 20
+guest_cmd 'fw clear' '0 rules' 20
+guest_cmd 'fw add allow out tcp any any 10.0.2.2 8020 state new' '1 rules' 20
+guest_cmd 'fw add allow out tcp any any any any state established' '2 rules' 20
+guest_cmd 'fw add allow in tcp any any any any state established' '3 rules' 20
+guest_cmd 'tcpstream 10.0.2.2 8020 20000' 'tcpstream: 20000 bytes echoed' 80
+guest_cmd 'fw conn' 'connections: 1' 20
+guest_cmd 'fw add deny out tcp any any 10.0.2.2 8020 flags syn' '4 rules' 20
+guest_cmd 'fw list' 'state new' 20
+guest_cmd 'fw del 4' '3 rules' 20
+guest_cmd 'fw log on' 'firewall log: on' 20
+guest_cmd 'fw log off' 'firewall log: off' 20
+guest_cmd 'fw policy in allow' 'in=allow' 20
+guest_cmd 'fw policy out allow' 'out=allow' 20
+guest_cmd 'fw clear' '0 rules' 20
 
 send_line 'run edit.apc /iron/work/note.txt'
 expect "edit> " 30

@@ -84,6 +84,8 @@ UEFI_C_SRCS := \
 	net/ipv6.c \
 	net/dns.c \
 	net/firewall.c \
+	net/firewall-parse.c \
+	net/firewall-conn.c \
 	fs/vfs.c \
 	fs/locks.c \
 	fs/ramfs/ramfs.c \
@@ -239,8 +241,18 @@ build/tests/wal_test: tests/wal_test.c fs/persist/wal.c lib/string.c lib/crc32.c
 test-wal: build/tests/wal_test
 	$<
 
-test: test-ed25519 test-ext2 test-wal
+FW_TEST_SRCS := tests/firewall_test.c net/firewall.c net/firewall-parse.c \
+	net/firewall-conn.c lib/string.c
 
-.PHONY: all apps uefi bootmap clean test test-ed25519 test-ext2 test-wal
+build/tests/firewall_test: $(FW_TEST_SRCS) include/kernel/firewall.h net/firewall.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOST_CFLAGS) -o $@ $(FW_TEST_SRCS)
+
+test-fw: build/tests/firewall_test
+	$<
+
+test: test-ed25519 test-ext2 test-wal test-fw
+
+.PHONY: all apps uefi bootmap clean test test-ed25519 test-ext2 test-wal test-fw
 
 all: uefi

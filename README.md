@@ -524,6 +524,21 @@ IPv4 header, parse options 51/58/59, merge renewed option fields, keep the
 lease duration, renew from the leased source address, and send RELEASE as a
 unicast type-7 message to the leasing server.
 
+The firewall in `net/firewall.c` is stateful. `firewall-parse.c` decodes
+IPv4/IPv6 (including extension headers and non-first fragments) and TCP, UDP
+and ICMP fields; `firewall-conn.c` keeps 128 connection entries with TCP
+600 s, UDP 60 s and ICMP 30 s timeouts, matching forward and reverse
+five-tuples. Up to 64 first-match rules match action, direction, family,
+protocol, CIDR source/destination, port ranges, TCP flag mask/value, ICMP
+type and conntrack state (new/established/invalid). Separate inbound and
+outbound default policies are deny-able; denied packets increment counters
+and go to the audit log when logging is enabled. `fw add ...`, `fw list`,
+`fw del <n>`, `fw clear`, `fw policy in|out allow|deny`, `fw conn` and
+`fw log on|off` drive it; the legacy `fw add deny icmp any any` syntax still
+maps to a direction-any rule. Host tests live in `tests/firewall_test.c`;
+`ci-install.sh` runs a deny-all policy with explicit new/established rules
+over a real TCP stream and checks the conntrack table.
+
 virtio-net is three files; its legacy split ring has to be 4096-byte
 aligned or every completion disappears without a word. The receive buffer
 is recycled only after the previous frame has been dispatched; handing it

@@ -9,7 +9,7 @@
 
 static void net_cmd_print(unsigned int cmd, const char *arg)
 {
-	char out[600];
+	char out[2048];
 	long r;
 
 	out[0] = '\0';

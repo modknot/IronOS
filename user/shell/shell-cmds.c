@@ -255,7 +255,10 @@ void cmd_help(void)
 	io_print("  tcp <ip> <port> <text>  TCP request/response exchange\n");
 	io_print("  dns <name>      resolve an IPv4 name through the built-in DNS\n"
 	       "  dns6 <name>     resolve an IPv6 AAAA name\n"
-	       "  fw list|clear|del <n>|add <allow|deny> <proto> <src|any> <port|any>\n");
+	       "  fw list|conn|clear|del <n>|log on|off  show or manage the stateful firewall\n"
+	       "  fw policy [in|out allow|deny]  set default policy\n"
+	       "  fw add <allow|deny> [in|out|any] <proto> <src> <sport> <dst> <dport>\n"
+	       "         [state any|new|established|invalid] [flags syn,!ack] [icmp-type n] [log]\n");
 	io_print("  slab            show slab allocator stats\n");
 	io_print("  clear           clear the screen\n");
 	io_print("  sync            flush pending filesystem writes\n"

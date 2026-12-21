@@ -1,5 +1,5 @@
-#include <kernel/printk.h>
 /* SPDX-License-Identifier: GPL-2.0 */
+#include <kernel/printk.h>
 #include <kernel/net_svc.h>
 #include <kernel/errno.h>
 #include <kernel/firewall.h>
@@ -87,6 +87,312 @@ static int parse_fw_proto(const char *text, u8 *proto)
 	return 0;
 }
 
+static int parse_fw_dir(const char *text, u8 *dir)
+{
+	if (!strcmp(text, "any"))
+		*dir = NET_FW_DIR_ANY;
+	else if (!strcmp(text, "in"))
+		*dir = NET_FW_DIR_IN;
+	else if (!strcmp(text, "out"))
+		*dir = NET_FW_DIR_OUT;
+	else
+		return -1;
+	return 0;
+}
+
+static int parse_fw_state(const char *text, u8 *state)
+{
+	if (!strcmp(text, "any"))
+		*state = NET_FW_STATE_ANY;
+	else if (!strcmp(text, "new"))
+		*state = NET_FW_STATE_NEW;
+	else if (!strcmp(text, "established"))
+		*state = NET_FW_STATE_ESTABLISHED;
+	else if (!strcmp(text, "invalid"))
+		*state = NET_FW_STATE_INVALID;
+	else
+		return -1;
+	return 0;
+}
+
+static int parse_fw_family(const char *text, u8 *family)
+{
+	if (!strcmp(text, "any"))
+		*family = 0;
+	else if (!strcmp(text, "ipv4"))
+		*family = 4;
+	else if (!strcmp(text, "ipv6"))
+		*family = 6;
+	else
+		return -1;
+	return 0;
+}
+
+static int parse_fw_policy(const char *text, int *policy)
+{
+	if (!strcmp(text, "allow"))
+		*policy = NET_FW_POLICY_ALLOW;
+	else if (!strcmp(text, "deny"))
+		*policy = NET_FW_POLICY_DENY;
+	else
+		return -1;
+	return 0;
+}
+
+static int fw_parse_addr(const char *text, u8 addr[16], u8 *prefix, u8 *set,
+			 u8 *family)
+{
+	char ip_text[64];
+	const char *slash;
+	u32 pfx;
+	size_t n;
+
+	if (!strcmp(text, "any")) {
+		memset(addr, 0, 16);
+		*prefix = 0;
+		*set = 0;
+		*family = 0;
+		return 0;
+	}
+	slash = strchr(text, '/');
+	n = slash ? (size_t)(slash - text) : strlen(text);
+	if (!n || n >= sizeof(ip_text))
+		return -1;
+	memcpy(ip_text, text, n);
+	ip_text[n] = '\0';
+	memset(addr, 0, 16);
+	if (strchr(ip_text, ':')) {
+		if (net_ipv6_parse(ip_text, addr) < 0)
+			return -1;
+		pfx = 128;
+		if (slash && (parse_u32(slash + 1, &pfx) < 0 || pfx > 128))
+			return -1;
+		*prefix = (u8)pfx;
+		*set = 1;
+		*family = 6;
+		return 0;
+	}
+	{
+		u32 v4;
+		u32 limit = 32;
+
+		if (net_parse_ip(ip_text, &v4) < 0)
+			return -1;
+		pfx = limit;
+		if (slash && (parse_u32(slash + 1, &pfx) < 0 || pfx > limit))
+			return -1;
+		memcpy(addr, &v4, 4);
+		*prefix = (u8)pfx;
+		*set = 1;
+		*family = 4;
+		return 0;
+	}
+}
+
+static int fw_parse_port(const char *text, u8 *set, u16 *min, u16 *max)
+{
+	const char *dash;
+	char part[16];
+	size_t n;
+	u32 lo, hi;
+
+	if (!strcmp(text, "any")) {
+		*set = 0;
+		*min = 0;
+		*max = 0;
+		return 0;
+	}
+	dash = strchr(text, '-');
+	n = dash ? (size_t)(dash - text) : strlen(text);
+	if (!n || n >= sizeof(part))
+		return -1;
+	memcpy(part, text, n);
+	part[n] = '\0';
+	if (parse_u32(part, &lo) < 0 || lo > 65535)
+		return -1;
+	if (dash) {
+		if (parse_u32(dash + 1, &hi) < 0 || hi > 65535)
+			return -1;
+	} else {
+		hi = lo;
+	}
+	if (lo > hi)
+		return -1;
+	*set = 1;
+	*min = (u16)lo;
+	*max = (u16)hi;
+	return 0;
+}
+
+static int strncasecmp_local(const char *text, size_t n, const char *word)
+{
+	size_t i;
+
+	if (strlen(word) != n)
+		return 1;
+	for (i = 0; i < n; i++) {
+		char a = text[i];
+
+		if (a >= 'A' && a <= 'Z')
+			a = (char)(a - 'A' + 'a');
+		if (a != word[i])
+			return 1;
+	}
+	return 0;
+}
+
+static int fw_flag_bit(const char *name, size_t n, u8 *bit)
+{
+	if (n == 3 && !strncasecmp_local(name, n, "syn"))
+		*bit = TCP_SYN;
+	else if (n == 3 && !strncasecmp_local(name, n, "ack"))
+		*bit = TCP_ACK;
+	else if (n == 3 && !strncasecmp_local(name, n, "fin"))
+		*bit = TCP_FIN;
+	else if (n == 3 && !strncasecmp_local(name, n, "rst"))
+		*bit = TCP_RST;
+	else if (n == 3 && !strncasecmp_local(name, n, "psh"))
+		*bit = TCP_PSH;
+	else if (n == 3 && !strncasecmp_local(name, n, "urg"))
+		*bit = 0x20;
+	else
+		return -1;
+	return 0;
+}
+
+static int fw_parse_flags(const char *text, u8 *mask, u8 *value)
+{
+	const char *p = text;
+
+	if (!p || !*p)
+		return -1;
+	while (*p) {
+		const char *start;
+		size_t n;
+		u8 bit;
+		int neg = 0;
+
+		if (*p == '!') {
+			neg = 1;
+			p++;
+		}
+		start = p;
+		while (*p && *p != ',')
+			p++;
+		n = (size_t)(p - start);
+		if (fw_flag_bit(start, n, &bit) < 0)
+			return -1;
+		*mask |= bit;
+		if (!neg)
+			*value |= bit;
+		if (*p == ',') {
+			p++;
+			if (!*p)
+				return -1;
+		}
+	}
+	return 0;
+}
+
+static int fw_parse_rule(int argc, char **argv, struct net_fw_rule *rule)
+{
+	int legacy;
+	int opt;
+	int i;
+	u8 sfamily, dfamily;
+	const char *src;
+	const char *dst;
+	const char *sport;
+	const char *dport;
+
+	if (argc < 5)
+		return -EINVAL;
+	memset(rule, 0, sizeof(*rule));
+	if (!strcmp(argv[1], "deny"))
+		rule->action = NET_FW_DENY;
+	else if (!strcmp(argv[1], "allow"))
+		rule->action = NET_FW_ALLOW;
+	else
+		return -EINVAL;
+	legacy = parse_fw_proto(argv[2], &rule->proto) == 0;
+	if (legacy) {
+		src = argv[3];
+		sport = "any";
+		dst = "any";
+		dport = argv[4];
+		opt = 5;
+		rule->direction = NET_FW_DIR_ANY;
+	} else {
+		if (argc < 8)
+			return -EINVAL;
+		if (parse_fw_dir(argv[2], &rule->direction) < 0 ||
+		    parse_fw_proto(argv[3], &rule->proto) < 0)
+			return -EINVAL;
+		src = argv[4];
+		sport = argv[5];
+		dst = argv[6];
+		dport = argv[7];
+		opt = 8;
+	}
+	if (fw_parse_addr(src, rule->src, &rule->src_prefix, &rule->src_set,
+			  &sfamily) < 0 ||
+	    fw_parse_addr(dst, rule->dst, &rule->dst_prefix, &rule->dst_set,
+			  &dfamily) < 0)
+		return -EINVAL;
+	if (rule->src_set && rule->dst_set && sfamily != dfamily)
+		return -EINVAL;
+	rule->family = rule->src_set ? sfamily : (rule->dst_set ? dfamily : 0);
+	if (fw_parse_port(sport, &rule->src_port_set, &rule->src_port_min,
+			  &rule->src_port_max) < 0 ||
+	    fw_parse_port(dport, &rule->dst_port_set, &rule->dst_port_min,
+			  &rule->dst_port_max) < 0)
+		return -EINVAL;
+	for (i = opt; i < argc;) {
+		if (!strcmp(argv[i], "state")) {
+			if (i + 1 >= argc ||
+			    parse_fw_state(argv[i + 1], &rule->state) < 0)
+				return -EINVAL;
+			i += 2;
+		} else if (!strcmp(argv[i], "flags") ||
+			   !strcmp(argv[i], "tcpflags")) {
+			if (i + 1 >= argc ||
+			    (rule->proto != NET_FW_PROTO_TCP &&
+			     rule->proto != NET_FW_PROTO_ANY) ||
+			    fw_parse_flags(argv[i + 1], &rule->tcp_flags_mask,
+					   &rule->tcp_flags_value) < 0)
+				return -EINVAL;
+			i += 2;
+		} else if (!strcmp(argv[i], "icmp-type") ||
+			   !strcmp(argv[i], "icmptype")) {
+			u32 type;
+
+			if (i + 1 >= argc || parse_u32(argv[i + 1], &type) < 0 ||
+			    type > 255)
+				return -EINVAL;
+			rule->icmp_type_set = 1;
+			rule->icmp_type = (u8)type;
+			i += 2;
+		} else if (!strcmp(argv[i], "family")) {
+			u8 family = 0;
+
+			if (i + 1 >= argc ||
+			    parse_fw_family(argv[i + 1], &family) < 0)
+				return -EINVAL;
+			if (family && rule->family && family != rule->family)
+				return -EINVAL;
+			if (family)
+				rule->family = family;
+			i += 2;
+		} else if (!strcmp(argv[i], "log")) {
+			rule->log = 1;
+			i++;
+		} else {
+			return -EINVAL;
+		}
+	}
+	return 0;
+}
+
 static int fw_dispatch(int argc, char **argv, char *out, size_t outlen)
 {
 	if (argc < 1)
@@ -94,6 +400,11 @@ static int fw_dispatch(int argc, char **argv, char *out, size_t outlen)
 	if (!strcmp(argv[0], "list")) {
 		if (out && outlen)
 			net_fw_format(out, outlen);
+		return 0;
+	}
+	if (!strcmp(argv[0], "conn")) {
+		if (out && outlen)
+			net_fw_conn_format(out, outlen);
 		return 0;
 	}
 	if (!strcmp(argv[0], "clear")) {
@@ -112,48 +423,47 @@ static int fw_dispatch(int argc, char **argv, char *out, size_t outlen)
 			net_fw_format(out, outlen);
 		return 0;
 	}
-	if (!strcmp(argv[0], "add")) {
-		int action;
-		u8 proto;
-		u32 src_ip = 0;
-		u32 src_mask = 0;
-		int family = 0;
-		u32 port = 0;
+	if (!strcmp(argv[0], "policy")) {
+		if (argc >= 2) {
+			u8 dir;
+			int policy;
 
-		if (argc < 5)
+			if (argc < 3 || parse_fw_dir(argv[1], &dir) < 0 ||
+			    dir == NET_FW_DIR_ANY ||
+			    parse_fw_policy(argv[2], &policy) < 0)
+				return -EINVAL;
+			net_fw_set_policy(dir, policy);
+		}
+		if (out && outlen)
+			snprintf(out, outlen, "policy: in=%s out=%s log=%s\n",
+				 net_fw_get_policy(NET_FW_DIR_IN) ==
+				 NET_FW_POLICY_DENY ? "deny" : "allow",
+				 net_fw_get_policy(NET_FW_DIR_OUT) ==
+				 NET_FW_POLICY_DENY ? "deny" : "allow",
+				 net_fw_get_log() ? "on" : "off");
+		return 0;
+	}
+	if (!strcmp(argv[0], "log")) {
+		if (argc < 2)
 			return -EINVAL;
-		if (!strcmp(argv[1], "deny"))
-			action = NET_FW_DENY;
-		else if (!strcmp(argv[1], "allow"))
-			action = NET_FW_ALLOW;
+		if (!strcmp(argv[1], "on"))
+			net_fw_set_log(1);
+		else if (!strcmp(argv[1], "off"))
+			net_fw_set_log(0);
 		else
 			return -EINVAL;
-		if (parse_fw_proto(argv[2], &proto) < 0)
-			return -EINVAL;
-		if (strcmp(argv[3], "any")) {
-			char ip_text[32];
-			const char *slash = strchr(argv[3], '/');
-			u32 prefix = 32;
-			size_t n = slash ? (size_t)(slash - argv[3]) : strlen(argv[3]);
+		if (out && outlen)
+			snprintf(out, outlen, "firewall log: %s\n",
+				 net_fw_get_log() ? "on" : "off");
+		return 0;
+	}
+	if (!strcmp(argv[0], "add")) {
+		struct net_fw_rule rule;
+		int ret = fw_parse_rule(argc, argv, &rule);
 
-			if (n >= sizeof(ip_text))
-				return -EINVAL;
-			memcpy(ip_text, argv[3], n);
-			ip_text[n] = '\0';
-			if (slash && (parse_u32(slash + 1, &prefix) < 0 ||
-				      prefix > 32))
-				return -EINVAL;
-			if (net_parse_ip(ip_text, &src_ip) < 0)
-				return -EINVAL;
-			src_mask = prefix == 32 ? 0xffffffffu : ((1u << prefix) - 1);
-			family = 4;
-		}
-		if (strcmp(argv[4], "any")) {
-			if (parse_u32(argv[4], &port) < 0 || port > 65535)
-				return -EINVAL;
-		}
-		if (net_fw_add(action, proto, src_ip, src_mask, family,
-			       (u16)port) < 0)
+		if (ret < 0)
+			return ret;
+		if (net_fw_add_rule(&rule) < 0)
 			return -ENOSPC;
 		if (out && outlen)
 			net_fw_format(out, outlen);
