@@ -43,6 +43,22 @@ void gui_circle_outline(int cx, int cy, int r, u32 color)
 	}
 }
 
+static void draw_minimize_button(const struct window *w)
+{
+	int x = w->x + w->w - gui_scale_px(72);
+	int y = w->y + gui_scale_px(4);
+	int wdt = gui_scale_px(32);
+	int hgt = gui_scale_px(20);
+	int hover = cursor_x >= x && cursor_x < x + wdt &&
+		    cursor_y >= y && cursor_y < y + hgt;
+
+	if (hover)
+		gui_fill_round_rect(x, y, wdt, hgt, RADIUS_SM,
+				    gui_theme_control_hover());
+	gfx_fill(x + gui_scale_px(10), y + gui_scale_px(13),
+		 gui_scale_px(12), gui_scale_px(1), COL_TEXT);
+}
+
 static void draw_close_button(const struct window *w)
 {
 	int x = w->x + w->w - gui_scale_px(40);
@@ -76,7 +92,7 @@ void draw_window(const struct window *w)
 	u32 frame;
 	int ocx0, ocy0, ocx1, ocy1;
 
-	if (!w->visible || !w->paint)
+	if (!w->visible || w->minimized || !w->paint)
 		return;
 
 	gfx_clip_bounds(&ocx0, &ocy0, &ocx1, &ocy1);
@@ -150,6 +166,8 @@ void draw_window(const struct window *w)
 				       w->app >= 0 ? gui_app_name(w->app) :
 						     w->title,
 				       COL_TEXT, FONT_PX_TITLE);
+	if (w->resizable)
+		draw_minimize_button(w);
 	draw_close_button(w);
 
 	{

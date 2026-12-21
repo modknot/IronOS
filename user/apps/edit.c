@@ -188,6 +188,30 @@ int ironos_main(int argc, char **argv)
 			edit_save();
 			continue;
 		}
+		if (!rt_strncmp(line, "y ", 2)) {
+			int index = rt_atoi(line + 2) - 1;
+
+			if (index < 0 || index >= edit_count)
+				rt_puts("edit: invalid line\n");
+			else
+				rt_printf("edit: copied %ld bytes\n",
+					  io_clipboard_set(edit_lines[index]));
+			continue;
+		}
+		if (!rt_strcmp(line, "v") || !rt_strncmp(line, "v ", 2)) {
+			char clip[2048];
+			long n = io_clipboard_get(clip, sizeof(clip) - 1);
+			int index = line[1] ? rt_atoi(line + 2) - 1 : edit_count;
+
+			if (n < 0) {
+				rt_puts("edit: clipboard empty\n");
+				continue;
+			}
+			clip[n] = '\0';
+			if (edit_insert(index, clip) < 0)
+				rt_puts("edit: cannot insert here\n");
+			continue;
+		}
 		if (!rt_strcmp(line, "p")) {
 			edit_print();
 			continue;

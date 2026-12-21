@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+#include <kernel/block.h>
 #include <kernel/errno.h>
 #include <kernel/fs.h>
 #include <kernel/mm.h>
 #include <kernel/security.h>
+#include <kernel/spinlock.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
 
@@ -19,6 +21,7 @@ struct page_cache_entry {
 };
 
 static struct page_cache_entry *page_cache;
+static spinlock_t page_cache_lock = SPINLOCK_INIT;
 
 static int page_cache_slot(const struct inode *inode, u64 index)
 {
@@ -35,6 +38,7 @@ static void page_cache_invalidate(struct inode *inode)
 
 	if (!page_cache || !inode || !inode->ops)
 		return;
+	spin_lock(&page_cache_lock);
 	for (i = 0; i < PAGE_CACHE_PAGES; i++) {
 		struct page_cache_entry *entry = &page_cache[i];
 
@@ -42,6 +46,7 @@ static void page_cache_invalidate(struct inode *inode)
 		    entry->ino == inode->ino)
 			entry->valid = 0;
 	}
+	spin_unlock(&page_cache_lock);
 }
 
 static ssize_t vfs_read_cached(struct inode *inode, void *buf, size_t count,
@@ -54,7 +59,10 @@ static ssize_t vfs_read_cached(struct inode *inode, void *buf, size_t count,
 	if (!count)
 		return 0;
 	if (!page_cache) {
-		page_cache = kzalloc(sizeof(*page_cache) * PAGE_CACHE_PAGES);
+		spin_lock(&page_cache_lock);
+		if (!page_cache)
+			page_cache = kzalloc(sizeof(*page_cache) * PAGE_CACHE_PAGES);
+		spin_unlock(&page_cache_lock);
 		if (!page_cache)
 			return inode->ops->read(inode, buf, count, pos);
 	}
@@ -74,28 +82,41 @@ static ssize_t vfs_read_cached(struct inode *inode, void *buf, size_t count,
 			chunk = count - done;
 		slot = page_cache_slot(inode, index);
 		entry = &page_cache[slot];
+		spin_lock(&page_cache_lock);
 		if (entry->valid && entry->ops == inode->ops &&
 		    entry->ino == inode->ino && entry->index == index) {
-			if (offset >= entry->length)
+			if (offset >= entry->length) {
+				spin_unlock(&page_cache_lock);
 				break;
+			}
 			if (chunk > entry->length - offset)
 				chunk = entry->length - offset;
 			memcpy(out + done, entry->data + offset, chunk);
+			spin_unlock(&page_cache_lock);
 			done += chunk;
 			pos += chunk;
 			continue;
 		}
+		spin_unlock(&page_cache_lock);
 		got = inode->ops->read(inode, page, 4096, index << 12);
 		if (got < 0) {
 			kfree(page);
 			return done ? (ssize_t)done : got;
 		}
-		entry->ops = inode->ops;
-		entry->ino = inode->ino;
-		entry->index = index;
-		entry->length = (u32)got;
-		entry->valid = 1;
-		memcpy(entry->data, page, 4096);
+		spin_lock(&page_cache_lock);
+		if (page_cache[slot].valid && page_cache[slot].ops == inode->ops &&
+		    page_cache[slot].ino == inode->ino &&
+		    page_cache[slot].index == index) {
+			/* Another CPU filled the same slot; keep its copy. */
+		} else {
+			entry->ops = inode->ops;
+			entry->ino = inode->ino;
+			entry->index = index;
+			entry->length = (u32)got;
+			memcpy(entry->data, page, 4096);
+			entry->valid = 1;
+		}
+		spin_unlock(&page_cache_lock);
 		if (!got || offset >= (u32)got)
 			break;
 		if (chunk > (size_t)got - offset)
@@ -130,6 +151,32 @@ struct inode *vfs_lookup_child(struct inode *dir, const char *name)
 	if (security_inode_permission(dir, MAY_EXEC) < 0)
 		return NULL;
 	return dir_lookup(dir, name);
+}
+
+int vfs_fsync(struct inode *inode)
+{
+	(void)inode;
+	return block_flush() < 0 ? -EIO : 0;
+}
+
+int vfs_statfs_path(const char *path, struct vfs_statfs *out)
+{
+	struct inode *inode;
+	int ret;
+
+	if (!path || !out)
+		return -EINVAL;
+	inode = vfs_lookup_path(path, ramfs_root());
+	if (!inode)
+		return -ENOENT;
+	memset(out, 0, sizeof(*out));
+	if (inode->ops && inode->ops->statfs) {
+		ret = inode->ops->statfs(inode, out);
+		return ret < 0 ? ret : 0;
+	}
+	out->fs_type = VFS_FS_RAMFS;
+	out->block_size = 4096;
+	return 0;
 }
 
 const char *vfs_basename(const char *path)
@@ -285,9 +332,14 @@ struct inode *vfs_create_file(struct inode *cwd, const char *path)
 		return NULL;
 
 	if (parent->ops) {
-		if (parent->ops->create)
-			return parent->ops->create(parent, name);
-		return NULL;
+		struct inode *created;
+
+		if (!parent->ops->create)
+			return NULL;
+		created = parent->ops->create(parent, name);
+		if (created)
+			page_cache_invalidate(created);
+		return created;
 	}
 
 	return ramfs_create(parent, name, S_IFREG | 0644);
@@ -538,9 +590,14 @@ int vfs_truncate(struct inode *inode, u64 size)
 		return -EACCES;
 
 	if (inode->ops) {
-		if (inode->ops->truncate)
-			return inode->ops->truncate(inode, size);
-		return -ENOSYS;
+		int ret;
+
+		if (!inode->ops->truncate)
+			return -ENOSYS;
+		page_cache_invalidate(inode);
+		ret = inode->ops->truncate(inode, size);
+		page_cache_invalidate(inode);
+		return ret;
 	}
 
 	return ramfs_truncate(inode, size);

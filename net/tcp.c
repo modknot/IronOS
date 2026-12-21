@@ -12,11 +12,21 @@
 #include <kernel/timer.h>
 #include <kernel/types.h>
 
-#define TCP_WINDOW		16384
-#define TCP_RX_MAX		32768
+#define TCP_WINDOW		65535
+#define TCP_RX_MAX		65536
 #define TCP_MSS			(NET_MTU - 40)
 #define TCP_RTO_MIN		1000
+#define TCP_RTO_MAX		16000
 #define TCP_MAX_RETRIES		5
+#define TCP_RCV_WSCALE		2
+#define TCP_MAX_UNACK		16
+
+struct tcp_seg {
+	u32 seq;
+	u16 len;
+	u16 flags;
+	u8 data[TCP_MSS];
+};
 
 #define TCP_STATE_IDLE		0
 #define TCP_STATE_SYN_SENT	1
@@ -50,6 +60,20 @@ static struct tcp_conn {
 	u32 pending_retries;
 	u64 pending_at;
 	u8 pending_data[TCP_MSS];
+
+	u16 peer_mss;
+	u32 snd_wscale;
+	u32 rcv_wscale;
+	u32 snd_wnd;
+	u32 cwnd;
+	u32 ssthresh;
+	u32 dup_acks;
+	u32 rto_ms;
+	u32 stream_retries;
+	u64 stream_at;
+	u32 unacked_head;
+	u32 unacked_count;
+	struct tcp_seg unacked[TCP_MAX_UNACK];
 } tcp_conns[TCP_MAX_CONNS];
 static struct tcp_conn *cur;
 
@@ -68,15 +92,23 @@ static int tcp_send_seg(u32 dst, u16 dport, u16 sport, u32 seq, u32 ack,
 	th->ack = net_htonl(ack);
 	th->data_off = 0x50;
 	th->flags = flags;
-	u16 win = TCP_WINDOW;
+	u32 win = TCP_WINDOW;
 
-	if (cur && cur->state == TCP_STATE_ESTABLISHED && !cur->data_callback) {
+	if (cur && cur->state == TCP_STATE_ESTABLISHED) {
 		u32 avail = TCP_RX_MAX - cur->rxlen;
 
-		if (avail < win)
-			win = (u16)avail;
+		if (!(flags & TCP_SYN)) {
+			avail >>= cur->rcv_wscale;
+			if (avail > 65535)
+				avail = 65535;
+			th->window = net_htons((u16)avail);
+		} else {
+			th->window = net_htons((u16)avail > TCP_WINDOW ?
+					       TCP_WINDOW : (u16)avail);
+		}
+	} else {
+		th->window = net_htons((u16)win);
 	}
-	th->window = net_htons(win);
 
 	if (len)
 		memcpy(pkt + sizeof(*th), data, len);
@@ -85,6 +117,74 @@ static int tcp_send_seg(u32 dst, u16 dport, u16 sport, u32 seq, u32 ack,
 				       pkt, (u32)sizeof(*th) + len);
 
 	return ip_send(dst, IP_PROTO_TCP, pkt, (u32)sizeof(*th) + len);
+}
+
+static int tcp_send_syn(u32 dst, u16 dport, u16 sport, u32 seq, struct tcp_conn *c)
+{
+	u8 pkt[NET_MTU];
+	struct tcp_hdr *th = (struct tcp_hdr *)pkt;
+	u8 *opt = pkt + sizeof(*th);
+	u16 mss = TCP_MSS;
+
+	memset(pkt, 0, sizeof(*th) + 12);
+	th->sport = net_htons(sport);
+	th->dport = net_htons(dport);
+	th->seq = net_htonl(seq);
+	th->ack = 0;
+	th->data_off = (u8)(((sizeof(*th) + 12) / 4) << 4);
+	th->flags = TCP_SYN;
+	th->window = net_htons(TCP_WINDOW);
+	opt[0] = 2;
+	opt[1] = 4;
+	opt[2] = (u8)(mss >> 8);
+	opt[3] = (u8)(mss & 0xff);
+	opt[4] = 1;
+	opt[5] = 1;
+	opt[6] = 3;
+	opt[7] = 3;
+	opt[8] = (u8)c->rcv_wscale;
+	opt[9] = 4;
+	opt[10] = 2;
+	opt[11] = 0;
+	th->checksum = net_csum_pseudo(net_local_ip(), dst, IP_PROTO_TCP,
+				       pkt, (u32)sizeof(*th) + 12);
+	return ip_send(dst, IP_PROTO_TCP, pkt, (u32)sizeof(*th) + 12);
+}
+
+static void tcp_parse_syn_options(struct tcp_conn *c, const u8 *pkt,
+				  u32 hlen, u32 len)
+{
+	const u8 *opt = pkt + sizeof(struct tcp_hdr);
+	const u8 *end = pkt + (hlen < len ? hlen : len);
+	u32 mss = TCP_MSS;
+
+	while (opt < end) {
+		u8 kind = *opt++;
+
+		if (kind == 0)
+			break;
+		if (kind == 1)
+			continue;
+		if (opt >= end)
+			break;
+		{
+			u8 olen = *opt++;
+
+			if (olen < 2 || opt + olen - 2 > end)
+				break;
+			if (kind == 2 && olen == 4) {
+				u32 v = ((u32)opt[0] << 8) | opt[1];
+
+				if (v >= 536 && v < mss)
+					mss = v;
+			} else if (kind == 3 && olen == 3) {
+				if (opt[0] <= 14)
+					c->snd_wscale = opt[0];
+			}
+			opt += olen - 2;
+		}
+	}
+	c->peer_mss = (u16)mss;
 }
 
 static void tcp_clear_pending(void)
@@ -158,6 +258,125 @@ static int tcp_retransmit(void)
 	return 1;
 }
 
+static u32 tcp_stream_inflight(const struct tcp_conn *c)
+{
+	u32 used = 0;
+	u32 i;
+
+	for (i = 0; i < c->unacked_count; i++) {
+		const struct tcp_seg *seg =
+			&c->unacked[(c->unacked_head + i) % TCP_MAX_UNACK];
+
+		used += seg->len;
+	}
+	return used;
+}
+
+static void tcp_stream_drop_acked(struct tcp_conn *c, u32 ack, u32 *acked_out)
+{
+	u32 acked = 0;
+
+	while (c->unacked_count) {
+		struct tcp_seg *seg = &c->unacked[c->unacked_head];
+
+		if (TCP_SEQ_LE(seg->seq + seg->len, ack)) {
+			acked += seg->len;
+			c->unacked_head = (c->unacked_head + 1) % TCP_MAX_UNACK;
+			c->unacked_count--;
+			continue;
+		}
+		if (TCP_SEQ_LT(seg->seq, ack)) {
+			u32 cut = ack - seg->seq;
+
+			if (cut < seg->len) {
+				memmove(seg->data, seg->data + cut,
+					seg->len - cut);
+				seg->seq += cut;
+				seg->len = (u16)(seg->len - cut);
+				acked += cut;
+			}
+		}
+		break;
+	}
+	*acked_out = acked;
+}
+
+static void tcp_stream_ack(u32 ack, u8 flags, u16 win_field, u32 old_una)
+{
+	u32 acked = 0;
+	u32 mss;
+
+	if (!cur || cur->state != TCP_STATE_ESTABLISHED || !(flags & TCP_ACK))
+		return;
+	cur->snd_wnd = (u32)win_field << cur->snd_wscale;
+	mss = cur->peer_mss ? cur->peer_mss : TCP_MSS;
+	if (TCP_SEQ_LT(old_una, ack) && TCP_SEQ_LE(ack, cur->snd_nxt)) {
+		cur->snd_una = ack;
+		tcp_stream_drop_acked(cur, ack, &acked);
+		if (acked) {
+			if (cur->cwnd < cur->ssthresh)
+				cur->cwnd += (acked < mss ? acked : mss);
+			else
+				cur->cwnd += (mss * mss) / (cur->cwnd ? cur->cwnd : mss);
+			if (cur->cwnd < mss)
+				cur->cwnd = mss;
+			if (cur->cwnd > TCP_MAX_UNACK * mss)
+				cur->cwnd = TCP_MAX_UNACK * mss;
+			cur->dup_acks = 0;
+			cur->stream_retries = 0;
+			cur->rto_ms = TCP_RTO_MIN;
+			cur->stream_at = get_jiffies() + cur->rto_ms;
+		}
+	}
+	if (old_una == ack && cur->unacked_count && cur->peer_mss &&
+	    (flags & TCP_ACK)) {
+		cur->dup_acks++;
+		if (cur->dup_acks == 3) {
+			struct tcp_seg *seg = &cur->unacked[cur->unacked_head];
+
+			cur->ssthresh = cur->cwnd / 2;
+			if (cur->ssthresh < 2 * mss)
+				cur->ssthresh = 2 * mss;
+			cur->cwnd = cur->ssthresh + 3 * mss;
+			tcp_send_seg(cur->rip, cur->rport, cur->lport,
+				     seg->seq, cur->rcv_nxt, seg->flags,
+				     seg->data, seg->len);
+			cur->stream_at = get_jiffies() + cur->rto_ms;
+		}
+	}
+}
+
+static int tcp_stream_retransmit(void)
+{
+	u64 now;
+	struct tcp_seg *seg;
+
+	if (!cur || cur->state != TCP_STATE_ESTABLISHED ||
+	    !cur->unacked_count)
+		return 0;
+	now = get_jiffies();
+	if (now < cur->stream_at)
+		return 0;
+	if (cur->stream_retries >= TCP_MAX_RETRIES * 2) {
+		cur->failed = 1;
+		return -1;
+	}
+	cur->stream_retries++;
+	cur->ssthresh = cur->cwnd / 2;
+	if (cur->ssthresh < 2 * TCP_MSS)
+		cur->ssthresh = 2 * TCP_MSS;
+	cur->cwnd = cur->peer_mss ? cur->peer_mss : TCP_MSS;
+	cur->dup_acks = 0;
+	seg = &cur->unacked[cur->unacked_head];
+	tcp_send_seg(cur->rip, cur->rport, cur->lport, seg->seq,
+		     cur->rcv_nxt, seg->flags, seg->data, seg->len);
+	cur->rto_ms *= 2;
+	if (cur->rto_ms > TCP_RTO_MAX)
+		cur->rto_ms = TCP_RTO_MAX;
+	cur->stream_at = now + cur->rto_ms;
+	return 1;
+}
+
 static void tcp_input_conn(const u8 *pkt, u32 len, u32 src, u32 dst)
 {
 	const struct tcp_hdr *th = (const struct tcp_hdr *)pkt;
@@ -197,6 +416,13 @@ static void tcp_input_conn(const u8 *pkt, u32 len, u32 src, u32 dst)
 		cur->rcv_nxt = seq + 1;
 		cur->snd_una = ack;
 		tcp_clear_pending();
+		tcp_parse_syn_options(cur, pkt, hlen, len);
+		cur->snd_wnd = net_ntohs(th->window);
+		if (cur->snd_wnd < cur->peer_mss)
+			cur->snd_wnd = cur->peer_mss;
+		cur->cwnd = cur->peer_mss;
+		cur->ssthresh = TCP_MAX_UNACK * cur->peer_mss;
+		cur->rto_ms = TCP_RTO_MIN;
 		cur->state = TCP_STATE_ESTABLISHED;
 		tcp_send_seg(cur->rip, cur->rport, cur->lport, cur->snd_nxt,
 			     cur->rcv_nxt, TCP_ACK, NULL, 0);
@@ -206,9 +432,14 @@ static void tcp_input_conn(const u8 *pkt, u32 len, u32 src, u32 dst)
 	if (cur->state != TCP_STATE_ESTABLISHED)
 		return;
 
-	tcp_ack(ack, flags);
-	if (cur->failed)
-		return;
+	{
+		u32 prev_una = cur->snd_una;
+
+		tcp_ack(ack, flags);
+		if (cur->failed)
+			return;
+		tcp_stream_ack(ack, flags, net_ntohs(th->window), prev_una);
+	}
 
 	if (dlen > 0) {
 		if (seq == cur->rcv_nxt) {
@@ -271,7 +502,7 @@ static int tcp_wait(u64 deadline, int (*done)(void))
 			return 0;
 		if (cur->rst || cur->failed)
 			return -1;
-		if (tcp_retransmit() < 0)
+		if (tcp_retransmit() < 0 || tcp_stream_retransmit() < 0)
 			return -1;
 		net_poll();
 	}
@@ -332,11 +563,13 @@ static int tcp_request(u32 ip, u16 port, const void *req, u32 reqlen,
 	cur->snd_nxt = 0x10000000UL;
 	cur->snd_una = cur->snd_nxt;
 	cur->state = TCP_STATE_SYN_SENT;
+	cur->peer_mss = TCP_MSS;
+	cur->rcv_wscale = TCP_RCV_WSCALE;
+	cur->rto_ms = TCP_RTO_MIN;
 	cur->data_callback = callback;
 	cur->data_callback_arg = arg;
 
-	if (tcp_send_seg(ip, port, cur->lport, cur->snd_nxt, 0,
-			 TCP_SYN, NULL, 0) < 0)
+	if (tcp_send_syn(ip, port, cur->lport, cur->snd_nxt, cur) < 0)
 		return -1;
 	if (tcp_arm(cur->snd_nxt, TCP_SYN, NULL, 0) < 0)
 		return -1;
@@ -434,8 +667,10 @@ int net_tcp_open(u32 ip, u16 port, u32 timeout_ms)
 	cur->snd_nxt = 0x10000000UL + (u32)slot * 0x1000000UL;
 	cur->snd_una = cur->snd_nxt;
 	cur->state = TCP_STATE_SYN_SENT;
-	if (tcp_send_seg(ip, port, cur->lport, cur->snd_nxt, 0,
-			 TCP_SYN, NULL, 0) < 0 ||
+	cur->peer_mss = TCP_MSS;
+	cur->rcv_wscale = TCP_RCV_WSCALE;
+	cur->rto_ms = TCP_RTO_MIN;
+	if (tcp_send_syn(ip, port, cur->lport, cur->snd_nxt, cur) < 0 ||
 	    tcp_arm(cur->snd_nxt, TCP_SYN, NULL, 0) < 0) {
 		cur->state = TCP_STATE_IDLE;
 		return -1;
@@ -452,30 +687,61 @@ int net_tcp_open(u32 ip, u16 port, u32 timeout_ms)
 int net_tcp_send(int id, const void *data, u32 len)
 {
 	const u8 *p = data;
+	u32 target;
+	u64 deadline;
 
 	if (id < 0 || id >= TCP_MAX_CONNS)
 		return -1;
 	cur = &tcp_conns[id];
 	if (cur->state != TCP_STATE_ESTABLISHED)
 		return -1;
-	while (len) {
-		u32 chunk = len > TCP_MSS ? TCP_MSS : len;
-		u32 seq = cur->snd_nxt;
-		u64 deadline;
+	target = cur->snd_nxt + len;
+	deadline = get_jiffies() + 8000;
+	while (cur->snd_una != target) {
+		u32 mss = cur->peer_mss ? cur->peer_mss : TCP_MSS;
+		u32 budget;
 
-		if (tcp_send_seg(cur->rip, cur->rport, cur->lport, seq,
-				 cur->rcv_nxt, TCP_PSH | TCP_ACK, p, chunk) < 0)
+		if (cur->rst || cur->failed || get_jiffies() >= deadline)
 			return -1;
-		if (tcp_arm(seq, TCP_PSH | TCP_ACK, p, chunk) < 0)
+		budget = cur->cwnd < cur->snd_wnd ? cur->cwnd : cur->snd_wnd;
+		while (cur->snd_nxt != target &&
+		       cur->unacked_count < TCP_MAX_UNACK &&
+		       tcp_stream_inflight(cur) < budget) {
+			u32 inflight = tcp_stream_inflight(cur);
+			u32 allowed = budget - inflight;
+			u32 remaining = target - cur->snd_nxt;
+			u32 chunk = remaining < mss ? remaining : mss;
+			struct tcp_seg *seg;
+
+			if (chunk > allowed)
+				chunk = allowed;
+			if (!chunk)
+				break;
+			seg = &cur->unacked[(cur->unacked_head +
+					     cur->unacked_count) % TCP_MAX_UNACK];
+			seg->seq = cur->snd_nxt;
+			seg->len = (u16)chunk;
+			seg->flags = TCP_PSH | TCP_ACK;
+			memcpy(seg->data, p, chunk);
+			if (tcp_send_seg(cur->rip, cur->rport, cur->lport,
+					 seg->seq, cur->rcv_nxt, seg->flags,
+					 seg->data, chunk) < 0) {
+				return -1;
+			}
+			if (!cur->unacked_count)
+				cur->stream_at = get_jiffies() + cur->rto_ms;
+			cur->unacked_count++;
+			cur->snd_nxt += chunk;
+			p += chunk;
+			len -= chunk;
+		}
+		if (cur->snd_una == target)
+			break;
+		if (tcp_stream_retransmit() < 0)
 			return -1;
-		cur->snd_nxt += chunk;
-		deadline = get_jiffies() + 5000;
-		if (tcp_wait(deadline, data_acked) != 0 ||
-		    cur->rst || cur->failed)
-			return -1;
-		p += chunk;
-		len -= chunk;
+		net_poll();
 	}
+	cur->dup_acks = 0;
 	return 0;
 }
 

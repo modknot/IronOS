@@ -15,6 +15,8 @@
 
 #include "gui.h"
 
+int gui_keyboard_filter(char c);
+
 enum {
 	DIRTY_FULL = 1,
 	DIRTY_TERMINAL = 2,
@@ -145,6 +147,10 @@ void gui_run(void)
 
 			if (gui_is_locked()) {
 				gui_lock_input(c);
+				continue;
+			}
+			if (gui_keyboard_filter((char)c)) {
+				gui_mark_dirty();
 				continue;
 			}
 			if (!term_win.visible)

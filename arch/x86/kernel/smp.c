@@ -247,6 +247,7 @@ void smp_start_aps(void)
 		else
 			printk("smp: per-cpu runqueue probe timed out\n");
 	}
+	printk("smp: %d CPU(s) online\n", online + 1);
 }
 
 void smp_print_info(void)

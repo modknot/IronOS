@@ -196,6 +196,7 @@ void net_tcp_close(int id);
 
 /* DNS over UDP (net/dns.c). */
 int net_dns_lookup(const char *name, u32 *out_ip, u32 timeout_ms);
+int net_dns_lookup6(const char *name, u8 out_ip6[16], u32 timeout_ms);
 
 /* IPv6 link-local addressing, ICMPv6 echo and neighbour discovery. */
 void net_ipv6_local(u8 addr[16]);
@@ -218,6 +219,8 @@ void net_route_show(void);
 #define IO_NET_TCP 4
 #define IO_NET_DNS 5
 #define IO_NET_ROUTE 6
+#define IO_NET_FW 7
+#define IO_NET_TCPSTREAM 8
 
 long io_net_cmd(unsigned int op, const char *in, char *out, size_t outlen);
 long io_net_connect(unsigned int ip, unsigned int port,
@@ -226,5 +229,6 @@ long io_net_send(long fd, const void *buf, size_t len);
 long io_net_recv(long fd, void *buf, size_t len, unsigned int timeout_ms);
 long io_net_close(long fd);
 long io_net_dns(const char *host, unsigned int *out_ip);
+long io_net_dns6(const char *host, unsigned char out_ip6[16]);
 
 #endif /* _IRONOS_IO_NET_H */

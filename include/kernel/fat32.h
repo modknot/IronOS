@@ -15,11 +15,13 @@ struct fat32_info {
 	u32 total_clusters;
 	u64 total_sectors;
 	u64 part_lba;
+	u32 free_clusters;
 };
 
 int fat32_mount(void);
 int fat32_ready(void);
 const struct fat32_info *fat32_get_info(void);
+u32 fat32_free_cluster_count(void);
 
 int fat32_list(const char *path,
 	       int (*cb)(const char *name, u64 size, u8 attr, void *arg),

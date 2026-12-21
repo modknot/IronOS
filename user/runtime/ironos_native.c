@@ -159,6 +159,32 @@ long ironos_rename(const char *oldpath, const char *newpath)
 			       (uintptr_t)newpath);
 }
 
+long ironos_fsync(long handle)
+{
+	return ironos_syscall2(IRONOS_SYS_FSYNC, (uintptr_t)handle, 0);
+}
+
+long ironos_sync(void)
+{
+	return ironos_syscall0(IRONOS_SYS_SYNC);
+}
+
+long ironos_clip_set(const char *data, size_t len)
+{
+	return ironos_syscall2(IRONOS_SYS_CLIP_SET, (uintptr_t)data, len);
+}
+
+long ironos_clip_get(char *out, size_t cap)
+{
+	return ironos_syscall2(IRONOS_SYS_CLIP_GET, (uintptr_t)out, cap);
+}
+
+long ironos_statfs(const char *path, struct ironos_statfs *out)
+{
+	return ironos_syscall2(IRONOS_SYS_STATFS, (uintptr_t)path,
+			       (uintptr_t)out);
+}
+
 long ironos_wait(long pid, unsigned int *code)
 {
 	return ironos_syscall2(IRONOS_SYS_WAIT, (uintptr_t)pid,
@@ -439,6 +465,24 @@ long ironos_sysinfo_console_line(unsigned int index, char *out,
 {
 	return ironos_syscall4(IRONOS_SYS_SYSINFO, IRONOS_SYSINFO_CONSOLE_LINE,
 			       index, (uintptr_t)out, size);
+}
+
+long ironos_audit(int op, char *buf, size_t cap)
+{
+	return ironos_syscall3(IRONOS_SYS_AUDIT, (uintptr_t)op,
+			       (uintptr_t)buf, (uintptr_t)cap);
+}
+
+long ironos_flock(long handle, int op)
+{
+	return ironos_syscall2(IRONOS_SYS_FLOCK, (uintptr_t)handle,
+			       (uintptr_t)op);
+}
+
+long ironos_net_dns6(const char *host, unsigned char out_ip6[16])
+{
+	return ironos_syscall2(IRONOS_SYS_NET_DNS6, (uintptr_t)host,
+			       (uintptr_t)out_ip6);
 }
 
 long ironos_net_cmd(unsigned int op, const char *in, char *out,

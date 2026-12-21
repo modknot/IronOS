@@ -37,5 +37,8 @@ void gui_lock_paint(void);
 
 long io_desktop_cmd(unsigned int cmd, const void *in, void *out,
 		    size_t outlen);
+long io_clipboard_set(const char *text);
+long io_clipboard_get(char *buf, size_t cap);
+long io_clipboard_clear(void);
 
 #endif /* _IRONOS_IO_GUI_H */

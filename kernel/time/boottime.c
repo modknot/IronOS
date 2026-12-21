@@ -39,9 +39,7 @@ u64 boot_elapsed_ms(void)
 {
 	if (!boot_time_ready)
 		boot_time_init();
-	if (!stage_count)
-		return (timer_tsc_now() - stage_origin) / stage_ticks_per_ms;
-	return stage_ms[stage_count - 1];
+	return (timer_tsc_now() - stage_origin) / stage_ticks_per_ms;
 }
 
 void boot_time_print(void)

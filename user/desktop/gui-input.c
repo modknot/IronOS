@@ -14,6 +14,9 @@ int cursor_visible = 1;
 static int dragging;
 static int drag_dx;
 static int drag_dy;
+static int resizing;
+static int resize_dx;
+static int resize_dy;
 static struct window *drag_win;
 
 /* Provided by the shell command table; linked from shell-cmds.c. */
@@ -35,7 +38,7 @@ static struct window *hit(int x, int y)
 	for (i = 0; i < n; i++) {
 		struct window *w = order[i];
 
-		if (!w->visible)
+		if (!w->visible || w->minimized)
 			continue;
 		if (x >= w->x && x < w->x + w->w && y >= w->y && y < w->y + w->h)
 			return w;
@@ -50,6 +53,23 @@ static int point_in_close(const struct window *w, int x, int y)
 	       x < w->x + w->w - gui_scale_px(8) &&
 	       y >= w->y + gui_scale_px(4) &&
 	       y < w->y + gui_scale_px(24);
+}
+
+static int point_in_minimize(const struct window *w, int x, int y)
+{
+	return x >= w->x + w->w - gui_scale_px(72) &&
+	       x < w->x + w->w - gui_scale_px(40) &&
+	       y >= w->y + gui_scale_px(4) &&
+	       y < w->y + gui_scale_px(24);
+}
+
+static int point_in_resize(const struct window *w, int x, int y)
+{
+	int grip = gui_scale_px(18);
+
+	return w->resizable &&
+	       x >= w->x + w->w - grip && x < w->x + w->w &&
+	       y >= w->y + w->h - grip && y < w->y + w->h;
 }
 
 static int point_in_start_button(int x, int y)
@@ -174,8 +194,18 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 				gui_start_set_open(1);
 			} else {
 				app = taskbar_app_at(cursor_x, cursor_y);
-				if (app >= 0)
-					gui_launch_app(app);
+				if (app >= 0) {
+					struct window *tw = gui_apps[app].win;
+
+					if (tw->visible && tw->minimized) {
+						tw->minimized = 0;
+						top_win = tw;
+					} else if (tw->visible && top_win == tw) {
+						gui_window_minimize(app);
+					} else {
+						gui_launch_app(app);
+					}
+				}
 				else if (cursor_x >= (int)gfx_width() -
 						     gui_scale_px(124))
 					gui_launch_app(3);
@@ -220,6 +250,13 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 				top_win = w;
 				if (point_in_close(w, cursor_x, cursor_y)) {
 					gui_window_close(w->app);
+				} else if (point_in_minimize(w, cursor_x, cursor_y)) {
+					gui_window_minimize(w->app);
+				} else if (point_in_resize(w, cursor_x, cursor_y)) {
+					resizing = 1;
+					drag_win = w;
+					resize_dx = w->x + w->w - cursor_x;
+					resize_dy = w->y + w->h - cursor_y;
 				} else if (w->app == APP_SETTINGS &&
 					   gui_settings_click(cursor_x, cursor_y)) {
 					/* Settings control consumed the click. */
@@ -245,9 +282,26 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 		}
 	} else if (!(buttons & 1)) {
 		dragging = 0;
+		resizing = 0;
 	}
 
-	if (dragging && drag_win) {
+	if (resizing && drag_win) {
+		int maxw = (int)gfx_width() - drag_win->x;
+		int maxh = (int)gfx_height() - TASKBAR_H - drag_win->y;
+		int nw = cursor_x + resize_dx - drag_win->x;
+		int nh = cursor_y + resize_dy - drag_win->y;
+
+		if (nw < gui_scale_px(280))
+			nw = gui_scale_px(280);
+		if (nh < gui_scale_px(180))
+			nh = gui_scale_px(180);
+		if (nw > maxw)
+			nw = maxw;
+		if (nh > maxh)
+			nh = maxh;
+		drag_win->w = nw;
+		drag_win->h = nh;
+	} else if (dragging && drag_win) {
 		int max_y = (int)gfx_height() - TASKBAR_H - TITLE_H;
 
 		drag_win->x = cursor_x - drag_dx;
@@ -277,7 +331,7 @@ void gui_mouse_event(s8 dx, s8 dy, u8 buttons)
 	}
 
 	prev_buttons = buttons;
-	if (old_buttons || buttons || (dragging && drag_win))
+	if (old_buttons || buttons || ((dragging || resizing) && drag_win))
 		full_redraw = 1;
 	if (gui_hover_app != old_hover_app ||
 	    gui_hover_zone != old_hover_zone)

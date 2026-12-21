@@ -331,6 +331,19 @@ int main(void)
 
 	security_init();
 	assert(ext2_mount_all() == 1);
+	{
+		struct vfs_statfs st;
+
+		assert(vfs_statfs_path("/iron", &st) == 0);
+		assert(st.fs_type == VFS_FS_EXT2);
+		assert(st.block_size == 1024);
+		assert(st.total_blocks > 0);
+		assert(st.free_blocks <= st.total_blocks);
+		assert(vfs_statfs_path("/", &st) == 0);
+		assert(st.fs_type == VFS_FS_RAMFS);
+		assert(st.block_size == 4096);
+		assert(vfs_fsync(NULL) == 0);
+	}
 	file = vfs_lookup_path("/iron/hello", ramfs_root());
 	assert(file);
 	assert(file->uid == 1000 && file->gid == 100);

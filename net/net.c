@@ -3,6 +3,7 @@
  * Device registration, frame I/O and the receive dispatch.
  */
 
+#include <kernel/firewall.h>
 #include <kernel/net.h>
 #include <kernel/string.h>
 #include <kernel/types.h>
@@ -93,6 +94,10 @@ void net_poll(void)
 			stats.rx_dropped++;
 			continue;
 		}
+		if (!net_fw_filter_frame(frame, len, 0)) {
+			stats.rx_dropped++;
+			continue;
+		}
 
 		switch (net_ntohs(eth->type)) {
 		case ETH_TYPE_ARP:
@@ -119,6 +124,8 @@ int net_send_frame(const void *frame, u32 len)
 		return -1;
 
 	if (!frame || len < ETH_HDR_LEN || len > NET_FRAME_MAX)
+		return -1;
+	if (!net_fw_filter_frame(frame, len, 1))
 		return -1;
 
 	rc = netdev->send(frame, len);

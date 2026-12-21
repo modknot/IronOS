@@ -318,6 +318,16 @@ needs no local QEMU, EDK2 firmware or toolchain:
   ESP under OVMF, captures a screenshot, injects shifted symbols and keypad
   input through the QEMU monitor, and requires the exact echo on COM1. Any
   panic/#PF/#GP fails the run.
+- **SMP** — `scripts/ci-smp.sh` boots the autoterm ESP with `-smp 2` and
+  requires `smp: detected 2 CPU(s), 2 online` plus the per-CPU runqueue probe
+  on CPU 1.
+- **ACPI** — a separate build with `-DIRONOS_CI_ACPI_POWEROFF` requests `_S5`
+  shutdown six seconds after userspace starts; `scripts/ci-power.sh` requires
+  QEMU to exit and the serial log to contain the parsed PM1 control address.
+- **SDK** — `scripts/ironos-sdk.sh self-test` compiles and packages
+  `examples/hello/hello.c` without the kernel build tree.
+- **docs** — `.github/workflows/docs.yml` renders README and `Documentation/`
+  through `scripts/build-docs.sh` and deploys them to GitHub Pages.
 - **publish-iso** — every push to `main` publishes `IronOS.iso`,
   `IronOS-bundle-<version>.zip` and `ironos-apps-1.0.mexi` as Release
   `v<version>`, taking the version from `include/ironos/version.h` and
@@ -499,9 +509,14 @@ reported separately from successful packet counters.
 1500 bytes are split on the 8-byte boundary (1480 bytes per fragment).
 `ipv4-frag.c` reassembles into four fixed slots capped at 4096 bytes, with
 a 30-second timeout. `udp.c` has four bind slots and `net_udp_recv_on()`
-for per-port waits. `tcp.c` is a single synchronous client: the last
-unacknowledged segment is copied for retransmission, RTO starts at 1 s,
-doubles, caps at 16 s, and gives up after five retries. `dns.c` follows
+for per-port waits. `tcp.c` advertises MSS, window scale and SACK-permitted
+in SYN, parses the peer's SYN-ACK options, enforces the peer receive window
+and keeps up to 16 unacknowledged segments in flight. Slow start grows the
+congestion window per acknowledged byte; congestion avoidance grows it by
+MSS*MSS/cwnd; three duplicate ACKs trigger fast retransmit and RTO doubles
+from 1 s up to 16 s. The receive buffer is 64 KiB; `tcpstream <ip> <port>
+<bytes>` opens a persistent connection, uploads a pattern and verifies the
+echoed bytes. `dns.c` follows
 compression pointers with a jump limit, checks the response ID/flags, skips
 CNAME records, validates question type/class, and retries three times.
 `dhcp.c`/`dhcp-packet.c` validate the DHCP transaction, client MAC and
@@ -599,9 +614,12 @@ space included.
 `init.apc` starts `/bin/desktop.apc` as pid 2 and `/bin/sh.apc` as pid 3.
 The desktop opens with no windows. Six icons sit in the left column — Terminal, Files, System,
 Clock, Network, Settings — and the same six are pinned to the task bar.
-Click an icon; drag by the title bar; the caption close button hides the
-window; the bar or icon brings it back. Keys only reach the shell while the
-terminal is open.
+Click an icon; drag by the title bar; the caption minimize button hides the
+window and clicking its task-bar tile restores or hides it; the close button
+closes the window. Drag the bottom-right corner to resize a window; the
+minimum size is 280x180 logical pixels. Keys go to the active editor when
+it is front-most (Ctrl+C copies the buffer to the system clipboard, Ctrl+V
+pastes) and otherwise to the terminal while it is open.
 
 The start button opens a menu with six pinned tiles plus a power tile. The
 bar carries start, search, pins, network/volume and the RTC clock.
@@ -666,8 +684,10 @@ The ones worth knowing:
 ```
 ls    cd     cat    echo >   stat   free   uptime
 date  vmm    slab   disk     fatls  fatcat fatput
-net   ping   dns    tcp      udp    hda    beep
-boottime  hw  pkg  run  user  kill  sleep  guiperf  poweroff
+net   ping   ping6  dns      dns6   route  fw     dhcp
+tcp   tcpstream  udp  hda    beep     volume play   sync   df
+clip  audit  boottime  hw   pkg    run    user   kill
+sleep  guiperf  reboot  poweroff
 ```
 
 Paths, directories, `..` and redirection all go through the VFS.
@@ -685,9 +705,9 @@ kernel/authsys.c authentication and credential syscall bridge
 kernel/net_svc.c network syscall bridge
 kernel/sysinfo.c sysinfo formatting for the userland system panel
 drivers/tty/     TTY layer, framebuffer console and job control hooks
-drivers/         serial, RTC, PS/2 keyboard/mouse, xHCI, AHCI, HDA, virtio-net, RTL8168
+drivers/         ACPI, serial, RTC, PS/2 keyboard/mouse, xHCI, AHCI, HDA, virtio-net, RTL8168
 fs/              VFS and ramfs; FAT32, NTFS and ext2 split by layer
-net/             net core, ARP, DHCP, IPv4/IPv6, fragments, routes, UDP, TCP, DNS
+net/             net core, ARP, DHCP, IPv4/IPv6, fragments, routes, UDP, TCP, DNS, firewall
 security/        authentication core
 user/runtime/    native runtime; only ring-3 code issuing int 0x80
 user/lib/io/     IronOS io_* library (fs, process, console, auth, net, gui)

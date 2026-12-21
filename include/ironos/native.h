@@ -55,6 +55,16 @@ long ironos_getcwd(char *buf, size_t size);
 
 long ironos_rename(const char *oldpath, const char *newpath);
 
+long ironos_fsync(long handle);
+
+long ironos_sync(void);
+
+long ironos_clip_set(const char *data, size_t len);
+
+long ironos_clip_get(char *out, size_t cap);
+
+long ironos_statfs(const char *path, struct ironos_statfs *out);
+
 long ironos_wait(long pid, unsigned int *code);
 
 long ironos_redirect(const char *path, unsigned int flags);
@@ -179,6 +189,12 @@ long ironos_net_recv(long fd, void *buf, size_t len,
 long ironos_net_close(long fd);
 
 long ironos_net_dns(const char *host, unsigned int *out_ip);
+
+long ironos_net_dns6(const char *host, unsigned char out_ip6[16]);
+
+long ironos_flock(long handle, int op);
+
+long ironos_audit(int op, char *buf, size_t cap);
 
 long ironos_desktop_cmd(unsigned int cmd, const void *in,
 				      void *out, size_t outlen);

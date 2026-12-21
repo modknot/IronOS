@@ -31,3 +31,24 @@ long io_input_wait(struct io_input_event *events, size_t max,
 	return ironos_input_wait((struct ironos_input_event *)events, max,
 				 wait_ms);
 }
+
+long io_clipboard_set(const char *text)
+{
+	size_t len = 0;
+
+	if (!text)
+		return -EINVAL;
+	while (len < 4096 && text[len])
+		len++;
+	return ironos_clip_set(text, len);
+}
+
+long io_clipboard_get(char *buf, size_t cap)
+{
+	return ironos_clip_get(buf, cap);
+}
+
+long io_clipboard_clear(void)
+{
+	return ironos_clip_set("", 0);
+}

@@ -8,15 +8,17 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/build/ci"
 mkdir -p "$out"
 
-fw=""
-for f in /usr/share/qemu/edk2-x86_64-code.fd \
-         /usr/share/OVMF/OVMF_CODE.fd \
-         /usr/share/OVMF/OVMF_CODE_4M.fd; do
-	if [ -f "$f" ]; then
-		fw="$f"
-		break
-	fi
-done
+fw="${IRONOS_OVMF_CODE:-}"
+if [ -z "$fw" ]; then
+	for f in /usr/share/qemu/edk2-x86_64-code.fd \
+	         /usr/share/OVMF/OVMF_CODE.fd \
+	         /usr/share/OVMF/OVMF_CODE_4M.fd; do
+		if [ -f "$f" ]; then
+			fw="$f"
+			break
+		fi
+	done
+fi
 [ -n "$fw" ] || { echo "ci: no UEFI firmware found"; exit 1; }
 echo "ci: firmware $fw"
 
@@ -24,7 +26,7 @@ vars=""
 case "$fw" in
 *4M*)
 	if [ -f /usr/share/OVMF/OVMF_VARS_4M.fd ]; then
-		cp /usr/share/OVMF/OVMF_VARS_4M.fd "$out/vars.fd"
+		cp "${IRONOS_OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}" "$out/vars.fd"
 		vars="$out/vars.fd"
 	fi
 	;;

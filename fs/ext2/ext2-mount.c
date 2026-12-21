@@ -1,6 +1,25 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "ext2-internal.h"
 
+
+static int ext2_statfs(struct inode *inode, struct vfs_statfs *out)
+{
+	struct ext2_node *node = inode->private;
+	struct ext2_volume *vol;
+	u8 raw[4];
+
+	if (!node || !out)
+		return -EINVAL;
+	vol = node->volume;
+	if (ext2_read_bytes(vol, 1024 + 12, raw, sizeof(raw)) < 0)
+		return -EIO;
+	out->block_size = vol->block_size;
+	out->total_blocks = vol->blocks_count;
+	out->free_blocks = ext2_get32(raw);
+	out->fs_type = VFS_FS_EXT2;
+	return 0;
+}
+
 static const struct inode_ops ext2_ops = {
 	.lookup = ext2_lookup,
 	.readdir = ext2_readdir,
@@ -13,6 +32,7 @@ static const struct inode_ops ext2_ops = {
 	.rename = ext2_rename,
 	.setattr = ext2_setattr,
 	.set_label = ext2_set_label,
+	.statfs = ext2_statfs,
 };
 
 struct inode *ext2_make_inode(struct ext2_volume *vol, u32 ino,

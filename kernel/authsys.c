@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <kernel/authsys.h>
+#include <kernel/audit.h>
 #include <kernel/auth.h>
 #include <kernel/errno.h>
+#include <kernel/sched.h>
 #include <kernel/security.h>
 #include <kernel/string.h>
 #include <kernel/tty.h>
@@ -24,16 +26,21 @@ int authsys_login(const char *name, const char *password)
 	struct security_cred *current;
 	int ret;
 
+	memset(&cred, 0, sizeof(cred));
 	if (!name || !password)
 		return -EINVAL;
 	ret = auth_login(name, password, &cred);
-	if (ret < 0)
+	if (ret < 0) {
+		audit_log(AUDIT_AUTH, cred.uid, task_current()->pid, ret,
+			  "login failed");
 		return ret;
+	}
 	current = security_current_cred();
 	if (!current)
 		return -EPERM;
 	*current = cred;
 	tty_set_login(name);
+	audit_log(AUDIT_AUTH, cred.uid, task_current()->pid, 0, "login ok");
 	return 0;
 }
 
@@ -65,16 +72,26 @@ int authsys_verify_current(const char *password)
 
 int authsys_add_user(const char *name, const char *password)
 {
+	int ret;
+
 	if (!name || !password)
 		return -EINVAL;
-	return auth_add_user(name, password);
+	ret = auth_add_user(name, password);
+	audit_log(AUDIT_AUTH, security_current_cred() ? security_current_cred()->uid : 0,
+		  task_current()->pid, ret, ret < 0 ? "add-user failed" : "add-user ok");
+	return ret;
 }
 
 int authsys_del_user(const char *name)
 {
+	int ret;
+
 	if (!name)
 		return -EINVAL;
-	return auth_delete_user(name);
+	ret = auth_delete_user(name);
+	audit_log(AUDIT_AUTH, security_current_cred() ? security_current_cred()->uid : 0,
+		  task_current()->pid, ret, ret < 0 ? "del-user failed" : "del-user ok");
+	return ret;
 }
 
 int authsys_passwd(const char *name, const char *old_password,

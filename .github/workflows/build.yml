@@ -35,6 +35,9 @@ jobs:
       - name: Build kernel and bundled user apps
         run: make uefi
 
+      - name: SDK self test
+        run: bash scripts/ironos-sdk.sh self-test
+
       - uses: actions/upload-artifact@v4
         with:
           name: ironos-apps
@@ -98,6 +101,17 @@ jobs:
       - name: Smoke and key injection
         run: bash scripts/ci-smoke.sh
 
+      - name: SMP two-CPU boot
+        run: bash scripts/ci-smp.sh
+
+      - name: Build ACPI poweroff image
+        run: |
+          make clean
+          make uefi UEFI_EXTRA_CFLAGS=-DIRONOS_CI_ACPI_POWEROFF
+
+      - name: ACPI poweroff
+        run: bash scripts/ci-power.sh
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -105,6 +119,8 @@ jobs:
           path: |
             build/ci/serial.log
             build/ci/desktop.png
+            build/ci-power/serial.log
+            build/ci-smp/serial.log
           if-no-files-found: warn
 
   publish-iso:

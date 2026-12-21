@@ -21,6 +21,19 @@ struct inode;
 
 #define INODE_LABEL_MAX 64
 
+#define VFS_FS_EXT2 1
+#define VFS_FS_FAT32 2
+#define VFS_FS_NTFS 3
+#define VFS_FS_RAMFS 4
+
+struct vfs_statfs {
+	u64 block_size;
+	u64 total_blocks;
+	u64 free_blocks;
+	u32 fs_type;
+	u32 reserved;
+};
+
 /*
  * Per-filesystem operations.  An inode with a NULL ops table belongs to
  * ramfs and is handled by the ramfs helpers; mounted filesystems such as
@@ -41,6 +54,7 @@ struct inode_ops {
 		      struct inode *new_dir, const char *new_name);
 	int (*setattr)(struct inode *inode, u16 mode, u32 uid, u32 gid);
 	int (*set_label)(struct inode *inode, const char *label);
+	int (*statfs)(struct inode *inode, struct vfs_statfs *out);
 };
 
 struct inode {
@@ -89,6 +103,8 @@ int vfs_truncate(struct inode *inode, u64 size);
 int vfs_chmod(struct inode *inode, u16 mode);
 int vfs_chown(struct inode *inode, u32 uid, u32 gid);
 int vfs_set_label(struct inode *inode, const char *label);
+int vfs_fsync(struct inode *inode);
+int vfs_statfs_path(const char *path, struct vfs_statfs *out);
 
 const char *vfs_basename(const char *path);
 

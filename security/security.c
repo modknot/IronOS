@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+#include <kernel/audit.h>
 #include <kernel/errno.h>
 #include <kernel/fs.h>
 #include <kernel/mm.h>
@@ -181,9 +182,16 @@ int security_inode_permission(const struct inode *inode, int requested)
 	    requested & ~(MAY_READ | MAY_WRITE | MAY_EXEC))
 		return -EINVAL;
 	ret = dac_permission(cred, inode, requested);
-	if (ret < 0)
+	if (ret < 0) {
+		audit_log(AUDIT_PERM, cred->uid, task_current()->pid, ret,
+			  "dac deny");
 		return ret;
-	return mac_permission(cred, inode, requested);
+	}
+	ret = mac_permission(cred, inode, requested);
+	if (ret < 0)
+		audit_log(AUDIT_PERM, cred->uid, task_current()->pid, ret,
+			  "mac deny");
+	return ret;
 }
 
 int security_mac_permission(const struct inode *inode, int requested)

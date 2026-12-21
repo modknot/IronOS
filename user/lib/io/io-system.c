@@ -393,3 +393,8 @@ long io_time_get(struct io_file_time *out)
 	return r;
 }
 
+
+long io_audit(char *buf, size_t cap, int clear)
+{
+	return ironos_audit(clear ? 1 : 0, buf, cap);
+}

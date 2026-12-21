@@ -626,6 +626,28 @@ long io_file_seek(long handle, long offset, int whence)
 	return ironos_file_seek(handle, offset, whence);
 }
 
+int io_fsync(long handle)
+{
+	return (int)ironos_fsync(handle);
+}
+
+int io_sync(void)
+{
+	return (int)ironos_sync();
+}
+
+int io_flock(long handle, int op)
+{
+	return (int)ironos_flock(handle, op);
+}
+
+int io_fs_statfs(const char *path, struct io_statfs *out)
+{
+	if (!path || !out)
+		return -EINVAL;
+	return (int)ironos_statfs(path, (struct ironos_statfs *)out);
+}
+
 int io_stat(const char *path, struct io_stat *out)
 {
 	if (!path || !out)

@@ -128,6 +128,8 @@ struct window {
 	u32 title_bg;
 	void (*paint)(const struct window *w);
 	int visible;
+	int minimized;
+	int resizable;
 	int app;
 };
 
@@ -179,6 +181,7 @@ int gui_anim_active(void);
 void gui_window_opened(int app);
 void gui_window_close(int app);
 void gui_window_closed(int app);
+void gui_window_minimize(int app);
 void gui_start_set_open(int open);
 int gui_start_visible(void);
 void gui_hover_set(int app, int zone);

@@ -17,23 +17,25 @@ cp "$setup" "$out/bootdir/EFI/BOOT/BOOTX64.EFI"
 rm -f "$disk"
 truncate -s 256M "$disk"
 
-fw=""
-for f in /usr/share/qemu/edk2-x86_64-code.fd \
-         /usr/share/OVMF/OVMF_CODE.fd \
-         /usr/share/OVMF/OVMF_CODE_4M.fd; do
-	if [ -f "$f" ]; then
-		fw="$f"
-		break
-	fi
-done
+fw="${IRONOS_OVMF_CODE:-}"
+if [ -z "$fw" ]; then
+	for f in /usr/share/qemu/edk2-x86_64-code.fd \
+	         /usr/share/OVMF/OVMF_CODE.fd \
+	         /usr/share/OVMF/OVMF_CODE_4M.fd; do
+		if [ -f "$f" ]; then
+			fw="$f"
+			break
+		fi
+	done
+fi
 [ -n "$fw" ] || { echo "install: no UEFI firmware found"; exit 1; }
 
 fw_args() {
 	local vars="$1"
 
 	printf '%s\0' -drive "if=pflash,format=raw,readonly=on,file=$fw"
-	if [ -f /usr/share/OVMF/OVMF_VARS_4M.fd ] && [ "${fw#*4M}" != "$fw" ]; then
-		cp /usr/share/OVMF/OVMF_VARS_4M.fd "$vars"
+	if [ -f "${IRONOS_OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}" ] && [ "${fw#*4M}" != "$fw" ]; then
+		cp "${IRONOS_OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}" "$vars"
 		printf '%s\0' -drive "if=pflash,format=raw,file=$vars"
 	fi
 }
@@ -127,7 +129,32 @@ zig ld.lld -shared --hash-style=sysv -e _start -o "$www/sysprobe.mexi" \
 sha=$(sha256sum "$www/sysprobe.mexi" | cut -d' ' -f1)
 busybox httpd -f -p 8010 -h "$www" &
 http_pid=$!
-trap 'kill "$http_pid" "$pid" 2>/dev/null || true' EXIT
+python3 - 8020 <<'PY' &
+import socket, sys, threading
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", int(sys.argv[1])))
+srv.listen(8)
+def echo(conn):
+    try:
+        while True:
+            data = conn.recv(4096)
+            if not data:
+                break
+            conn.sendall(data)
+    finally:
+        conn.close()
+while True:
+    conn, _ = srv.accept()
+    threading.Thread(target=echo, args=(conn,), daemon=True).start()
+PY
+echo_pid=$!
+sleep 0.3
+if ! kill -0 "$echo_pid" 2>/dev/null; then
+	echo "install: echo server failed to start"
+	exit 1
+fi
+trap 'kill "$echo_pid" "$http_pid" "$pid" 2>/dev/null || true' EXIT
 
 # --- boot the installed disk and drive the guest shell ---
 ser_port=4561
@@ -146,15 +173,26 @@ for _ in $(seq 1 50); do
 	fi
 	sleep 0.2
 done
+# A dedicated reader drains the socket without timeout races; the bash
+# side only writes commands and re-reads the append-only capture file.
+: > "$out/guest-serial.log"
+python3 - "$out/guest-serial.log" 3<&3 <<'PY' &
+import os, sys
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_TRUNC)
+while True:
+    chunk = os.read(3, 4096)
+    if not chunk:
+        break
+    os.write(fd, chunk)
+PY
+rx_pid=$!
+trap 'kill "$rx_pid" "$echo_pid" "$http_pid" "$pid" 2>/dev/null || true' EXIT
+
 buf=""
 pos=0
 
 pump() {
-	local ch
-
-	while IFS= read -r -t 0.05 -n 1 -u 3 ch; do
-		buf+="$ch"
-	done
+	buf=$(cat "$out/guest-serial.log" 2>/dev/null || true)
 }
 
 wait_pattern() {
@@ -184,7 +222,6 @@ guest_cmd() {
 	pos=${#buf}
 	send_line "$cmd"
 	if ! wait_pattern "$pattern" "$tries"; then
-		printf '%s\n' "$buf" > "$out/guest-serial.log"
 		echo "guest: command failed: $cmd (want $pattern)"
 		tail -20 "$out/guest-serial.log" || true
 		exit 1
@@ -196,7 +233,6 @@ expect() {
 	local pattern="$1" tries="$2"
 
 	if ! wait_pattern "$pattern" "$tries"; then
-		printf '%s\n' "$buf" > "$out/guest-serial.log"
 		echo "guest: timed out waiting for $pattern"
 		tail -20 "$out/guest-serial.log" || true
 		exit 1
@@ -215,7 +251,6 @@ expect "welcome, root" 120
 expect "ironos:/ #" 60
 for app in init sh desktop edit files procs; do
 	if [[ "$buf" != *"initramfs: /bin/$app.apc "* ]]; then
-		printf '%s\n' "$buf" > "$out/guest-serial.log"
 		echo "guest: built-in /bin/$app.apc missing from initramfs log"
 		exit 1
 	fi
@@ -246,6 +281,17 @@ guest_cmd 'pkg policy' 'no scripts or hooks' 20
 guest_cmd 'run procs.apc' 'procs: ' 30
 guest_cmd 'pkg install /disk/ironos-apps-1.0.mexi' 'installed package ironos-apps 1.0' 60
 guest_cmd 'pkg list' 'ironos-apps 1.0' 20
+guest_cmd 'df' 'ironfs' 20
+guest_cmd 'sync' 'sync: all pending writes flushed' 20
+guest_cmd 'clip set hello iron' 'clipboard: 10 bytes' 20
+guest_cmd 'clip' 'hello iron' 20
+guest_cmd 'clip clear' 'clipboard cleared' 20
+guest_cmd 'audit' 'audit #' 20
+guest_cmd 'fw add deny icmp any any' 'deny proto icmp' 20
+guest_cmd 'fw list' '1 rules' 20
+guest_cmd 'fw clear' '0 rules' 20
+guest_cmd 'dns6' 'usage: dns6' 20
+guest_cmd 'tcpstream 10.0.2.2 8020 20000' 'tcpstream: 20000 bytes echoed' 80
 
 send_line 'run edit.apc /iron/work/note.txt'
 expect "edit> " 30
@@ -260,6 +306,20 @@ send_line 'q'
 expect "edit: bye" 20
 expect "ironos:/ #" 30
 guest_cmd 'cat /iron/work/note.txt' 'hello ironos' 20
+
+send_line 'run edit.apc /iron/work/note.txt'
+expect "edit> " 30
+send_line 'y 1'
+expect "edit: copied 12 bytes" 20
+expect "edit> " 20
+send_line 'v 3'
+expect "edit> " 20
+send_line 'p'
+expect "hello ironos" 20
+expect "edit> " 20
+send_line 'q!'
+expect "edit: bye" 20
+expect "ironos:/ #" 30
 
 send_line 'run files.apc /iron/work'
 expect "files> " 30
@@ -294,8 +354,7 @@ expect "ironos:/ #" 30
 guest_cmd 'run procs.apc' 'procs: ' 30
 if [[ "$buf" != *"procs.apc"* ]]; then
 	echo "guest: procs output missing procs.apc"
-	printf '%s\n' "$buf" > "$out/guest-serial.log"
-	exit 1
+		exit 1
 fi
 guest_cmd 'run procs.apc -w' 'procs: ' 30
 printf '\003' >&3
@@ -319,11 +378,12 @@ guest_cmd 'pkg search' 'repository metadata unavailable' 20
 guest_cmd 'pkg repo remove 1' 'repository removed' 20
 guest_cmd 'pkg repo list' 'not configured' 20
 
-printf '%s\n' "$buf" > "$out/guest-serial.log"
 exec 3<&-
 wait_pid_gone "$pid"
-kill "$http_pid" 2>/dev/null || true
+kill "$http_pid" "$echo_pid" "$rx_pid" 2>/dev/null || true
 wait "$http_pid" 2>/dev/null || true
+wait "$echo_pid" 2>/dev/null || true
+wait "$rx_pid" 2>/dev/null || true
 trap - EXIT
 
 if grep -qi "panic\|#PF\|#GP" "$out/guest-serial.log"; then

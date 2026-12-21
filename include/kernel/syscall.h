@@ -88,6 +88,14 @@
 #define SYS_INPUT_WAIT 70
 #define SYS_SETNICE 71
 #define SYS_CONSOLE_GEN 72
+#define SYS_FSYNC 73
+#define SYS_STATFS 74
+#define SYS_SYNC 75
+#define SYS_CLIP_SET 76
+#define SYS_CLIP_GET 77
+#define SYS_NET_DNS6 78
+#define SYS_FLOCK 79
+#define SYS_AUDIT 80
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

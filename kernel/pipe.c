@@ -3,6 +3,7 @@
 #include <kernel/errno.h>
 #include <kernel/mm.h>
 #include <kernel/pipe.h>
+#include <kernel/locks.h>
 #include <kernel/sched.h>
 #include <kernel/string.h>
 
@@ -84,6 +85,7 @@ void pipe_dup(struct pipe *p, int write_end)
 
 void task_files_close(struct task *t)
 {
+	vfs_lock_release_owner(t->pid);
 	int i;
 
 	if (!t)

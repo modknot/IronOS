@@ -420,3 +420,8 @@ long io_net_dns(const char *host, unsigned int *out_ip)
 	return ironos_net_dns(host, out_ip);
 }
 
+long io_net_dns6(const char *host, unsigned char out_ip6[16])
+{
+	return ironos_net_dns6(host, out_ip6);
+}
+

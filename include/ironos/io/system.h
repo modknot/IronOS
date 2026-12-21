@@ -78,5 +78,6 @@ long io_sysinfo_console_count(void);
 long io_sysinfo_console_line(unsigned int index, char *out, size_t size);
 long io_sysctl(unsigned int op, const char *in, char *out, size_t outlen);
 long io_power(unsigned int action);
+long io_audit(char *buf, size_t cap, int clear);
 
 #endif /* _IRONOS_IO_SYSTEM_H */

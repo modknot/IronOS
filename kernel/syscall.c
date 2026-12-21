@@ -8,15 +8,18 @@
  */
 
 #include <asm/io.h>
+#include <kernel/acpi.h>
 #include <asm/ptrace.h>
 #include <kernel/errno.h>
 #include <kernel/fs.h>
 #include <kernel/pipe.h>
 #include <kernel/authsys.h>
+#include <kernel/audit.h>
 #include <kernel/console.h>
 #include <kernel/display.h>
 #include <kernel/hda.h>
 #include <kernel/input.h>
+#include <kernel/locks.h>
 #include <kernel/net_svc.h>
 #include <kernel/printk.h>
 #include <kernel/proc.h>
@@ -451,6 +454,8 @@ static long sys_file_close(struct task *task, u64 handle)
 
 	if (!file)
 		return -EBADF;
+	if (file->inode)
+		vfs_lock_release_inode(file->inode, task->pid);
 	task_file_clear(file);
 	return 0;
 }
@@ -512,6 +517,53 @@ static long sys_unlink(struct task *task, u64 addr)
 		return ret;
 	ret = vfs_unlink(ramfs_root(), path);
 	return ret;
+}
+
+static long sys_fsync(struct task *task, u64 handle)
+{
+	struct task_file *file = file_handle(task, handle);
+
+	if (!file)
+		return -EBADF;
+	if (file->pipe)
+		return 0;
+	return vfs_fsync(file->inode);
+}
+
+static long sys_sync(void)
+{
+	return vfs_fsync(NULL);
+}
+
+static long sys_statfs(struct task *task, u64 addr, u64 out_addr)
+{
+	struct vfs_statfs info;
+	struct {
+		u64 block_size;
+		u64 total_blocks;
+		u64 free_blocks;
+		u32 fs_type;
+		u32 reserved;
+	} block;
+	char path[PATH_MAX];
+	u64 cr3 = read_cr3();
+	int ret;
+
+	ret = copy_normalized_path(task, addr, path, sizeof(path));
+	if (ret < 0)
+		return ret;
+	if (!user_range_writable(cr3, out_addr, sizeof(block)))
+		return -EFAULT;
+	ret = vfs_statfs_path(path, &info);
+	if (ret < 0)
+		return ret;
+	memset(&block, 0, sizeof(block));
+	block.block_size = info.block_size;
+	block.total_blocks = info.total_blocks;
+	block.free_blocks = info.free_blocks;
+	block.fs_type = info.fs_type;
+	memcpy((void *)(uintptr_t)out_addr, &block, sizeof(block));
+	return 0;
 }
 
 static long sys_stat(struct task *task, u64 addr, u64 out_addr)
@@ -1261,10 +1313,15 @@ static long sys_power(struct task *task, u64 how)
 {
 	if (task->cred.uid != 0)
 		return -EPERM;
+	audit_log(AUDIT_POWER, security_current_cred() ? security_current_cred()->uid : 0,
+		  task_current()->pid, 0,
+		  how == IRONOS_POWER_REBOOT ? "reboot" :"poweroff");
 	if (how == IRONOS_POWER_REBOOT) {
-		outb(0xfe, 0x64);
+		if (acpi_reboot() < 0)
+			outb(0xfe, 0x64);
 	} else if (how == IRONOS_POWER_OFF) {
-		outw(0x3400, 0x604);
+		if (acpi_poweroff() < 0)
+			outw(0x3400, 0x604);
 	} else {
 		return -EINVAL;
 	}
@@ -1350,6 +1407,10 @@ static const char *netcmd_name(u64 op)
 		return "dns";
 	case IRONOS_NETCMD_ROUTE:
 		return "route";
+	case IRONOS_NETCMD_FW:
+		return "fw";
+	case IRONOS_NETCMD_TCPSTREAM:
+		return "tcpstream";
 	default:
 		return 0;
 	}
@@ -1567,6 +1628,42 @@ static long sys_net_recv(struct task *task, u64 fd, u64 addr, u64 len,
 	return n;
 }
 
+static long sys_audit(u64 op, u64 addr, u64 cap)
+{
+	char *buf;
+	u64 cr3 = read_cr3();
+	int n;
+
+	if (op & 1)
+		audit_clear();
+	buf = kmalloc(4096);
+	if (!buf)
+		return -ENOMEM;
+	n = audit_format(buf, 4096);
+	if (addr && cap) {
+		size_t len = (size_t)n;
+
+		if (len > cap)
+			len = (size_t)cap;
+		if (!user_range_mapped(cr3, addr, len)) {
+			kfree(buf);
+			return -EFAULT;
+		}
+		memcpy((void *)(uintptr_t)addr, buf, len);
+	}
+	kfree(buf);
+	return n;
+}
+
+static long sys_flock(struct task *task, u64 handle, u64 op)
+{
+	struct task_file *file = file_handle(task, handle);
+
+	if (!file || !file->inode)
+		return -EBADF;
+	return vfs_lock_file(file->inode, task->pid, (int)op);
+}
+
 static long sys_net_close(u64 fd)
 {
 	u64 cr3 = read_cr3();
@@ -1597,6 +1694,26 @@ static long sys_net_dns(u64 host_addr, u64 out_addr)
 	return 0;
 }
 
+static long sys_net_dns6(u64 host_addr, u64 out_addr)
+{
+	char host[256];
+	u8 addr6[16];
+	u64 cr3 = read_cr3();
+	int ret;
+
+	if (copy_user_path(host_addr, host, sizeof(host)) < 0)
+		return -EFAULT;
+	if (!user_range_mapped(cr3, out_addr, 16))
+		return -EFAULT;
+	net_wait_irq_on();
+	ret = net_dns_lookup6(host, addr6, 3000);
+	net_wait_irq_off();
+	if (ret < 0)
+		return ret;
+	memcpy((void *)(uintptr_t)out_addr, addr6, 16);
+	return 0;
+}
+
 struct desktop_perf_block {
 	u64 full_frames;
 	u64 region_frames;
@@ -1610,6 +1727,44 @@ struct desktop_perf_block {
 static struct desktop_perf_block desktop_perf;
 static int desktop_lock_request;
 static int desktop_active;
+
+
+#define CLIPBOARD_MAX IRONOS_CLIPBOARD_MAX
+static char clipboard_data[CLIPBOARD_MAX + 1];
+static size_t clipboard_len;
+
+static long sys_clip_set(struct task *task, u64 addr, u64 len)
+{
+	u64 cr3 = read_cr3();
+
+	(void)task;
+	if (len > CLIPBOARD_MAX)
+		return -EINVAL;
+	if (len && (!addr || !user_range_mapped(cr3, addr, len)))
+		return -EFAULT;
+	if (len)
+		memcpy(clipboard_data, (const void *)(uintptr_t)addr, len);
+	clipboard_len = len;
+	clipboard_data[len] = '\0';
+	return (long)len;
+}
+
+static long sys_clip_get(struct task *task, u64 addr, u64 cap)
+{
+	u64 cr3 = read_cr3();
+	size_t n = clipboard_len;
+
+	(void)task;
+	if (!cap)
+		return (long)n;
+	if (!addr || !user_range_mapped(cr3, addr, cap))
+		return -EFAULT;
+	if (n > cap)
+		n = cap;
+	if (n)
+		memcpy((void *)(uintptr_t)addr, clipboard_data, n);
+	return (long)n;
+}
 
 static long sys_desktop_cmd(struct task *task, u64 cmd, u64 in_addr, u64 out_addr,
 			    u64 outlen)
@@ -2100,6 +2255,30 @@ static void do_syscall_inner(struct pt_regs *regs)
 		return;
 	case SYS_CONSOLE_GEN:
 		regs->rax = (u64)sys_console_generation();
+		return;
+	case SYS_FSYNC:
+		regs->rax = (u64)sys_fsync(task, regs->rdi);
+		return;
+	case SYS_STATFS:
+		regs->rax = (u64)sys_statfs(task, regs->rdi, regs->rsi);
+		return;
+	case SYS_SYNC:
+		regs->rax = (u64)sys_sync();
+		return;
+	case SYS_CLIP_SET:
+		regs->rax = (u64)sys_clip_set(task, regs->rdi, regs->rsi);
+		return;
+	case SYS_CLIP_GET:
+		regs->rax = (u64)sys_clip_get(task, regs->rdi, regs->rsi);
+		return;
+	case SYS_NET_DNS6:
+		regs->rax = (u64)sys_net_dns6(regs->rdi, regs->rsi);
+		return;
+	case SYS_FLOCK:
+		regs->rax = (u64)sys_flock(task, regs->rdi, regs->rsi);
+		return;
+	case SYS_AUDIT:
+		regs->rax = (u64)sys_audit(regs->rdi, regs->rsi, regs->rdx);
 		return;
 
 	default:

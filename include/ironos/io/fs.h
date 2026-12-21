@@ -13,6 +13,11 @@
 #define IO_NODE_SUID      04000
 #define IO_NODE_SGID      02000
 #define IO_NODE_STICKY    01000
+
+#define IO_FS_EXT2 1
+#define IO_FS_FAT32 2
+#define IO_FS_NTFS 3
+#define IO_FS_RAMFS 4
 #define IO_IS_FILE(m) (((m) & IO_NODE_TYPE_MASK) == IO_NODE_FILE)
 #define IO_IS_DIR(m) (((m) & IO_NODE_TYPE_MASK) == IO_NODE_DIR)
 
@@ -33,6 +38,14 @@ struct io_stat {
 	u32 reserved;
 	u64 ino;
 	char label[64];
+};
+
+struct io_statfs {
+	u64 block_size;
+	u64 total_blocks;
+	u64 free_blocks;
+	u32 fs_type;
+	u32 reserved;
 };
 
 struct io_dentry;
@@ -87,6 +100,14 @@ long io_file_read(long handle, void *buffer, size_t length);
 long io_file_write(long handle, const void *buffer, size_t length);
 long io_file_close(long handle);
 long io_file_seek(long handle, long offset, int whence);
+int io_fsync(long handle);
+int io_sync(void);
+int io_flock(long handle, int op);
+#define IO_LOCK_SH 1
+#define IO_LOCK_EX 2
+#define IO_LOCK_NB 4
+#define IO_LOCK_UN 8
+int io_fs_statfs(const char *path, struct io_statfs *out);
 int io_stat(const char *path, struct io_stat *out);
 long io_readdir(const char *path, unsigned long index, char *name,
 		size_t size);

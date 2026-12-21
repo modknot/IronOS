@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
+#include <kernel/firewall.h>
 #include <kernel/net.h>
 #include <kernel/printk.h>
 #include <kernel/string.h>
@@ -13,6 +14,8 @@ static u32 dns_server = 0x0302000a;	/* 10.0.2.3 */
 int net_init(void)
 {
 	int rc;
+
+	net_fw_init();
 
 	rc = rtl8168_init();
 	if (rc < 0)

@@ -253,10 +253,16 @@ void cmd_help(void)
 	io_print("  ping6 <addr> [n] ICMPv6 echo to a link-local address\n");
 	io_print("  udp <ip> <port> <text>  send a UDP datagram and wait for a reply\n");
 	io_print("  tcp <ip> <port> <text>  TCP request/response exchange\n");
-	io_print("  dns <name>      resolve a name through the built-in DNS\n");
+	io_print("  dns <name>      resolve an IPv4 name through the built-in DNS\n"
+	       "  dns6 <name>     resolve an IPv6 AAAA name\n"
+	       "  fw list|clear|del <n>|add <allow|deny> <proto> <src|any> <port|any>\n");
 	io_print("  slab            show slab allocator stats\n");
 	io_print("  clear           clear the screen\n");
-	io_print("  reboot          reboot the machine\n");
+	io_print("  sync            flush pending filesystem writes\n"
+	       "  df              show filesystem space usage\n"
+	       "  clip [set|clear|get]  system clipboard\n"
+	       "  audit [clear]   show or clear kernel audit events\n"
+	       "  reboot          reboot the machine\n");
 	io_print("  poweroff        power off the machine\n");
 }
 
@@ -406,4 +412,102 @@ void cmd_reboot(void)
 	(void)io_power(IO_POWER_REBOOT);
 	for (;;)
 		io_sleep(1000);
+}
+
+void cmd_sync(void)
+{
+	int ret = io_sync();
+
+	if (ret < 0)
+		io_print("sync: failed (%d)\n", ret);
+	else
+		io_print("sync: all pending writes flushed\n");
+}
+
+static void df_one(const char *label, const char *path)
+{
+	struct io_statfs st;
+	u64 total;
+	u64 free_bytes;
+	u64 used;
+	int ret = io_fs_statfs(path, &st);
+
+	if (ret < 0) {
+		io_print("%-8s %-6s unavailable (%d)\n", label, path, ret);
+		return;
+	}
+	total = st.total_blocks * st.block_size;
+	free_bytes = st.free_blocks * st.block_size;
+	used = total > free_bytes ? total - free_bytes : 0;
+	io_print("%-8s %-6s %llu KiB total, %llu KiB used, %llu KiB free, block %llu\n",
+		 label, path,
+		 (unsigned long long)(total / 1024),
+		 (unsigned long long)(used / 1024),
+		 (unsigned long long)(free_bytes / 1024),
+		 (unsigned long long)st.block_size);
+}
+
+void cmd_df(void)
+{
+	df_one("ironfs", "/iron");
+	df_one("fat32", "/disk");
+}
+
+void cmd_clip(int argc, char **argv)
+{
+	static char buf[4096];
+	long n;
+
+	if (argc >= 2 && !strcmp(argv[1], "clear")) {
+		io_clipboard_clear();
+		io_print("clipboard cleared\n");
+		return;
+	}
+	if (argc >= 2 && !strcmp(argv[1], "set")) {
+		size_t used = 0;
+		int i;
+
+		for (i = 2; i < argc; i++) {
+			size_t len = strlen(argv[i]);
+
+			if (i > 2 && used + 1 < sizeof(buf))
+				buf[used++] = ' ';
+			if (used + len >= sizeof(buf))
+				len = sizeof(buf) - 1 - used;
+			memcpy(buf + used, argv[i], len);
+			used += len;
+		}
+		buf[used] = '\0';
+		n = io_clipboard_set(buf);
+		if (n < 0)
+			io_print("clip: set failed (%d)\n", (int)n);
+		else
+			io_print("clipboard: %lu bytes\n", (unsigned long)n);
+		return;
+	}
+	n = io_clipboard_get(buf, sizeof(buf) - 1);
+	if (n < 0) {
+		io_print("clip: get failed (%d)\n", (int)n);
+		return;
+	}
+	buf[n] = '\0';
+	io_print("%s\n", buf);
+}
+
+void cmd_audit(int argc, char **argv)
+{
+	char buf[4096];
+	int clear = argc >= 2 && !strcmp(argv[1], "clear");
+	long n = io_audit(buf, sizeof(buf) - 1, clear);
+
+	if (n < 0) {
+		io_print("audit: failed (%ld)\n", n);
+		return;
+	}
+	if (n <= 0) {
+		io_print("audit: no events\n");
+		return;
+	}
+	buf[n] = '\0';
+	io_print("%s", buf);
 }

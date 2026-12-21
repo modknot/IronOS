@@ -231,6 +231,19 @@ static int fat32_vfs_rename(struct inode *old_dir, const char *old_name,
 				  new_node->cluster, new_name);
 }
 
+static int fat32_vfs_statfs(struct inode *inode, struct vfs_statfs *out)
+{
+	(void)inode;
+	if (!fat32_mounted || !out)
+		return -ENODEV;
+	out->block_size = (u64)fat32_info.bytes_per_sector *
+			  fat32_info.sectors_per_cluster;
+	out->total_blocks = fat32_info.total_clusters;
+	out->free_blocks = fat32_free_cluster_count();
+	out->fs_type = VFS_FS_FAT32;
+	return 0;
+}
+
 static const struct inode_ops fat32_ops = {
 	.lookup = fat32_vfs_lookup,
 	.readdir = fat32_vfs_readdir,
@@ -241,6 +254,7 @@ static const struct inode_ops fat32_ops = {
 	.mkdir = fat32_vfs_mkdir,
 	.unlink = fat32_vfs_unlink,
 	.rename = fat32_vfs_rename,
+	.statfs = fat32_vfs_statfs,
 };
 
 static struct inode *fat32_make_inode(u32 cluster, u32 size, u8 attr,

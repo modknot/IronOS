@@ -117,6 +117,35 @@ void cmd_tcp(int argc, char **argv)
 	net_cmd_print(IO_NET_TCP, arg);
 }
 
+void cmd_tcpstream(int argc, char **argv)
+{
+	char arg[96];
+
+	if (argc < 4) {
+		io_print("usage: tcpstream <ip> <port> <bytes>\n");
+		return;
+	}
+	snprintf(arg, sizeof(arg), "%s %s %s", argv[1], argv[2], argv[3]);
+	net_cmd_print(IO_NET_TCPSTREAM, arg);
+}
+
+void cmd_dns6(int argc, char **argv)
+{
+	u8 addr[16];
+	char buf[64];
+
+	if (argc < 2) {
+		io_print("usage: dns6 <name>\n");
+		return;
+	}
+	if (io_net_dns6(argv[1], addr) < 0) {
+		io_print("dns6: lookup failed\n");
+		return;
+	}
+	net_ipv6_format(addr, buf, sizeof(buf));
+	io_print("dns6: %s -> %s\n", argv[1], buf);
+}
+
 void cmd_dns(int argc, char **argv)
 {
 	if (argc < 2) {
@@ -124,4 +153,24 @@ void cmd_dns(int argc, char **argv)
 		return;
 	}
 	net_cmd_print(IO_NET_DNS, argv[1]);
+}
+
+void cmd_fw(int argc, char **argv)
+{
+	char arg[400];
+	int used = 0;
+	int i;
+
+	for (i = 1; i < argc; i++) {
+		int n = (int)strlen(argv[i]);
+
+		if (used + n + 2 >= (int)sizeof(arg))
+			break;
+		if (i > 1)
+			arg[used++] = ' ';
+		memcpy(arg + used, argv[i], (size_t)n);
+		used += n;
+	}
+	arg[used] = '\0';
+	net_cmd_print(IO_NET_FW, arg);
 }

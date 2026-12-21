@@ -86,8 +86,15 @@ void cmd_ping6(int argc, char **argv);
 void cmd_udp(int argc, char **argv);
 void cmd_dhcp(int argc, char **argv);
 void cmd_tcp(int argc, char **argv);
+void cmd_tcpstream(int argc, char **argv);
 void cmd_dns(int argc, char **argv);
+void cmd_dns6(int argc, char **argv);
+void cmd_fw(int argc, char **argv);
 void cmd_poweroff(void);
+void cmd_sync(void);
+void cmd_df(void);
+void cmd_clip(int argc, char **argv);
+void cmd_audit(int argc, char **argv);
 void cmd_reboot(void);
 
 #endif /* _IRONOS_SHELL_INTERNAL_H */

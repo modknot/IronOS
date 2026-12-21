@@ -75,6 +75,7 @@ int fat32_mount(void)
 	fat32_info.root_cluster = root_cluster;
 	fat32_info.total_clusters = (u32)((total_sectors - fat32_info.data_start) / spc);
 	fat32_info.total_sectors = total_sectors;
+	fat32_info.free_clusters = 0xffffffffU;
 
 	{
 		u32 fat_entries = fat_sectors * (BLOCK_SECTOR_SIZE / 4);
@@ -104,6 +105,41 @@ int fat32_ready(void)
 const struct fat32_info *fat32_get_info(void)
 {
 	return &fat32_info;
+}
+
+u32 fat32_free_cluster_count(void)
+{
+	u32 cluster;
+	u32 total = fat32_info.total_clusters;
+	u32 free_count = 0;
+
+	if (fat32_info.free_clusters != 0xffffffffU)
+		return fat32_info.free_clusters;
+	if (total < 1 || !fat32_mounted)
+		return 0;
+	{
+		u8 sector_buf[BLOCK_SECTOR_SIZE];
+		u32 cached_sector = 0xffffffffU;
+
+		for (cluster = 2; cluster < total + 2; cluster++) {
+			u32 byte = cluster * 4;
+			u32 sector = fat32_info.fat_start + byte / BLOCK_SECTOR_SIZE;
+			u32 off = byte % BLOCK_SECTOR_SIZE;
+			u32 value;
+
+			if (sector != cached_sector) {
+				if (block_read(fat32_info.part_lba + sector, 1,
+					       sector_buf) < 0)
+					return 0;
+				cached_sector = sector;
+			}
+			value = *(u32 *)(sector_buf + off) & 0x0fffffffU;
+			if (!value)
+				free_count++;
+		}
+	}
+	fat32_info.free_clusters = free_count;
+	return free_count;
 }
 
 static int fat32_resolve_dir(const char *path, u32 *cluster_out)

@@ -18,6 +18,7 @@ UEFI_C_SRCS := \
 	arch/x86/kernel/irq.c \
 	arch/x86/kernel/lapic.c \
 	kernel/printk.c \
+	kernel/audit.c \
 	kernel/panic.c \
 	kernel/time/timer.c \
 	kernel/time/boottime.c \
@@ -59,6 +60,7 @@ UEFI_C_SRCS := \
 	drivers/usb/xhci-hid.c \
 	drivers/usb/xhci-msc.c \
 	drivers/usb/xhci-irq.c \
+	drivers/acpi/acpi.c \
 	drivers/block/ahci.c \
 	drivers/block/ahci-cmd.c \
 	drivers/block/part.c \
@@ -81,7 +83,9 @@ UEFI_C_SRCS := \
 	net/tcp.c \
 	net/ipv6.c \
 	net/dns.c \
+	net/firewall.c \
 	fs/vfs.c \
+	fs/locks.c \
 	fs/ramfs/ramfs.c \
 	security/security.c \
 	security/auth.c \
@@ -213,7 +217,7 @@ EXT2_TEST_SRCS := tests/ext2_test.c fs/vfs.c fs/ramfs/ramfs.c \
 	fs/ext2/ext2.c fs/ext2/ext2-file.c fs/ext2/ext2-alloc.c \
 	fs/ext2/ext2-dir.c fs/ext2/ext2-mount.c security/security.c \
 	security/auth.c user/lib/sha512.c user/lib/pkgdb.c lib/string.c \
-	lib/crc32.c fs/persist/wal.c tests/host_io.c
+	lib/crc32.c fs/persist/wal.c kernel/audit.c tests/host_io.c
 
 build/tests/ext2_test: $(EXT2_TEST_SRCS)
 	@mkdir -p $(dir $@)

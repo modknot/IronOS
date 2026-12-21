@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
 #include <asm/io.h>
+#include <kernel/acpi.h>
 #include <kernel/block.h>
 #include <kernel/boottime.h>
 #include <kernel/console.h>
@@ -71,6 +72,7 @@ void uefi_kernel_main(void)
 	xhci_init();
 	xhci_irq_setup();
 	boot_stage("input");
+	acpi_init();
 	block_init();
 	part_scan();
 	part_print();
@@ -134,6 +136,13 @@ void uefi_kernel_main(void)
 
 	sti();
 	for (;;) {
+#ifdef IRONOS_CI_ACPI_POWEROFF
+		if (boot_elapsed_ms() > 6000) {
+			printk("ci: requesting ACPI poweroff\n");
+			if (acpi_poweroff() < 0)
+				panic("ACPI poweroff unavailable");
+		}
+#endif
 		tty_poll_idle();
 		__asm__ volatile("hlt");
 	}

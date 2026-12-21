@@ -18,6 +18,7 @@
 #include <kernel/partition.h>
 #include <kernel/printk.h>
 #include <kernel/sched.h>
+#include <kernel/string.h>
 #include <kernel/types.h>
 #include <kernel/vmm.h>
 #include <ironos/version.h>
@@ -68,7 +69,14 @@ typedef struct {
 	void *StdErr;
 	void *RuntimeServices;
 	struct boot_services *BootServices;
+	u64 NumberOfTableEntries;
+	struct {
+		GUID VendorGuid;
+		void *VendorTable;
+	} *ConfigurationTable;
 } SYSTEM_TABLE;
+
+u64 acpi_rsdp_hint;
 
 typedef struct {
 	u32 Version;
@@ -211,6 +219,32 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, SYSTEM_TABLE *st)
 	serial_puts(" sig=");
 	serial_hex(bs->Hdr.Signature);
 	serial_puts("\r\n");
+
+	{
+		GUID acpi20_guid = { 0x8868e871, 0xe4f1, 0x11d3,
+				     { 0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81 } };
+		GUID acpi10_guid = { 0xeb9d2d30, 0x2d88, 0x11d3,
+				     { 0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d } };
+
+		for (u64 i = 0; st->ConfigurationTable &&
+				 i < st->NumberOfTableEntries; i++) {
+			GUID *g = &st->ConfigurationTable[i].VendorGuid;
+			void *table = st->ConfigurationTable[i].VendorTable;
+
+			if (!table)
+				continue;
+			if (!memcmp(g, &acpi20_guid, sizeof(GUID))) {
+				acpi_rsdp_hint = (u64)(uintptr_t)table;
+				break;
+			}
+			if (!acpi_rsdp_hint &&
+			    !memcmp(g, &acpi10_guid, sizeof(GUID)))
+				acpi_rsdp_hint = (u64)(uintptr_t)table;
+		}
+		serial_puts("acpi rsdp=");
+		serial_hex(acpi_rsdp_hint);
+		serial_puts("\r\n");
+	}
 
 	r = bs->LocateProtocol(&gop_guid, 0, (void **)&gop);
 	if (r != 0 || !gop || !gop->Mode || !gop->Mode->Info) {

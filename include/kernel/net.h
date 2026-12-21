@@ -196,6 +196,7 @@ void net_tcp_close(int id);
 
 /* DNS over UDP (net/dns.c). */
 int net_dns_lookup(const char *name, u32 *out_ip, u32 timeout_ms);
+int net_dns_lookup6(const char *name, u8 out_ip6[16], u32 timeout_ms);
 
 /* IPv6 link-local addressing, ICMPv6 echo and neighbour discovery. */
 void net_ipv6_local(u8 addr[16]);

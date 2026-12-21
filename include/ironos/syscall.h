@@ -78,6 +78,19 @@
 #define IRONOS_SYS_INPUT_WAIT 70
 #define IRONOS_SYS_SETNICE 71
 #define IRONOS_SYS_CONSOLE_GEN 72
+#define IRONOS_SYS_FSYNC 73
+#define IRONOS_SYS_STATFS 74
+#define IRONOS_SYS_SYNC 75
+#define IRONOS_SYS_CLIP_SET 76
+#define IRONOS_SYS_CLIP_GET 77
+#define IRONOS_SYS_NET_DNS6 78
+#define IRONOS_SYS_FLOCK 79
+#define IRONOS_SYS_AUDIT 80
+#define IRONOS_LOCK_SH 1
+#define IRONOS_LOCK_EX 2
+#define IRONOS_LOCK_NB 4
+#define IRONOS_LOCK_UN 8
+#define IRONOS_CLIPBOARD_MAX 4096
 
 #define IRONOS_OPEN_READ 1
 #define IRONOS_OPEN_WRITE 2
@@ -136,11 +149,18 @@
 #define IRONOS_NETCMD_TCP 4
 #define IRONOS_NETCMD_DNS 5
 #define IRONOS_NETCMD_ROUTE 6
+#define IRONOS_NETCMD_FW 7
+#define IRONOS_NETCMD_TCPSTREAM 8
 
 #define IRONOS_HDA_INFO 1
 #define IRONOS_HDA_BEEP 2
 #define IRONOS_HDA_VOLUME 3
 #define IRONOS_HDA_SET_VOLUME 4
+
+#define IRONOS_FS_EXT2 1
+#define IRONOS_FS_FAT32 2
+#define IRONOS_FS_NTFS 3
+#define IRONOS_FS_RAMFS 4
 
 #define IRONOS_POWER_REBOOT 0
 #define IRONOS_POWER_OFF 1
@@ -167,6 +187,14 @@ struct ironos_stat {
 	uint32_t reserved;
 	uint64_t ino;
 	char label[64];
+};
+
+struct ironos_statfs {
+	uint64_t block_size;
+	uint64_t total_blocks;
+	uint64_t free_blocks;
+	uint32_t fs_type;
+	uint32_t reserved;
 };
 
 struct ironos_input_event {

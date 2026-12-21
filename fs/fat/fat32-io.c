@@ -84,6 +84,9 @@ u32 fat32_alloc_cluster(void)
 		if (fat32_fat_set(c, FAT_EOC) < 0)
 			return 0;
 		fat32_alloc_hint = c + 1 < total + 2 ? c + 1 : 2;
+		if (fat32_info.free_clusters != 0xffffffffU &&
+		    fat32_info.free_clusters)
+			fat32_info.free_clusters--;
 		return c;
 	}
 
@@ -101,6 +104,8 @@ void fat32_free_chain(u32 cluster)
 			break;
 		if (cluster < fat32_alloc_hint)
 			fat32_alloc_hint = cluster;
+		if (fat32_info.free_clusters != 0xffffffffU)
+			fat32_info.free_clusters++;
 		cluster = next;
 	}
 }

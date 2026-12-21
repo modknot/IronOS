@@ -77,6 +77,33 @@ static int editor_save(void)
 
 int gui_editor_key(char c)
 {
+	if (c == 3) {
+		snprintf(edit_status, sizeof(edit_status),
+			 io_clipboard_set(edit_text) >= 0 ?
+			 "copied" : "clipboard failed");
+		gui_mark_dirty();
+		return 1;
+	}
+	if (c == 22) {
+		char pasted[256];
+
+		if (io_clipboard_get(pasted, sizeof(pasted) - 1) > 0) {
+			size_t n = strlen(pasted);
+			size_t room = EDIT_MAX - 1 - edit_len;
+
+			if (n > room)
+				n = room;
+			memcpy(edit_text + edit_len, pasted, n);
+			edit_len += n;
+			edit_text[edit_len] = '\0';
+			edit_dirty = 1;
+			strcpy(edit_status, "pasted");
+		} else {
+			strcpy(edit_status, "clipboard empty");
+		}
+		gui_mark_dirty();
+		return 1;
+	}
 	if (edit_len + 2 >= EDIT_MAX && c != 8 && c != 127 && c != 19) {
 		strcpy(edit_status, "buffer full");
 		return 1;
@@ -107,7 +134,8 @@ int gui_editor_key(char c)
 
 int gui_keyboard_filter(char c)
 {
-	if (top_win && top_win->visible && top_win->app == APP_EDITOR)
+	if (top_win && top_win->visible && !top_win->minimized &&
+	    top_win->app == APP_EDITOR)
 		return gui_editor_key(c);
 	return 0;
 }

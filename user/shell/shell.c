@@ -480,8 +480,14 @@ static void run_command(int argc, char **argv)
 		cmd_dhcp(argc, argv);
 	else if (!strcmp(argv[0], "tcp"))
 		cmd_tcp(argc, argv);
+	else if (!strcmp(argv[0], "tcpstream"))
+		cmd_tcpstream(argc, argv);
 	else if (!strcmp(argv[0], "dns"))
 		cmd_dns(argc, argv);
+	else if (!strcmp(argv[0], "dns6"))
+		cmd_dns6(argc, argv);
+	else if (!strcmp(argv[0], "fw"))
+		cmd_fw(argc, argv);
 	else if (!strcmp(argv[0], "slab"))
 		io_slab_print_stats();
 	else if (!strcmp(argv[0], "clear"))
@@ -491,6 +497,14 @@ static void run_command(int argc, char **argv)
 			cmd_reboot();
 		else
 			io_print("reboot: requires root\n");
+	} else if (!strcmp(argv[0], "audit")) {
+		cmd_audit(argc, argv);
+	} else if (!strcmp(argv[0], "clip")) {
+		cmd_clip(argc, argv);
+	} else if (!strcmp(argv[0], "sync")) {
+		cmd_sync();
+	} else if (!strcmp(argv[0], "df")) {
+		cmd_df();
 	} else if (!strcmp(argv[0], "poweroff")) {
 		if (io_auth_cred()->uid == 0)
 			cmd_poweroff();

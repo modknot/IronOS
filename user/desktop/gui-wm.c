@@ -348,8 +348,30 @@ void gui_launch_app(int app)
 
 	gui_window_opened(app);
 	gui_apps[app].win->visible = 1;
+	gui_apps[app].win->minimized = 0;
 	gui_apps[app].win->app = app;
 	top_win = gui_apps[app].win;
+}
+
+void gui_window_minimize(int app)
+{
+	struct window *win;
+
+	if (app < 0 || app >= APP_COUNT)
+		return;
+	win = gui_apps[app].win;
+	if (!win || !win->visible)
+		return;
+	win->minimized = 1;
+	if (top_win == win) {
+		top_win = 0;
+		for (int i = 0; i < APP_COUNT; i++) {
+			struct window *other = gui_apps[i].win;
+
+			if (other && other->visible && !other->minimized)
+				top_win = other;
+		}
+	}
 }
 
 static void layout(void)
@@ -392,6 +414,8 @@ static void layout(void)
 	if (set_win.y < m)
 		set_win.y = m;
 
+	for (int i = 0; i < APP_COUNT; i++)
+		gui_apps[i].win->resizable = 1;
 	term_win.title = "Terminal";
 	term_win.title_bg = COL_TITLE;
 	term_win.paint = paint_terminal;
