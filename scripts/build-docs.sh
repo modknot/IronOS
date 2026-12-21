@@ -36,7 +36,8 @@ def convert(md, title):
              'h1,h2,h3{line-height:1.25}a{color:#0969da}</style></head><body>'
              '<nav><a href="index.html">IronOS</a> · <a href="sdk.html">SDK</a> · '
              '<a href="kernel-services.html">Kernel services</a> · '
-             '<a href="architecture.html">Architecture</a></nav><hr>']
+             '<a href="architecture.html">Architecture</a> · '
+             '<a href="archive/index.html">Patches</a></nav><hr>']
     in_code = False
     in_list = False
     paragraph = []

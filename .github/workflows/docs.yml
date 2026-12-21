@@ -1,4 +1,4 @@
-name: docs
+name: pages
 
 on:
   push:
@@ -19,14 +19,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Build HTML docs
-        run: bash scripts/build-docs.sh build/docs
+        run: bash scripts/build-docs.sh _site
+      - name: Build patch archive
+        run: perl scripts/patch-archive.pl --out _site/archive --base-url https://modknot.github.io/IronOS/archive
       - uses: actions/configure-pages@v5
         with:
           enablement: true
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: build/docs
+          path: _site
   deploy:
     needs: build
     runs-on: ubuntu-latest
