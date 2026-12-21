@@ -110,7 +110,7 @@ UEFI_C_SRCS := \
 	fs/ext2/ext2-mount.c
 
 UEFI_OBJS := $(patsubst %.c,build/uefi/%.o,$(UEFI_C_SRCS)) build/uefi/entry.o \
-	     build/uefi/sched.o build/uefi/smp-trampoline-blob.o \
+	     build/uefi/sched.o build/uefi/fpu.o build/uefi/smp-trampoline-blob.o \
 	     build/uefi/assets/initramfs/initramfs.o
 RUST_SRCS := $(wildcard rust/kernel/src/*.rs)
 UEFI_RUSTLIB := build/uefi/libironos_rust.a
@@ -121,7 +121,8 @@ BOOTMGR_IMAGE := build/uefi/BOOTMGR.EFI
 SETUP_IMAGE := build/uefi/SETUP.EFI
 UEFI_ESP := build/uefi/esp/EFI/BOOT
 UEFI_CFLAGS := -target x86_64-uefi -ffreestanding -nostdlib -std=gnu11 -O2 \
-	       -fno-stack-protector -mno-red-zone -Iinclude -Iarch/$(ARCH)/include
+	       -fno-stack-protector -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-avx \
+	       -Iinclude -Iarch/$(ARCH)/include
 UEFI_CFLAGS += $(UEFI_EXTRA_CFLAGS)
 
 APP_APCS := build/apps/init.apc build/apps/sh.apc build/apps/desktop.apc \
@@ -180,6 +181,10 @@ build/uefi/entry.o: arch/x86/kernel/entry.S
 	$(ZIG) cc $(UEFI_CFLAGS) -c -o $@ $<
 
 build/uefi/sched.o: arch/x86/kernel/sched.S
+	@mkdir -p $(dir $@)
+	$(ZIG) cc $(UEFI_CFLAGS) -c -o $@ $<
+
+build/uefi/fpu.o: arch/x86/kernel/fpu.S
 	@mkdir -p $(dir $@)
 	$(ZIG) cc $(UEFI_CFLAGS) -c -o $@ $<
 

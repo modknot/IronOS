@@ -16,6 +16,11 @@
 #define TASK_SIG_MAX 31
 #define TASK_SIG_DEPTH 4
 #define TASK_SIG_FRAME_WORDS 22
+#define TASK_FPU_BYTES 512
+
+struct task_fpu {
+	u8 data[TASK_FPU_BYTES] __attribute__((aligned(16)));
+};
 
 struct inode;
 struct pipe;
@@ -77,6 +82,7 @@ struct task {
 	u64 sig_frame[TASK_SIG_DEPTH][TASK_SIG_FRAME_WORDS];
 	u32 sig_pending;
 	u32 sig_depth;
+	struct task_fpu fpu;
 };
 
 struct pt_regs;

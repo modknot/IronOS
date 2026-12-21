@@ -23,6 +23,10 @@ static struct task task_pool[TASK_STACKS];
 static u8 task_slot_used[TASK_STACKS];
 
 void switch_to(u64 *save_rsp, u64 new_rsp);
+void fpu_enable(void);
+void fpu_save(struct task_fpu *state);
+void fpu_restore(struct task_fpu *state);
+void fpu_default_init(struct task_fpu *state);
 unsigned long irq_save_flags(void);
 void irq_restore_flags(unsigned long flags);
 void tss_set_rsp0(u64 rsp0);
@@ -70,6 +74,7 @@ static void wrmsr_cpu(u32 msr, u64 value)
 }
 
 static struct task main_task;
+static struct task_fpu default_fpu;
 
 static struct task *all_head;
 static struct task *sleep_head;
@@ -294,6 +299,7 @@ static struct task *task_alloc(const char *name)
 	}
 
 	memset(t, 0, sizeof(*t));
+	memcpy(&t->fpu, &default_fpu, sizeof(t->fpu));
 	t->stack_slot = i;
 	t->io_buf = task_io_buf[i];
 	stack = (u64)(uintptr_t)task_stack_pool[i];
@@ -392,7 +398,10 @@ void sched_init(void)
 	wrmsr_cpu(MSR_GS_BASE, (u64)(uintptr_t)&sched_percpu[0]);
 	wrmsr_cpu(MSR_KERNEL_GS_BASE, 0);
 	memset(task_slot_used, 0, sizeof(task_slot_used));
+	fpu_enable();
+	fpu_default_init(&default_fpu);
 	memset(&main_task, 0, sizeof(main_task));
+	memcpy(&main_task.fpu, &default_fpu, sizeof(main_task.fpu));
 
 	main_task.pid = 0;
 	main_task.parent_pid = TASK_PARENT_NONE;
@@ -442,6 +451,7 @@ void sched_prepare_ap_cpu(u32 cpu)
 		return;
 	t = &ap_idle_tasks[cpu];
 	memset(t, 0, sizeof(*t));
+	memcpy(&t->fpu, &default_fpu, sizeof(t->fpu));
 	t->pid = 0;
 	t->parent_pid = TASK_PARENT_NONE;
 	t->state = TASK_RUNNING;
@@ -465,6 +475,7 @@ void sched_enter_ap_cpu(u32 cpu)
 {
 	wrmsr_cpu(MSR_GS_BASE, (u64)(uintptr_t)&sched_percpu[cpu]);
 	wrmsr_cpu(MSR_KERNEL_GS_BASE, 0);
+	fpu_enable();
 	__asm__ volatile("sti" ::: "memory");
 	sched_idle_thread();
 }
@@ -633,6 +644,8 @@ void schedule(void)
 	sc->resched = 0;
 
 	spin_unlock(&sched_lock);
+	fpu_save(&prev->fpu);
+	fpu_restore(&next->fpu);
 	switch_to(&prev->kernel_rsp, next->kernel_rsp);
 	irq_restore(flags);
 }
