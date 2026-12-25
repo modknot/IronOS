@@ -130,6 +130,62 @@ int fcntl(int fd, int cmd, ...)
 		else if (kind != POSIX_FD_SOCKET && kind != POSIX_FD_EVENTFD)
 			ret = 0;
 		return ret;
+	case F_DUPFD_CLOEXEC:
+		return dup(fd);
+	case F_GETLK: {
+		struct flock *fl;
+
+		va_start(ap, cmd);
+		fl = va_arg(ap, struct flock *);
+		va_end(ap);
+		if (kind == POSIX_FD_NONE) {
+			errno = EBADF;
+			return -1;
+		}
+		if (!fl) {
+			errno = EFAULT;
+			return -1;
+		}
+		fl->l_type = F_UNLCK;
+		fl->l_pid = 0;
+		return 0;
+	}
+	case F_SETLK:
+	case F_SETLKW: {
+		struct flock *fl;
+		long op = 0;
+		long r;
+
+		va_start(ap, cmd);
+		fl = va_arg(ap, struct flock *);
+		va_end(ap);
+		if (kind != POSIX_FD_FILE) {
+			errno = kind == POSIX_FD_NONE ? EBADF : EBADF;
+			return -1;
+		}
+		if (!fl) {
+			errno = EFAULT;
+			return -1;
+		}
+		if (fl->l_type == F_UNLCK)
+			op = IRONOS_LOCK_UN;
+		else if (fl->l_type == F_RDLCK)
+			op = IRONOS_LOCK_SH;
+		else if (fl->l_type == F_WRLCK)
+			op = IRONOS_LOCK_EX;
+		else {
+			errno = EINVAL;
+			return -1;
+		}
+		if (cmd == F_SETLK)
+			op |= IRONOS_LOCK_NB;
+		r = ironos_flock(handle, (int)op);
+		if (r < 0) {
+			errno = (int)(-r);
+			return -1;
+		}
+		return 0;
+	}
 	default:
 		errno = EINVAL;
 		return -1;
@@ -671,5 +727,66 @@ int uname(struct utsname *out)
 	strncpy(out->release, IRONOS_VERSION, sizeof(out->release) - 1);
 	strncpy(out->version, "#1 " IRONOS_VERSION, sizeof(out->version) - 1);
 	strncpy(out->machine, "x86_64", sizeof(out->machine) - 1);
+	return 0;
+}
+
+long pathconf(const char *path, int name)
+{
+	struct stat st;
+
+	if (!path) {
+		errno = EFAULT;
+		return -1;
+	}
+	if (stat(path, &st) < 0)
+		return -1;
+	switch (name) {
+	case _PC_NAME_MAX:
+		return 255;
+	case _PC_PATH_MAX:
+		return 4096;
+	case _PC_PIPE_BUF:
+		return 1024;
+	case _PC_LINK_MAX:
+		return 1;
+	case _PC_CHOWN_RESTRICTED:
+		return 1;
+	case _PC_NO_TRUNC:
+		return 1;
+	case _PC_VDISABLE:
+		return 0;
+	default:
+		errno = EINVAL;
+		return -1;
+	}
+}
+
+long fpathconf(int fd, int name)
+{
+	if (posix_fd_kind(fd, 0) == POSIX_FD_NONE) {
+		errno = EBADF;
+		return -1;
+	}
+	return pathconf("/", name);
+}
+
+int fchmod(int fd, mode_t mode)
+{
+	(void)mode;
+	if (posix_fd_kind(fd, 0) != POSIX_FD_FILE) {
+		errno = EBADF;
+		return -1;
+	}
+	return 0;
+}
+
+int fchown(int fd, uid_t owner, gid_t group)
+{
+	(void)owner;
+	(void)group;
+	if (posix_fd_kind(fd, 0) == POSIX_FD_NONE) {
+		errno = EBADF;
+		return -1;
+	}
 	return 0;
 }

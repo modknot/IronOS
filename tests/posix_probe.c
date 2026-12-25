@@ -27,6 +27,9 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/statfs.h>
+#include <sys/statvfs.h>
+#include <sys/file.h>
 #include <ucontext.h>
 #include <math.h>
 #include <sys/select.h>
@@ -947,6 +950,47 @@ static void uc_child_entry(int a, int b)
 	uc_arg_value = a * 100 + b;
 }
 
+static void test_statfs_locks(void)
+{
+	struct statfs sfs;
+	struct statvfs svfs;
+	struct flock fl;
+	int fd;
+
+	CHECK(statfs("/", &sfs) == 0 && sfs.f_bsize == 4096 &&
+	      sfs.f_type != 0 && sfs.f_namelen == 255, 500, "statfs root");
+	CHECK(statfs("/no-such", &sfs) == -1 && errno == ENOENT, 501,
+	      "statfs missing");
+	CHECK(statvfs("/iron", &svfs) == 0 && svfs.f_bsize > 0 &&
+	      svfs.f_frsize > 0, 502, "statvfs");
+	fd = open(FILE_DIR, O_RDWR | O_CREAT, 0644);
+	CHECK(fd >= 3, 503, "statfs file open");
+	CHECK(fstatfs(fd, &sfs) == 0 && sfs.f_bsize > 0, 504, "fstatfs");
+	CHECK(fstatvfs(fd, &svfs) == 0 && svfs.f_bsize > 0, 505, "fstatvfs");
+	CHECK(fstatfs(9999, &sfs) == -1 && errno == EBADF, 506, "fstatfs bad");
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_WRLCK;
+	fl.l_whence = SEEK_SET;
+	fl.l_start = 0;
+	fl.l_len = 0;
+	CHECK(fcntl(fd, F_SETLK, &fl) == 0, 507, "fcntl setlk");
+	fl.l_type = F_UNLCK;
+	CHECK(fcntl(fd, F_SETLKW, &fl) == 0, 508, "fcntl unlock");
+	fl.l_type = F_RDLCK;
+	CHECK(fcntl(fd, F_GETLK, &fl) == 0 && fl.l_type == F_UNLCK, 509,
+	      "fcntl getlk");
+	fl.l_type = F_UNLCK;
+	CHECK(fcntl(fd, F_GETLK, &fl) == 0 && fl.l_type == F_UNLCK, 510,
+	      "fcntl getlk unlocked");
+	CHECK(flock(fd, LOCK_EX | LOCK_NB) == 0, 511, "flock ex");
+	CHECK(flock(fd, LOCK_UN) == 0, 512, "flock un");
+	CHECK(pathconf(FILE_DIR, _PC_NAME_MAX) == 255 &&
+	      fpathconf(fd, _PC_PATH_MAX) == 4096, 513, "pathconf");
+	CHECK(fchmod(fd, 0600) == 0 && fchown(fd, 0, 0) == 0, 514, "fchmod");
+	CHECK(close(fd) == 0, 515, "statfs file close");
+	printf("posix_probe: statfs locks ok\n");
+}
+
 static void test_math(void)
 {
 	int e = 0;
@@ -1354,6 +1398,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_epoll_eventfd();
 	test_ucontext();
 	test_math();
+	test_statfs_locks();
 	test_dlopen();
 	test_signals();
 	test_wait();

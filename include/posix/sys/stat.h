@@ -3,6 +3,7 @@
 #define _POSIX_SYS_STAT_H
 
 #include <sys/types.h>
+#include <time.h>
 
 #define S_IFMT 0170000
 #define S_IFIFO 0010000
@@ -55,5 +56,12 @@ int lstat(const char *path, struct stat *out);
 int mkdir(const char *path, mode_t mode);
 int chmod(const char *path, mode_t mode);
 mode_t umask(mode_t mask);
+int fchmod(int fd, mode_t mode);
+int fchown(int fd, uid_t owner, gid_t group);
+int utimensat(int dirfd, const char *path, const struct timespec times[2],
+	      int flags);
+int futimens(int fd, const struct timespec times[2]);
+int utime(const char *path, const void *times);
+int utimes(const char *path, const void *times);
 
 #endif
