@@ -38,6 +38,10 @@ int strcoll(const char *a, const char *b);
 int strcoll_l(const char *a, const char *b, locale_t loc);
 size_t strxfrm(char *dst, const char *src, size_t n);
 size_t strxfrm_l(char *dst, const char *src, size_t n, locale_t loc);
+size_t strlcpy(char *dst, const char *src, size_t size);
+size_t strlcat(char *dst, const char *src, size_t size);
+void *memmem(const void *haystack, size_t haystacklen,
+	     const void *needle, size_t needlelen);
 
 #ifdef __cplusplus
 }

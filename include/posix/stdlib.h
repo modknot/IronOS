@@ -62,6 +62,7 @@ extern char **environ;
 int rand(void);
 void srand(unsigned int seed);
 #define RAND_MAX 2147483647
+void *reallocarray(void *ptr, size_t nmemb, size_t size);
 
 #ifdef __cplusplus
 }

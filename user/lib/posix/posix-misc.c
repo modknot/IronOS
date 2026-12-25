@@ -110,6 +110,25 @@ static int program_ehdr(struct elf64_ehdr_aux *out)
 	       out->ident[2] == 'L' && out->ident[3] == 'F';
 }
 
+int getentropy(void *buf, size_t len)
+{
+	ssize_t got;
+
+	if (len > 256) {
+		errno = EIO;
+		return -1;
+	}
+	if (!len)
+		return 0;
+	got = getrandom(buf, len, 0);
+	if (got != (ssize_t)len) {
+		if (got >= 0)
+			errno = EIO;
+		return -1;
+	}
+	return 0;
+}
+
 unsigned long getauxval(unsigned long type)
 {
 	switch (type) {

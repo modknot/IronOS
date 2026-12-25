@@ -248,3 +248,58 @@ size_t strxfrm_l(char *dst, const char *src, size_t n, locale_t loc)
 	(void)loc;
 	return strxfrm(dst, src, n);
 }
+
+void explicit_bzero(void *mem, size_t n)
+{
+	if (!mem || !n)
+		return;
+	memset(mem, 0, n);
+	__asm__ volatile("" : : "r"(mem) : "memory");
+}
+
+size_t strlcpy(char *dst, const char *src, size_t size)
+{
+	size_t len = strlen(src);
+
+	if (size) {
+		size_t copy = len >= size ? size - 1 : len;
+
+		memcpy(dst, src, copy);
+		dst[copy] = '\0';
+	}
+	return len;
+}
+
+size_t strlcat(char *dst, const char *src, size_t size)
+{
+	size_t dlen = strnlen(dst, size);
+	size_t slen = strlen(src);
+
+	if (dlen == size)
+		return size + slen;
+	if (slen < size - dlen) {
+		memcpy(dst + dlen, src, slen + 1);
+	} else if (size - dlen) {
+		memcpy(dst + dlen, src, size - dlen - 1);
+		dst[size - 1] = '\0';
+	}
+	return dlen + slen;
+}
+
+void *memmem(const void *haystack, size_t haystacklen,
+	     const void *needle, size_t needlelen)
+{
+	const unsigned char *h = haystack;
+	const unsigned char *n = needle;
+	size_t i;
+
+	if (!needlelen)
+		return (void *)haystack;
+	if (needlelen > haystacklen)
+		return 0;
+	for (i = 0; i + needlelen <= haystacklen; i++) {
+		if (h[i] == n[0] && !memcmp(h + i, n, needlelen))
+			return (void *)(h + i);
+	}
+	return 0;
+}

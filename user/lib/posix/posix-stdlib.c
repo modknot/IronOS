@@ -577,3 +577,12 @@ long double strtold_l(const char *text, char **end, locale_t loc)
 	(void)loc;
 	return strtold(text, end);
 }
+
+void *reallocarray(void *ptr, size_t nmemb, size_t size)
+{
+	if (size && nmemb > (size_t)-1 / size) {
+		errno = ENOMEM;
+		return 0;
+	}
+	return realloc(ptr, nmemb * size);
+}

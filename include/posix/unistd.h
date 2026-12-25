@@ -71,6 +71,7 @@ uid_t geteuid(void);
 gid_t getgid(void);
 gid_t getegid(void);
 ssize_t getrandom(void *buf, size_t buflen, unsigned int flags);
+int getentropy(void *buf, size_t len);
 pid_t getpgid(pid_t pid);
 pid_t getpgrp(void);
 int setpgid(pid_t pid, pid_t pgid);

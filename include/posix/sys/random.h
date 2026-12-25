@@ -13,6 +13,7 @@ extern "C" {
 #define GRND_INSECURE 4
 
 ssize_t getrandom(void *buf, size_t buflen, unsigned int flags);
+int getentropy(void *buf, size_t len);
 
 #ifdef __cplusplus
 }

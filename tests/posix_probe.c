@@ -2086,6 +2086,39 @@ static void test_madvise(void)
 	printf("posix_probe: madvise ok\n");
 }
 
+static void test_extra_compat(void)
+{
+	unsigned char rnd[16];
+	unsigned char a[8];
+	unsigned char b[8];
+	char buf[8];
+	char *q;
+	size_t i;
+
+	CHECK(getentropy(rnd, sizeof(rnd)) == 0, 707, "getentropy");
+	CHECK(getentropy(rnd, 257) == -1 && errno == EIO, 708,
+	      "getentropy limit");
+	q = reallocarray(0, 4, sizeof(int));
+	CHECK(q != 0, 709, "reallocarray alloc");
+	q = reallocarray(q, 8, sizeof(int));
+	CHECK(q != 0 && reallocarray(q, (size_t)-1, 2) == 0 &&
+	      errno == ENOMEM, 710, "reallocarray overflow");
+	free(q);
+	CHECK(strlcpy(buf, "hello", sizeof(buf)) == 5 &&
+	      strcmp(buf, "hello") == 0, 711, "strlcpy");
+	CHECK(strlcat(buf, " world", sizeof(buf)) == 11 &&
+	      strcmp(buf, "hello w") == 0, 712, "strlcat");
+	memset(a, 1, sizeof(a));
+	b[0] = 1; b[1] = 2; b[2] = 3; b[3] = 4;
+	CHECK(memmem(a, sizeof(a), b, 4) == 0, 713, "memmem absent");
+	memcpy(a + 3, b, 4);
+	CHECK(memmem(a, sizeof(a), b, 4) == a + 3, 714, "memmem found");
+	explicit_bzero(buf, sizeof(buf));
+	for (i = 0; i < sizeof(buf); i++)
+		CHECK(buf[i] == 0, 715, "explicit_bzero");
+	printf("posix_probe: extra compat ok\n");
+}
+
 static void test_wait(void)
 {
 	char *argv[3];
@@ -2164,6 +2197,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_lock_query();
 	test_auxv_phdr();
 	test_madvise();
+	test_extra_compat();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }
