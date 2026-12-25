@@ -128,6 +128,31 @@ void vfs_lock_release_owner(u32 owner)
 	spin_unlock(&lock_mutex);
 }
 
+int vfs_lock_query(struct inode *inode, u32 owner, int type, u32 *holder)
+{
+	int i;
+	int conflict = 0;
+
+	if (!inode || (type != VFS_LOCK_SH && type != VFS_LOCK_EX))
+		return -EINVAL;
+	spin_lock(&lock_mutex);
+	for (i = 0; i < VFS_LOCK_SLOTS; i++) {
+		struct vfs_lock_entry *entry = &lock_slots[i];
+
+		if (!entry->used || entry->owner == owner ||
+		    !same_inode(inode, entry))
+			continue;
+		if (type == VFS_LOCK_EX || entry->type == VFS_LOCK_EX) {
+			conflict = entry->type;
+			if (holder)
+				*holder = entry->owner;
+			break;
+		}
+	}
+	spin_unlock(&lock_mutex);
+	return conflict;
+}
+
 int vfs_lock_is_locked(struct inode *inode)
 {
 	int i;

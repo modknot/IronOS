@@ -1303,9 +1303,9 @@ static void test_statfs_locks(void)
 	fl.l_type = F_RDLCK;
 	CHECK(fcntl(fd, F_GETLK, &fl) == 0 && fl.l_type == F_UNLCK, 509,
 	      "fcntl getlk");
-	fl.l_type = F_UNLCK;
+	fl.l_type = F_WRLCK;
 	CHECK(fcntl(fd, F_GETLK, &fl) == 0 && fl.l_type == F_UNLCK, 510,
-	      "fcntl getlk unlocked");
+	      "fcntl getlk unlocked write");
 	CHECK(flock(fd, LOCK_EX | LOCK_NB) == 0, 511, "flock ex");
 	CHECK(flock(fd, LOCK_UN) == 0, 512, "flock un");
 	CHECK(pathconf(FILE_DIR, _PC_NAME_MAX) == 255 &&
@@ -2000,6 +2000,56 @@ static void test_posix_spawn(void)
 	printf("posix_probe: posix_spawn ok\n");
 }
 
+static void test_lock_query(void)
+{
+	struct flock fl;
+	char *argv[3];
+	pid_t pid = 0;
+	int status = 0;
+	int fd;
+	int i;
+	int seen = 0;
+
+	fd = open(FILE_DIR, O_RDWR | O_CREAT, 0644);
+	CHECK(fd >= 3, 689, "lock query open");
+	argv[0] = (char *)"posixprobe";
+	argv[1] = (char *)"lockchild";
+	argv[2] = 0;
+	CHECK(posix_spawn(&pid, "/iron/work/posixprobe.mexi", 0, 0, argv,
+			  0) == 0 && pid > 0, 690, "spawn lock child");
+	memset(&fl, 0, sizeof(fl));
+	fl.l_type = F_WRLCK;
+	fl.l_whence = SEEK_SET;
+	for (i = 0; i < 100; i++) {
+		CHECK(fcntl(fd, F_GETLK, &fl) == 0, 691, "fcntl getlk query");
+		if (fl.l_type == F_WRLCK) {
+			seen = 1;
+			break;
+		}
+		{
+			struct timespec ts = { 0, 10000000 };
+
+			nanosleep(&ts, 0);
+		}
+		memset(&fl, 0, sizeof(fl));
+		fl.l_type = F_WRLCK;
+		fl.l_whence = SEEK_SET;
+	}
+	CHECK(seen && fl.l_pid == pid, 692, "getlk sees child write lock");
+	CHECK(fcntl(fd, F_SETLK, &fl) == -1 && errno == EAGAIN, 693,
+	      "setlk conflicts with child");
+	fl.l_type = F_RDLCK;
+	CHECK(fcntl(fd, F_GETLK, &fl) == 0 && fl.l_type == F_WRLCK &&
+	      fl.l_pid == pid, 694, "getlk read conflicts with write");
+	CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+	      WEXITSTATUS(status) == 43, 695, "lock child wait");
+	fl.l_type = F_WRLCK;
+	CHECK(fcntl(fd, F_GETLK, &fl) == 0 && fl.l_type == F_UNLCK, 696,
+	      "getlk after child exit");
+	close(fd);
+	printf("posix_probe: lock query ok\n");
+}
+
 static void test_wait(void)
 {
 	char *argv[3];
@@ -2024,6 +2074,24 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	ironos_program_base = start ? start->base : 0;
 	if (start->argc > 1 && strcmp(start->argv[1], "child") == 0)
 		ironos_exit_code(42);
+	if (start->argc > 1 && strcmp(start->argv[1], "lockchild") == 0) {
+		struct flock lk;
+		int lfd = open(FILE_DIR, O_RDWR | O_CREAT, 0644);
+
+		if (lfd < 0)
+			ironos_exit_code(1);
+		memset(&lk, 0, sizeof(lk));
+		lk.l_type = F_WRLCK;
+		lk.l_whence = SEEK_SET;
+		if (fcntl(lfd, F_SETLK, &lk) != 0)
+			ironos_exit_code(2);
+		{
+			struct timespec ts = { 1, 200000000 };
+
+			nanosleep(&ts, 0);
+		}
+		ironos_exit_code(43);
+	}
 	if (mkdir(PROBE_DIR, 0755) != 0 && errno != EEXIST)
 		fail(1, "mkdir probe dir");
 	test_uname_errno();
@@ -2057,6 +2125,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_signals();
 	test_wait();
 	test_posix_spawn();
+	test_lock_query();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }

@@ -2057,6 +2057,25 @@ static long sys_flock(struct task *task, u64 handle, u64 op)
 	return vfs_lock_file(file->inode, task->tgid, (int)op);
 }
 
+static long sys_file_lock_query(struct task *task, u64 handle, u64 type)
+{
+	struct task_file *file = file_handle(task, handle);
+	u32 holder = 0;
+	int conflict;
+
+	if (!file || !file->inode)
+		return -EBADF;
+	if (type != VFS_LOCK_SH && type != VFS_LOCK_EX)
+		return -EINVAL;
+	conflict = vfs_lock_query(file->inode, task->tgid, (int)type,
+				  &holder);
+	if (conflict < 0)
+		return conflict;
+	if (!conflict)
+		return 0;
+	return ((long)holder << 8) | conflict;
+}
+
 static long sys_file_poll(struct task *task, u64 handle)
 {
 	struct task_file *file = file_handle(task, handle);
@@ -3031,6 +3050,11 @@ static void do_syscall_inner(struct pt_regs *regs)
 
 	case SYS_NET_UDP_LOCAL_PORT:
 		regs->rax = (u64)sys_net_udp_local_port(regs->rdi);
+		return;
+
+	case SYS_FILE_LOCK_QUERY:
+		regs->rax = (u64)sys_file_lock_query(task, regs->rdi,
+						     regs->rsi);
 		return;
 
 	case SYS_NET_LISTEN:

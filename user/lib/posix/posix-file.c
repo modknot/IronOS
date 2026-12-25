@@ -183,11 +183,13 @@ int fcntl(int fd, int cmd, ...)
 		return dup(fd);
 	case F_GETLK: {
 		struct flock *fl;
+		long want;
+		long r;
 
 		va_start(ap, cmd);
 		fl = va_arg(ap, struct flock *);
 		va_end(ap);
-		if (kind == POSIX_FD_NONE) {
+		if (kind != POSIX_FD_FILE) {
 			errno = EBADF;
 			return -1;
 		}
@@ -195,8 +197,26 @@ int fcntl(int fd, int cmd, ...)
 			errno = EFAULT;
 			return -1;
 		}
-		fl->l_type = F_UNLCK;
-		fl->l_pid = 0;
+		if (fl->l_type == F_RDLCK) {
+			want = IRONOS_LOCK_SH;
+		} else if (fl->l_type == F_WRLCK) {
+			want = IRONOS_LOCK_EX;
+		} else {
+			errno = EINVAL;
+			return -1;
+		}
+		r = ironos_file_lock_query(handle, (int)want);
+		if (r < 0) {
+			errno = (int)(-r);
+			return -1;
+		}
+		if (!r) {
+			fl->l_type = F_UNLCK;
+			fl->l_pid = 0;
+			return 0;
+		}
+		fl->l_type = (r & 0xff) == IRONOS_LOCK_EX ? F_WRLCK : F_RDLCK;
+		fl->l_pid = (pid_t)(r >> 8);
 		return 0;
 	}
 	case F_SETLK:

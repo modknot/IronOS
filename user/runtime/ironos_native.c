@@ -735,6 +735,12 @@ long ironos_net_udp_local_port(int id)
 	return ironos_syscall2(IRONOS_SYS_NET_UDP_LOCAL_PORT, (uintptr_t)id, 0);
 }
 
+long ironos_file_lock_query(long handle, int type)
+{
+	return ironos_syscall2(IRONOS_SYS_FILE_LOCK_QUERY, (uintptr_t)handle,
+			       (uintptr_t)type);
+}
+
 long ironos_net_listen(unsigned int port)
 {
 	return ironos_syscall2(IRONOS_SYS_NET_LISTEN, port, 0);
