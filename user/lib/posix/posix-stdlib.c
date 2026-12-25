@@ -267,27 +267,123 @@ void *bsearch(const void *key, const void *base, size_t count, size_t size,
 	return 0;
 }
 
+#define ENV_MAX 32
+#define ENV_NAME_MAX 128
+#define ENV_VALUE_MAX 1024
+
+static char *env_entries[ENV_MAX + 1];
+char **environ = env_entries;
+static int env_ready;
+
+static void env_init(void)
+{
+	if (env_ready)
+		return;
+	env_ready = 1;
+	env_entries[0] = 0;
+}
+
+static int env_name_len(const char *name)
+{
+	size_t i = 0;
+
+	if (!name || !*name)
+		return -1;
+	while (name[i]) {
+		if (name[i] == '=')
+			return -1;
+		i++;
+		if (i > ENV_NAME_MAX)
+			return -1;
+	}
+	return (int)i;
+}
+
+static int env_find(const char *name, int nlen)
+{
+	env_init();
+	for (int i = 0; env_entries[i]; i++) {
+		if (strncmp(env_entries[i], name, (size_t)nlen) == 0 &&
+		    env_entries[i][nlen] == '=')
+			return i;
+	}
+	return -1;
+}
+
 char *getenv(const char *name)
 {
-	(void)name;
-	return 0;
+	int nlen = env_name_len(name);
+	int idx;
+
+	if (nlen < 0)
+		return 0;
+	idx = env_find(name, nlen);
+	if (idx < 0)
+		return 0;
+	return env_entries[idx] + nlen + 1;
 }
 
 int setenv(const char *name, const char *value, int overwrite)
 {
-	int saved_errno = errno;
+	int nlen = env_name_len(name);
+	int vlen;
+	int idx;
+	char *entry;
 
-	(void)name;
-	(void)value;
-	(void)overwrite;
-	if (saved_errno)
-		errno = saved_errno;
-	return 0;
+	if (nlen < 0 || !value) {
+		errno = EINVAL;
+		return -1;
+	}
+	vlen = (int)strlen(value);
+	if (vlen > ENV_VALUE_MAX) {
+		errno = E2BIG;
+		return -1;
+	}
+	env_init();
+	idx = env_find(name, nlen);
+	if (idx >= 0 && !overwrite)
+		return 0;
+	entry = malloc((size_t)(nlen + 1 + vlen + 1));
+	if (!entry) {
+		errno = ENOMEM;
+		return -1;
+	}
+	memcpy(entry, name, (size_t)nlen);
+	entry[nlen] = '=';
+	memcpy(entry + nlen + 1, value, (size_t)vlen + 1);
+	if (idx >= 0) {
+		free(env_entries[idx]);
+		env_entries[idx] = entry;
+		return 0;
+	}
+	for (idx = 0; idx < ENV_MAX; idx++) {
+		if (!env_entries[idx]) {
+			env_entries[idx] = entry;
+			env_entries[idx + 1] = 0;
+			return 0;
+		}
+	}
+	free(entry);
+	errno = ENOMEM;
+	return -1;
 }
 
 int unsetenv(const char *name)
 {
-	(void)name;
+	int nlen = env_name_len(name);
+	int idx;
+
+	if (nlen < 0) {
+		errno = EINVAL;
+		return -1;
+	}
+	env_init();
+	idx = env_find(name, nlen);
+	if (idx < 0)
+		return 0;
+	free(env_entries[idx]);
+	for (; env_entries[idx]; idx++)
+		env_entries[idx] = env_entries[idx + 1];
 	return 0;
 }
 

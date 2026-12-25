@@ -3,6 +3,7 @@
 #define _POSIX_TIME_H
 
 #include <sys/types.h>
+#include <stddef.h>
 
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
@@ -14,8 +15,34 @@ struct timespec {
 	long tv_nsec;
 };
 
+struct tm {
+	int tm_sec;
+	int tm_min;
+	int tm_hour;
+	int tm_mday;
+	int tm_mon;
+	int tm_year;
+	int tm_wday;
+	int tm_yday;
+	int tm_isdst;
+	long tm_gmtoff;
+	const char *tm_zone;
+};
+
+#define CLOCKS_PER_SEC 1000000L
+
 int clock_gettime(int clock_id, struct timespec *tp);
 int nanosleep(const struct timespec *req, struct timespec *rem);
 time_t time(time_t *out);
+clock_t clock(void);
+double difftime(time_t end, time_t start);
+int clock_getres(int clock_id, struct timespec *res);
+struct tm *gmtime(const time_t *timer);
+struct tm *gmtime_r(const time_t *timer, struct tm *out);
+struct tm *localtime(const time_t *timer);
+struct tm *localtime_r(const time_t *timer, struct tm *out);
+time_t mktime(struct tm *tm);
+size_t strftime(char *buf, size_t max, const char *fmt,
+		const struct tm *tm);
 
 #endif

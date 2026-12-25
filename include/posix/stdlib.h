@@ -36,6 +36,7 @@ void *bsearch(const void *key, const void *base, size_t count, size_t size,
 char *getenv(const char *name);
 int setenv(const char *name, const char *value, int overwrite);
 int unsetenv(const char *name);
+extern char **environ;
 int rand(void);
 void srand(unsigned int seed);
 #define RAND_MAX 2147483647

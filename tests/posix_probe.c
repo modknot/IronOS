@@ -6,6 +6,8 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <langinfo.h>
+#include <locale.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -514,6 +516,65 @@ static void *cond_waiter(void *arg)
 	return (void *)0x777;
 }
 
+static void test_env_time_locale(void)
+{
+	time_t epoch = 0;
+	time_t t;
+	struct tm tmv;
+	struct tm out;
+	char buf[128];
+
+	CHECK(setenv("IRONOS_TEST", "one", 1) == 0, 370, "setenv");
+	CHECK(getenv("IRONOS_TEST") && strcmp(getenv("IRONOS_TEST"), "one") == 0,
+	      371, "getenv");
+	CHECK(setenv("IRONOS_TEST", "two", 0) == 0 &&
+	      strcmp(getenv("IRONOS_TEST"), "one") == 0, 372, "setenv no overwrite");
+	CHECK(setenv("IRONOS_TEST", "two", 1) == 0 &&
+	      strcmp(getenv("IRONOS_TEST"), "two") == 0, 373, "setenv overwrite");
+	CHECK(environ != 0, 374, "environ");
+	CHECK(unsetenv("IRONOS_TEST") == 0 && getenv("IRONOS_TEST") == 0,
+	      375, "unsetenv");
+	CHECK(setenv("BAD=NAME", "x", 1) == -1 && errno == EINVAL, 376,
+	      "setenv invalid");
+	CHECK(setenv("", "x", 1) == -1 && errno == EINVAL, 377,
+	      "setenv empty");
+
+	CHECK(gmtime_r(&epoch, &tmv) == &tmv && tmv.tm_year == 70 &&
+	      tmv.tm_mon == 0 && tmv.tm_mday == 1 && tmv.tm_wday == 4 &&
+	      tmv.tm_yday == 0, 378, "gmtime epoch");
+	CHECK(localtime_r(&epoch, &out) == &out && out.tm_hour == 0, 379,
+	      "localtime");
+	memset(&tmv, 0, sizeof(tmv));
+	tmv.tm_year = 124;
+	tmv.tm_mon = 1;
+	tmv.tm_mday = 29;
+	tmv.tm_hour = 12;
+	tmv.tm_min = 34;
+	tmv.tm_sec = 56;
+	t = mktime(&tmv);
+	CHECK(t > 0 && tmv.tm_year == 124 && tmv.tm_mon == 1 &&
+	      tmv.tm_mday == 29 && tmv.tm_hour == 12 && tmv.tm_min == 34 &&
+	      tmv.tm_sec == 56 && tmv.tm_yday == 59, 380, "mktime roundtrip");
+	CHECK(gmtime_r(&t, &out) == &out && out.tm_wday == 4, 381,
+	      "mktime weekday");
+	CHECK(difftime(t, t + 5) == -5.0, 382, "difftime");
+	CHECK(strftime(buf, sizeof(buf), "%F %T %a %b", &tmv) == 27 &&
+	      strcmp(buf, "2024-02-29 12:34:56 Thu Feb") == 0, 383,
+	      "strftime");
+	CHECK(strftime(buf, sizeof(buf), "%Y-%j %Z %z", &tmv) == 18 &&
+	      strcmp(buf, "2024-060 UTC +0000") == 0, 384, "strftime yday");
+	CHECK(strftime(buf, sizeof(buf), "%Y-%m-%d", &tmv) == 10 &&
+	      strcmp(buf, "2024-02-29") == 0, 385, "strftime date");
+	CHECK(clock_getres(CLOCK_MONOTONIC, &(struct timespec){0}) == 0, 386,
+	      "clock_getres");
+
+	CHECK(strcmp(setlocale(LC_ALL, ""), "C") == 0, 387, "setlocale");
+	CHECK(localeconv() != 0 && strcmp(localeconv()->decimal_point, ".") == 0,
+	      388, "localeconv");
+	CHECK(strcmp(nl_langinfo(CODESET), "UTF-8") == 0, 389, "nl_langinfo");
+	printf("posix_probe: env time locale ok\n");
+}
+
 static void test_threads(void)
 {
 	pthread_t main_id = pthread_self();
@@ -886,6 +947,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_dir_path();
 	test_memory();
 	test_time();
+	test_env_time_locale();
 	test_threads();
 	test_stdlib_ext();
 	test_printf_stdio();
