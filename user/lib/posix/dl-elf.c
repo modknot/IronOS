@@ -622,6 +622,7 @@ static int init_main_object(void)
 	}
 	obj->relocated = 1;
 	dl_main_ready = 1;
+	(void)posix_tls_register_main();
 	return 0;
 }
 

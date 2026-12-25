@@ -18,6 +18,7 @@
 #define ELF_PT_LOAD 1
 #define ELF_PT_DYNAMIC 2
 #define ELF_PT_INTERP 3
+#define ELF_PT_TLS 7
 #define ELF_PF_X 1
 #define ELF_PF_W 2
 #define ELF_PF_R 4
@@ -27,6 +28,11 @@
 #define ELF_R_X86_64_GLOB_DAT 6
 #define ELF_R_X86_64_JUMP_SLOT 7
 #define ELF_R_X86_64_RELATIVE 8
+#define ELF_R_X86_64_DTPMOD64 16
+#define ELF_R_X86_64_DTPOFF64 17
+#define ELF_R_X86_64_TPOFF64 18
+#define ELF_R_X86_64_DTPOFF32 19
+#define ELF_R_X86_64_TPOFF32 23
 #define ELF_DT_NULL 0
 #define ELF_DT_NEEDED 1
 #define ELF_DT_HASH 4
@@ -211,6 +217,9 @@ struct elf_object {
 	u32 verneednum;
 	u32 soname;
 	u32 symbol_count;
+	u32 tls_memsz;
+	u32 tls_align;
+	u64 tls_offset;
 };
 
 static int file_read_full(struct inode *inode, void *buf, u64 len, u64 pos);
@@ -684,7 +693,20 @@ static int parse_dynamic(struct exec_image *image, struct elf_object *object)
 		if (object->phdrs[i].type == ELF_PT_DYNAMIC) {
 			dyn_address = object->bias + object->phdrs[i].vaddr;
 			dyn_size = object->phdrs[i].filesz;
-			break;
+		} else if (object->phdrs[i].type == ELF_PT_TLS &&
+			   object->phdrs[i].memsz) {
+			u64 align = object->phdrs[i].align;
+
+			if (object->phdrs[i].filesz > object->phdrs[i].memsz ||
+			    object->phdrs[i].memsz > (64U * 1024U) ||
+			    (align && (align & (align - 1))) || align > 4096)
+				return -ENOEXEC;
+			if (!align)
+				align = 1;
+			object->tls_memsz = (u32)object->phdrs[i].memsz;
+			object->tls_align = (u32)align;
+			object->tls_offset = (object->tls_memsz + align - 1) &
+					     ~(align - 1);
 		}
 	}
 	if (!dyn_address || !dyn_size ||
@@ -1086,6 +1108,38 @@ static int relocate_table(struct exec_image *image,
 			if (symbol)
 				return -ENOEXEC;
 			value = object->bias + rela.addend;
+		} else if (type == ELF_R_X86_64_DTPMOD64) {
+			if (!object->tls_memsz || symbol >= object->symbol_count)
+				return -ENOEXEC;
+			value = 1;
+		} else if (type == ELF_R_X86_64_DTPOFF64 ||
+			   type == ELF_R_X86_64_TPOFF64 ||
+			   type == ELF_R_X86_64_DTPOFF32 ||
+			   type == ELF_R_X86_64_TPOFF32) {
+			struct elf64_sym sym;
+			u64 sym_addr;
+			s64 tlsval;
+
+			if (!object->tls_offset || symbol >= object->symbol_count)
+				return -ENOEXEC;
+			sym_addr = object->symtab + (u64)symbol * object->syment;
+			if (image_copy_from(image, &sym, sym_addr,
+					    sizeof(sym)) < 0)
+				return -ENOEXEC;
+			tlsval = (s64)sym.value + (s64)rela.addend;
+			if (type == ELF_R_X86_64_TPOFF64 ||
+			    type == ELF_R_X86_64_TPOFF32)
+				tlsval -= (s64)object->tls_offset;
+			value = (u64)tlsval;
+			if (type == ELF_R_X86_64_DTPOFF32 ||
+			    type == ELF_R_X86_64_TPOFF32) {
+				u32 out = (u32)tlsval;
+
+				if (image_copy_to(image, target, &out,
+						  sizeof(out)) < 0)
+					return -EFAULT;
+				continue;
+			}
 		} else if (type == ELF_R_X86_64_64 ||
 			   type == ELF_R_X86_64_GLOB_DAT ||
 			   type == ELF_R_X86_64_JUMP_SLOT) {

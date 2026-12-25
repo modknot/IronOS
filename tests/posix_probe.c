@@ -1625,6 +1625,40 @@ static void test_dirfd_at(void)
 	printf("posix_probe: dirfd and *at ok\n");
 }
 
+static __thread int tls_probe_val = 11;
+static __thread int tls_probe_zero;
+
+static void *tls_probe_worker(void *arg)
+{
+	int *seen = arg;
+
+	seen[0] = tls_probe_val;
+	seen[1] = tls_probe_zero;
+	tls_probe_val = 99;
+	tls_probe_zero = 7;
+	return 0;
+}
+
+static void test_tls_main(void)
+{
+	pthread_t th;
+	int seen[2] = { 0, 0 };
+
+	CHECK(tls_probe_val == 11 && tls_probe_zero == 0, 662,
+	      "main TLS initial");
+	tls_probe_val = 23;
+	tls_probe_zero = 5;
+	CHECK(tls_probe_val == 23 && tls_probe_zero == 5, 663,
+	      "main TLS write");
+	CHECK(pthread_create(&th, 0, tls_probe_worker, seen) == 0, 664,
+	      "TLS thread create");
+	CHECK(pthread_join(th, 0) == 0, 665, "TLS thread join");
+	CHECK(seen[0] == 11 && seen[1] == 0, 666, "thread TLS initial");
+	CHECK(tls_probe_val == 23 && tls_probe_zero == 5, 667,
+	      "main TLS isolated");
+	printf("posix_probe: tls main ok\n");
+}
+
 static void test_udp_socket(void)
 {
 	struct sockaddr_in dst, from, local;
@@ -1919,6 +1953,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_sigsetjmp();
 	test_udp_socket();
 	test_dirfd_at();
+	test_tls_main();
 	test_dlopen();
 	test_signals();
 	test_wait();
