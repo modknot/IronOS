@@ -42,6 +42,13 @@ static int socket_revents(int fd, short events)
 			revents |= POLLERR | POLLHUP;
 		return revents;
 	}
+	if (kind == POSIX_FD_EVENTFD)
+		return posix_eventfd_revents(handle, events);
+	if (kind == POSIX_FD_EPOLL) {
+		if (events & POLLIN)
+			revents |= POLLIN;
+		return revents;
+	}
 	/* Regular files and consoles are always ready. */
 	if (events & (POLLIN | POLLRDNORM))
 		revents |= POLLIN;

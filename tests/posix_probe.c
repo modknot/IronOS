@@ -21,6 +21,8 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/auxv.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -813,6 +815,12 @@ static void test_printf_stdio(void)
 
 static volatile int sig1_hits;
 static volatile int sig2_hits;
+static volatile int siginfo_hits;
+static volatile int siginfo_signo;
+static volatile uintptr_t siginfo_sp;
+static volatile uintptr_t siginfo_uc;
+static volatile uintptr_t siginfo_alt_base;
+static volatile uintptr_t siginfo_alt_size;
 
 static void on_sig1(int sig)
 {
@@ -824,6 +832,17 @@ static void on_sig2(int sig)
 {
 	if (sig == SIGUSR2)
 		sig2_hits++;
+}
+
+static void on_siginfo(int sig, void *info, void *uc)
+{
+	volatile char here;
+
+	siginfo_signo = sig;
+	siginfo_sp = (uintptr_t)&here;
+	siginfo_uc = (uintptr_t)uc;
+	(void)info;
+	siginfo_hits++;
 }
 
 static void test_float_printf(void)
@@ -893,6 +912,82 @@ static void test_float_printf(void)
 int posix_host_symbol(void)
 {
 	return 1234;
+}
+
+static void test_epoll_eventfd(void)
+{
+	int efd, epfd;
+	unsigned long long val = 7, out = 0;
+	struct epoll_event ev, got[4];
+	unsigned long long five = 5;
+
+	efd = eventfd(0, EFD_NONBLOCK);
+	CHECK(efd >= 3, 441, "eventfd create");
+	CHECK(read(efd, &out, 8) == -1 && errno == EAGAIN, 442,
+	      "eventfd read empty");
+	CHECK(write(efd, &val, 8) == 8, 443, "eventfd write");
+	{
+		struct pollfd pfd = { efd, POLLIN, 0 };
+
+		CHECK(poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLIN), 444,
+		      "eventfd poll");
+	}
+	CHECK(read(efd, &out, 8) == 8 && out == 7, 445, "eventfd read value");
+	CHECK(read(efd, &out, 8) == -1 && errno == EAGAIN, 446,
+	      "eventfd drained");
+
+	epfd = epoll_create1(0);
+	CHECK(epfd >= 3, 447, "epoll create");
+	memset(&ev, 0, sizeof(ev));
+	ev.events = EPOLLIN;
+	ev.data.u64 = 0x123456789aULL;
+	CHECK(epoll_ctl(epfd, EPOLL_CTL_ADD, efd, &ev) == 0, 448,
+	      "epoll add");
+	CHECK(epoll_ctl(epfd, EPOLL_CTL_ADD, efd, &ev) == -1 && errno == EEXIST,
+	      449, "epoll add dup");
+	CHECK(epoll_wait(epfd, got, 4, 0) == 0, 450, "epoll empty");
+	CHECK(write(efd, &five, 8) == 8, 451, "eventfd write 5");
+	CHECK(epoll_wait(epfd, got, 4, 100) == 1 &&
+	      (got[0].events & EPOLLIN) && got[0].data.u64 == 0x123456789aULL,
+	      452, "epoll ready");
+	CHECK(read(efd, &out, 8) == 8 && out == 5, 453, "eventfd read 5");
+	ev.events = EPOLLOUT;
+	CHECK(epoll_ctl(epfd, EPOLL_CTL_MOD, efd, &ev) == 0, 454,
+	      "epoll mod");
+	CHECK(epoll_wait(epfd, got, 4, 0) == 1 && (got[0].events & EPOLLOUT),
+	      455, "epoll mod out");
+	CHECK(epoll_ctl(epfd, EPOLL_CTL_DEL, efd, 0) == 0, 456, "epoll del");
+	CHECK(epoll_ctl(epfd, EPOLL_CTL_DEL, efd, 0) == -1 && errno == ENOENT,
+	      457, "epoll del missing");
+	CHECK(epoll_wait(epfd, got, 4, 0) == 0, 458, "epoll after del");
+
+	{
+		int efd2 = eventfd(3, EFD_SEMAPHORE | EFD_NONBLOCK);
+
+		CHECK(efd2 >= 3, 459, "eventfd sem create");
+		CHECK(read(efd2, &out, 8) == 8 && out == 1, 460,
+		      "eventfd sem 1");
+		CHECK(read(efd2, &out, 8) == 8 && out == 1, 461,
+		      "eventfd sem 2");
+		CHECK(read(efd2, &out, 8) == 8 && out == 1, 462,
+		      "eventfd sem 3");
+		CHECK(read(efd2, &out, 8) == -1 && errno == EAGAIN, 463,
+		      "eventfd sem empty");
+		CHECK(close(efd2) == 0, 464, "eventfd sem close");
+	}
+	{
+		struct epoll_event big;
+		int small = 0;
+
+		memset(&big, 0, sizeof(big));
+		big.events = EPOLLIN;
+		big.data.fd = 99;
+		CHECK(sizeof(big) == 12, 465, "epoll event packed size");
+		(void)small;
+	}
+	CHECK(close(epfd) == 0, 466, "epoll close");
+	CHECK(close(efd) == 0, 467, "eventfd close");
+	printf("posix_probe: epoll eventfd ok\n");
 }
 
 static void test_misc_compat(void)
@@ -1054,6 +1149,43 @@ static void test_signals(void)
 	for (i = 0; i < 50 && !sig2_hits; i++)
 		nanosleep(&ts, 0);
 	CHECK(sig2_hits == 1, 141, "handler usr2");
+
+	{
+		char *alt = mmap(0, 65536, PROT_READ | PROT_WRITE,
+				 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		stack_t ss, oldss;
+		struct sigaction act, oldact;
+
+		CHECK(alt != MAP_FAILED, 142, "alt stack mmap");
+		ss.ss_sp = alt;
+		ss.ss_flags = 0;
+		ss.ss_size = 65536;
+		CHECK(sigaltstack(&ss, &oldss) == 0, 143, "sigaltstack set");
+		memset(&act, 0, sizeof(act));
+		act.sa_sigaction = on_siginfo;
+		act.sa_flags = SA_SIGINFO | SA_ONSTACK;
+		siginfo_hits = 0;
+		siginfo_sp = 0;
+		siginfo_uc = 0;
+		siginfo_alt_base = (uintptr_t)alt;
+		siginfo_alt_size = 65536;
+		CHECK(sigaction(SIGUSR1, &act, &oldact) == 0, 144,
+		      "sigaction siginfo");
+		CHECK(raise(SIGUSR1) == 0, 145, "raise siginfo");
+		for (i = 0; i < 50 && !siginfo_hits; i++)
+			nanosleep(&ts, 0);
+		CHECK(siginfo_hits == 1 && siginfo_signo == SIGUSR1 &&
+		      siginfo_sp >= siginfo_alt_base &&
+		      siginfo_sp < siginfo_alt_base + siginfo_alt_size &&
+		      siginfo_uc != 0, 146, "siginfo on alt stack");
+		CHECK(sigaction(SIGUSR1, &oldact, 0) == 0, 147,
+		      "sigaction restore");
+		ss.ss_flags = SS_DISABLE;
+		ss.ss_sp = 0;
+		ss.ss_size = 0;
+		CHECK(sigaltstack(&ss, &oldss) == 0, 148, "sigaltstack off");
+		CHECK(munmap(alt, 65536) == 0, 149, "alt stack munmap");
+	}
 	puts("posix_probe: signals ok");
 }
 
@@ -1096,6 +1228,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_printf_stdio();
 	test_float_printf();
 	test_misc_compat();
+	test_epoll_eventfd();
 	test_dlopen();
 	test_signals();
 	test_wait();

@@ -15,6 +15,8 @@ enum posix_fd_kind {
 	POSIX_FD_CONSOLE_OUT,
 	POSIX_FD_FILE,
 	POSIX_FD_SOCKET,
+	POSIX_FD_EPOLL,
+	POSIX_FD_EVENTFD,
 };
 
 void posix_fds_init(void);
@@ -28,6 +30,15 @@ int posix_socket_addref(long handle);
 int posix_socket_getflags(long handle);
 int posix_socket_setflags(long handle, int flags);
 long posix_socket_native(long handle);
+int posix_epoll_release(long handle);
+int posix_epoll_addref(long handle);
+int posix_eventfd_release(long handle);
+int posix_eventfd_addref(long handle);
+int posix_eventfd_getflags(long handle);
+int posix_eventfd_setflags(long handle, int flags);
+int posix_eventfd_revents(long handle, int events);
+ssize_t posix_eventfd_read(long handle, void *buf, size_t count);
+ssize_t posix_eventfd_write(long handle, const void *buf, size_t count);
 
 struct posix_thread;
 

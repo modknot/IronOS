@@ -10,8 +10,17 @@ typedef struct {
 
 typedef void (*sighandler_t)(int);
 
+typedef struct {
+	void *ss_sp;
+	int ss_flags;
+	size_t ss_size;
+} stack_t;
+
 struct sigaction {
-	sighandler_t sa_handler;
+	union {
+		sighandler_t sa_handler;
+		void (*sa_sigaction)(int, void *, void *);
+	};
 	sigset_t sa_mask;
 	int sa_flags;
 	void (*sa_restorer)(void);
@@ -46,8 +55,15 @@ struct sigaction {
 #define SIG_SETMASK 2
 
 #define SA_NOCLDSTOP 1
-#define SA_NODEFER 0x40000000
+#define SA_SIGINFO 4
+#define SA_ONSTACK 0x08000000
 #define SA_RESTART 0x10000000
+#define SA_NODEFER 0x40000000
+
+#define SS_ONSTACK 1
+#define SS_DISABLE 2
+#define MINSIGSTKSZ 2048
+#define SIGSTKSZ 16384
 
 int sigemptyset(sigset_t *set);
 int sigfillset(sigset_t *set);
@@ -60,5 +76,6 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);
 sighandler_t signal(int sig, sighandler_t handler);
 int kill(pid_t pid, int sig);
 int raise(int sig);
+int sigaltstack(const stack_t *ss, stack_t *old_ss);
 
 #endif
