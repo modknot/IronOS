@@ -28,6 +28,7 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
+#include <math.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -924,6 +925,65 @@ static void uc_child_entry(int a, int b)
 	uc_arg_value = a * 100 + b;
 }
 
+static void test_math(void)
+{
+	int e = 0;
+	double ip = 0.0, f;
+
+	CHECK(fabs(sin(M_PI / 2.0) - 1.0) < 1e-12 &&
+	      fabs(cos(0.0) - 1.0) < 1e-12 &&
+	      fabs(tan(M_PI / 4.0) - 1.0) < 1e-12, 480, "math trig");
+	CHECK(fabs(atan2(1.0, 1.0) - M_PI / 4.0) < 1e-12 &&
+	      fabs(asin(0.5) - M_PI / 6.0) < 1e-12 &&
+	      fabs(acos(0.5) - M_PI / 3.0) < 1e-12, 481, "math inverse trig");
+	CHECK(fabs(exp(1.0) - M_E) < 1e-14 &&
+	      fabs(exp(0.0) - 1.0) < 1e-15 &&
+	      exp(-1000.0) == 0.0 && isinf(exp(1000.0)), 482, "math exp");
+	CHECK(fabs(log(M_E) - 1.0) < 1e-14 &&
+	      fabs(log2(8.0) - 3.0) < 1e-14 &&
+	      fabs(log10(1000.0) - 3.0) < 1e-13 &&
+	      isnan(log(-1.0)) && isinf(log(0.0)), 483, "math log");
+	CHECK(fabs(log1p(1e-9) - 1e-9) < 1e-16 &&
+	      fabs(expm1(1e-9) - 1e-9) < 1e-16, 484, "math log1p expm1");
+	CHECK(fabs(pow(2.0, 10.0) - 1024.0) < 1e-10 &&
+	      fabs(pow(9.0, 0.5) - 3.0) < 1e-14 &&
+	      fabs(pow(-2.0, 3.0) + 8.0) < 1e-12 &&
+	      isnan(pow(-2.0, 0.5)) && pow(0.0, 0.0) == 1.0, 485,
+	      "math pow");
+	CHECK(fabs(sqrt(2.0) * sqrt(2.0) - 2.0) < 1e-15 &&
+	      fabs(cbrt(27.0) - 3.0) < 1e-14 &&
+	      fabs(hypot(3.0, 4.0) - 5.0) < 1e-14, 486, "math root hypot");
+	CHECK(fabs(fmod(7.5, 2.0) - 1.5) < 1e-15 &&
+	      fabs(fmod(-7.5, 2.0) + 1.5) < 1e-15 &&
+	      fabs(remainder(7.5, 2.0) + 0.5) < 1e-15 &&
+	      isnan(fmod(1.0, 0.0)), 487, "math fmod remainder");
+	CHECK(floor(-1.5) == -2.0 && ceil(-1.5) == -1.0 &&
+	      trunc(-1.9) == -1.0 && round(2.5) == 3.0 &&
+	      rint(2.5) == 2.0 && rint(3.5) == 4.0, 488, "math rounding");
+	CHECK(lround(2.5) == 3 && llrint(3.5) == 4, 489, "math lround");
+	CHECK(frexp(8.0, &e) == 0.5 && e == 4 && ldexp(0.5, 4) == 8.0 &&
+	      ldexp(1.0, 10) == 1024.0, 490, "math frexp ldexp");
+	f = modf(-3.25, &ip);
+	CHECK(ip == -3.0 && f == -0.25, 491, "math modf");
+	CHECK(nextafter(1.0, 2.0) > 1.0 &&
+	      nextafter(1.0, 0.0) < 1.0 &&
+	      isnan(nextafter(1.0, NAN)), 492, "math nextafter");
+	CHECK(fabs(sinh(1.0) - (M_E - 1.0 / M_E) / 2.0) < 1e-14 &&
+	      fabs(cosh(1.0) - (M_E + 1.0 / M_E) / 2.0) < 1e-14 &&
+	      fabs(tanh(1.0) - (M_E - 1.0 / M_E) / (M_E + 1.0 / M_E)) < 1e-14,
+	      493, "math hyperbolic");
+	CHECK(fabs(erf(0.5) - 0.5204998778130465) < 1e-7 &&
+	      fabs(erfc(0.5) - 0.4795001221869535) < 1e-7, 494, "math erf");
+	CHECK(fabs(tgamma(5.0) - 24.0) < 1e-11 &&
+	      fabs(lgamma(5.0) - log(24.0)) < 1e-12 &&
+	      isinf(tgamma(0.0)), 495, "math gamma");
+	CHECK(fabsf(sinf(0.5f) - (float)sin(0.5)) < 1e-6f &&
+	      fabsf(powf(2.0f, 3.0f) - 8.0f) < 1e-5f, 496, "math float");
+	CHECK(isnan(sin(INFINITY)) && isinf(exp(1000.0)) &&
+	      signbit(-0.0), 497, "math special");
+	printf("posix_probe: math ok\n");
+}
+
 static void test_ucontext(void)
 {
 	char *stack;
@@ -1271,6 +1331,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_misc_compat();
 	test_epoll_eventfd();
 	test_ucontext();
+	test_math();
 	test_dlopen();
 	test_signals();
 	test_wait();
