@@ -2,6 +2,10 @@
 #ifndef _POSIX_GRP_H
 #define _POSIX_GRP_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 struct group {
@@ -21,5 +25,9 @@ void setgrent(void);
 void endgrent(void);
 struct group *getgrent(void);
 int getgrouplist(const char *user, gid_t group, gid_t *groups, int *ngroups);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

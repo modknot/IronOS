@@ -2,6 +2,10 @@
 #ifndef _POSIX_SYS_TYPES_H
 #define _POSIX_SYS_TYPES_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -19,5 +23,9 @@ typedef unsigned long dev_t;
 typedef unsigned long nlink_t;
 typedef long blksize_t;
 typedef long blkcnt_t;
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

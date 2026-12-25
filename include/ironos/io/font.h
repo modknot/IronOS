@@ -6,6 +6,10 @@
 #ifndef _IRONOS_FONT_H
 #define _IRONOS_FONT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 enum font_role {
@@ -62,5 +66,9 @@ int font_ttf_glyph(struct ttf_face *face, unsigned int codepoint, int px,
 		   struct font_glyph *glyph);
 int font_ttf_glyph_index(const struct ttf_face *face, unsigned int codepoint);
 int font_ttf_units(const struct ttf_face *face);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_FONT_H */

@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_CONSOLE_H
 #define _IRONOS_IO_CONSOLE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 long io_write(const void *buffer, size_t length);
@@ -19,5 +23,9 @@ void io_console_register_dirty(void (*fn)(void));
 void io_console_disable_vga(void);
 int io_console_vt_count(void);
 const char *io_console_vt_line(int index);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_CONSOLE_H */

@@ -2,6 +2,10 @@
 #ifndef _POSIX_SYS_WAIT_H
 #define _POSIX_SYS_WAIT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #define WNOHANG 1
@@ -13,5 +17,9 @@
 
 pid_t wait(int *status);
 pid_t waitpid(pid_t pid, int *status, int options);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

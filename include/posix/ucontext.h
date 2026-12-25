@@ -2,6 +2,10 @@
 #ifndef _POSIX_UCONTEXT_H
 #define _POSIX_UCONTEXT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <signal.h>
 #include <stdint.h>
 
@@ -47,5 +51,9 @@ int getcontext(ucontext_t *ucp);
 int setcontext(const ucontext_t *ucp);
 int swapcontext(ucontext_t *oucp, const ucontext_t *ucp);
 void makecontext(ucontext_t *ucp, void (*func)(void), int argc, ...);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

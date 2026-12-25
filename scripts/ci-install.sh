@@ -126,19 +126,47 @@ zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -I"$root/include" \
 	-c -o "$out/native.o" "$root/user/runtime/ironos_native.c"
 zig ld.lld -shared --hash-style=sysv -e _start -o "$www/sysprobe.mexi" \
 	"$out/sysprobe.o" "$out/native.o"
+zig objcopy --strip-all "$www/sysprobe.mexi" "$out/sysprobe.stripped.mexi"
+mv "$out/sysprobe.stripped.mexi" "$www/sysprobe.mexi"
 sha=$(sha256sum "$www/sysprobe.mexi" | cut -d' ' -f1)
 
 # --- build the POSIX runtime probe against the same native ABI ---
+rm -f "$out/posix/posix_probe.o"
 mkdir -p "$out/posix"
-for src in "$root/tests/posix_probe.c" "$root/user/runtime/ironos_native.c" \
-	"$root"/user/lib/posix/*.c; do
+for src in "$root/user/runtime/ironos_native.c" "$root"/user/lib/posix/*.c; do
 	obj="$out/posix/$(basename "$src" .c).o"
 	zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -fno-builtin \
 		-I"$root/include" -I"$root/include/posix" -c -o "$obj" "$src" || exit 1
 done
+zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -fno-builtin \
+	-I"$root/include" -I"$root/include/posix" \
+	-c -o "$out/posix_probe.o" "$root/tests/posix_probe.c" || exit 1
 zig ld.lld -shared --hash-style=sysv -e _start -o "$www/posixprobe.mexi" \
-	"$out/posix/"*.o
+	"$out/posix_probe.o" "$out/posix/"*.o
+zig objcopy --strip-all "$www/posixprobe.mexi" "$out/posixprobe.stripped.mexi"
+mv "$out/posixprobe.stripped.mexi" "$www/posixprobe.mexi"
 psha=$(sha256sum "$www/posixprobe.mexi" | cut -d' ' -f1)
+
+# --- build libc++ runtime and the C++ userspace probe ---
+bash "$root/scripts/build-libcxx.sh" "$out/libcxx" > "$out/libcxx-build.log" 2>&1 || {
+	tail -40 "$out/libcxx-build.log"
+	exit 1
+}
+zlib=$("$(command -v zig)" env | python3 -c 'import json,sys; print(json.load(sys.stdin)["lib_dir"])')
+zig c++ -std=c++20 -target x86_64-freestanding-none -O1 -fPIC \
+	-fno-exceptions -fno-rtti -nostdlib -nostdlib++ \
+	-I"$zlib/libcxx/include" -I"$zlib/libcxxabi/include" \
+	-I"$root/include" -I"$root/include/posix" \
+	-D_LIBCPP_HAS_THREAD_API_PTHREAD -D_LIBCPP_DISABLE_AVAILABILITY \
+	-D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_NONE \
+	-D_LIBCPP_PSTL_CPU_BACKEND_SERIAL -D_LIBCPP_PROVIDES_DEFAULT_RUNE_TABLE \
+	-c -o "$out/cxxprobe.o" "$root/tests/cxx_probe.cpp" || exit 1
+zig ld.lld -shared --hash-style=sysv --no-undefined -e _start \
+	-o "$www/cxxprobe.mexi" "$out/cxxprobe.o" "$out/posix/"*.o \
+	"$out/libcxx/libironos-cxx.a" || exit 1
+zig objcopy --strip-all "$www/cxxprobe.mexi" "$out/cxxprobe.stripped.mexi"
+mv "$out/cxxprobe.stripped.mexi" "$www/cxxprobe.mexi"
+csha=$(sha256sum "$www/cxxprobe.mexi" | cut -d' ' -f1)
 
 # --- test shared objects for the userland dynamic loader ---
 mkdir -p "$out/dl"
@@ -332,6 +360,13 @@ if [[ "$buf" != *"posix_probe: PASS"* ]]; then
 	expect 'posix_probe: PASS' 20
 fi
 echo "guest: ok POSIX runtime probe"
+guest_cmd "pkg fetch http://10.0.2.2:8010/cxxprobe.mexi $csha" 'downloaded and SHA-256 verified' 120
+guest_cmd 'chmod 0755 /iron/work/cxxprobe.mexi' 'ironos:/ #' 20
+guest_cmd 'run /iron/work/cxxprobe.mexi' 'cxx_probe: PASS' 90
+if [[ "$buf" != *"cxx_probe: PASS"* ]]; then
+	expect 'cxx_probe: PASS' 30
+fi
+echo "guest: ok libc++ userspace probe"
 guest_cmd 'echo app /iron/work/sysprobe.mexi > /iron/work/m.manifest' 'ironos:/ #' 20
 guest_cmd 'pkg create sysprobe 1.0 /iron/work/m.manifest /iron/work/probe.mexi' \
 	'created package sysprobe 1.0' 40

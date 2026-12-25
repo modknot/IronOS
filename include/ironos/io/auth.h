@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_AUTH_H
 #define _IRONOS_IO_AUTH_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define IO_AUTH_NAME_MAX 15
@@ -50,5 +54,9 @@ long io_auth_whoami(char *buf, size_t size);
 long io_auth_verify_current(const char *password);
 long io_auth_passwd(const char *name, const char *old_password,
 		    const char *new_password);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_AUTH_H */

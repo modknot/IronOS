@@ -2,6 +2,10 @@
 #ifndef _POSIX_SYS_RESOURCE_H
 #define _POSIX_SYS_RESOURCE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 #include <sys/time.h>
 
@@ -56,5 +60,9 @@ int getrusage(int who, struct rusage *usage);
 #define RUSAGE_SELF 0
 #define RUSAGE_CHILDREN (-1)
 #define RUSAGE_THREAD 1
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

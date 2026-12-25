@@ -2,6 +2,10 @@
 #ifndef _POSIX_SIGNAL_H
 #define _POSIX_SIGNAL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 typedef struct {
@@ -77,5 +81,9 @@ sighandler_t signal(int sig, sighandler_t handler);
 int kill(pid_t pid, int sig);
 int raise(int sig);
 int sigaltstack(const stack_t *ss, stack_t *old_ss);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

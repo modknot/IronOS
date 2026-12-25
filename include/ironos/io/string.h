@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_STRING_H
 #define _IRONOS_IO_STRING_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 void *memcpy(void *dest, const void *src, size_t count);
@@ -20,5 +24,9 @@ char *strstr(const char *haystack, const char *needle);
 char *strcat(char *dest, const char *src);
 char *strncat(char *dest, const char *src, size_t count);
 char *strdup(const char *s);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_STRING_H */

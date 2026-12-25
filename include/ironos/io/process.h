@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_PROCESS_H
 #define _IRONOS_IO_PROCESS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define IO_PROCESS_NAME_MAX 16
@@ -40,5 +44,9 @@ long io_sigaction(int signal, void (*handler)(int));
 long io_pipe(int fds[2]);
 long io_dup2(long oldfd, long newfd);
 long io_redirect(const char *path, unsigned int flags);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_PROCESS_H */

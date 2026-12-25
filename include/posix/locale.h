@@ -2,6 +2,10 @@
 #ifndef _POSIX_LOCALE_H
 #define _POSIX_LOCALE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define LC_CTYPE 0
 #define LC_NUMERIC 1
 #define LC_TIME 2
@@ -54,5 +58,9 @@ locale_t newlocale(int mask, const char *name, locale_t base);
 locale_t duplocale(locale_t loc);
 void freelocale(locale_t loc);
 locale_t uselocale(locale_t loc);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

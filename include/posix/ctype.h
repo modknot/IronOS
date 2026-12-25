@@ -2,6 +2,10 @@
 #ifndef _POSIX_CTYPE_H
 #define _POSIX_CTYPE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <locale.h>
 
 int isalnum(int c);
@@ -33,5 +37,9 @@ int isupper_l(int c, locale_t loc);
 int isxdigit_l(int c, locale_t loc);
 int tolower_l(int c, locale_t loc);
 int toupper_l(int c, locale_t loc);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

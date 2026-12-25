@@ -2,6 +2,10 @@
 #ifndef _POSIX_TIME_H
 #define _POSIX_TIME_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 #include <stddef.h>
 #include <locale.h>
@@ -47,5 +51,9 @@ size_t strftime(char *buf, size_t max, const char *fmt,
 		const struct tm *tm);
 size_t strftime_l(char *buf, size_t max, const char *fmt,
 		  const struct tm *tm, locale_t loc);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

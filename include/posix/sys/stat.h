@@ -2,6 +2,10 @@
 #ifndef _POSIX_SYS_STAT_H
 #define _POSIX_SYS_STAT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 #include <time.h>
 
@@ -64,5 +68,9 @@ int fchmodat(int dirfd, const char *path, mode_t mode, int flags);
 int futimens(int fd, const struct timespec times[2]);
 int utime(const char *path, const void *times);
 int utimes(const char *path, const void *times);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -2,6 +2,10 @@
 #ifndef _POSIX_SYS_SYSCALL_H
 #define _POSIX_SYS_SYSCALL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/syscall.h>
 
 #define SYS_getpid IRONOS_SYS_GETPID
@@ -11,5 +15,9 @@
 #define SYS_exit_group IRONOS_SYS_EXIT_GROUP
 
 long syscall(long number, ...);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

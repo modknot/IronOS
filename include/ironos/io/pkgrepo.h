@@ -2,6 +2,10 @@
 #ifndef _IRONOS_PKGRREPO_H
 #define _IRONOS_PKGRREPO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define PKGREPO_CONFIG_PATH "/iron/cfg/ironos-repo.bin"
@@ -61,5 +65,9 @@ struct pkgrepo_metadata_header {
 	u64 count;
 	u64 timestamp;
 } __attribute__((packed));
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_PKGRREPO_H */

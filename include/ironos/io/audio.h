@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_AUDIO_H
 #define _IRONOS_IO_AUDIO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define IO_HDA_INFO 1
@@ -16,5 +20,9 @@ int hda_play_file(const char *path);
 int hda_set_volume(int percent);
 int hda_volume(void);
 void hda_print(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_AUDIO_H */

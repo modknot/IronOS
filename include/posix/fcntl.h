@@ -2,6 +2,10 @@
 #ifndef _POSIX_FCNTL_H
 #define _POSIX_FCNTL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #define O_RDONLY 0
@@ -50,5 +54,9 @@ struct flock {
 int open(const char *path, int flags, ...);
 int openat(int dirfd, const char *path, int flags, ...);
 int fcntl(int fd, int cmd, ...);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

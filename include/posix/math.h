@@ -2,6 +2,10 @@
 #ifndef _POSIX_MATH_H
 #define _POSIX_MATH_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <limits.h>
 
 #define HUGE_VAL (__builtin_huge_val())
@@ -168,5 +172,9 @@ double nexttoward(double x, long double y);
 float nexttowardf(float x, long double y);
 
 double scalb(double x, double n);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

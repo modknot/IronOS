@@ -2,6 +2,10 @@
 #ifndef _POSIX_LANGINFO_H
 #define _POSIX_LANGINFO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <locale.h>
 
 #define CODESET 14
@@ -12,5 +16,9 @@
 #define PM_STR 20
 
 char *nl_langinfo(int item);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -2,6 +2,10 @@
 #ifndef _POSIX_GETOPT_H
 #define _POSIX_GETOPT_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <unistd.h>
 
 struct option {
@@ -19,5 +23,9 @@ int getopt_long(int argc, char *const argv[], const char *optstring,
 		const struct option *longopts, int *longindex);
 int getopt_long_only(int argc, char *const argv[], const char *optstring,
 		     const struct option *longopts, int *longindex);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

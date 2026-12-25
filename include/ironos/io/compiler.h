@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_COMPILER_H
 #define _IRONOS_IO_COMPILER_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define __section(name) __attribute__((__section__(name)))
 #define __aligned(x) __attribute__((__aligned__(x)))
 #define __packed __attribute__((__packed__))
@@ -34,5 +38,9 @@
 
 #define READ_ONCE(x) (*(volatile typeof(x) *)(&(x)))
 #define WRITE_ONCE(x, v) (*(volatile typeof(x) *)(&(x)) = (v))
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_COMPILER_H */

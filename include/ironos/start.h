@@ -2,6 +2,10 @@
 #ifndef _IRONOS_START_H
 #define _IRONOS_START_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 #define IRONOS_START_MAGIC "IRONSTAR"
@@ -29,5 +33,9 @@ struct ironos_start {
 	char *execfn;
 	char *argv[];
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_START_H */

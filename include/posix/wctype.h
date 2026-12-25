@@ -2,6 +2,10 @@
 #ifndef _POSIX_WCTYPE_H
 #define _POSIX_WCTYPE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <wchar.h>
 #include <locale.h>
 
@@ -41,5 +45,9 @@ int iswupper_l(wint_t wc, locale_t loc);
 int iswxdigit_l(wint_t wc, locale_t loc);
 wint_t towlower_l(wint_t wc, locale_t loc);
 wint_t towupper_l(wint_t wc, locale_t loc);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

@@ -2,6 +2,10 @@
 #ifndef _IRONOS_PERSIST_H
 #define _IRONOS_PERSIST_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define PERSIST_SETTINGS_PATH	"/disk/SETTINGS.CFG"
@@ -37,5 +41,9 @@ int persist_user_read(char *buf, u32 max);
 int persist_boot_mark(void);
 int persist_boot_info(char *buf, u32 max);
 u32 persist_boot_request(char *slot);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_PERSIST_H */

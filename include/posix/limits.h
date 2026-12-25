@@ -2,6 +2,10 @@
 #ifndef _POSIX_LIMITS_H
 #define _POSIX_LIMITS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define CHAR_BIT 8
 #define MB_LEN_MAX 4
 #define CHAR_MIN SCHAR_MIN
@@ -24,5 +28,9 @@
 #define PATH_MAX 4096
 #define NAME_MAX 255
 #define OPEN_MAX 64
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

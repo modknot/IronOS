@@ -2,6 +2,10 @@
 #ifndef _POSIX_NETINET_IN_H
 #define _POSIX_NETINET_IN_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 #include <sys/socket.h>
 
@@ -51,5 +55,9 @@ uint16_t htons(uint16_t value);
 uint16_t ntohs(uint16_t value);
 uint32_t htonl(uint32_t value);
 uint32_t ntohl(uint32_t value);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

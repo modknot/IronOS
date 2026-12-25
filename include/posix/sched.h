@@ -2,6 +2,10 @@
 #ifndef _POSIX_SCHED_H
 #define _POSIX_SCHED_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <sys/types.h>
 
@@ -34,5 +38,9 @@ int sched_setaffinity(pid_t pid, size_t cpusetsize, const cpu_set_t *mask);
 int sched_getcpu(void);
 int sched_get_priority_max(int policy);
 int sched_get_priority_min(int policy);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

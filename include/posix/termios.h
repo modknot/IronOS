@@ -2,6 +2,10 @@
 #ifndef _POSIX_TERMIOS_H
 #define _POSIX_TERMIOS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 typedef unsigned int tcflag_t;
@@ -132,5 +136,9 @@ int tcsendbreak(int fd, int duration);
 char *ttyname(int fd);
 int ttyname_r(int fd, char *buf, size_t buflen);
 char *ctermid(char *s);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

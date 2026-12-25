@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_IO_H
 #define _IRONOS_IO_IO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 #include <ironos/io/compiler.h>
 #include <ironos/io/errno.h>
@@ -28,5 +32,9 @@
 #include <ironos/io/persist.h>
 #include <ironos/io/crypto.h>
 #include <ironos/io/shell.h>
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_IO_H */

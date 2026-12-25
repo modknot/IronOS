@@ -2,6 +2,10 @@
 #ifndef _POSIX_SYS_EPOLL_H
 #define _POSIX_SYS_EPOLL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <signal.h>
 
 typedef union epoll_data {
@@ -48,5 +52,9 @@ int epoll_wait(int epfd, struct epoll_event *events, int maxevents,
 	       int timeout);
 int epoll_pwait(int epfd, struct epoll_event *events, int maxevents,
 		int timeout, const sigset_t *sigmask);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

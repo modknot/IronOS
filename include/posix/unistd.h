@@ -2,6 +2,10 @@
 #ifndef _POSIX_UNISTD_H
 #define _POSIX_UNISTD_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #define STDIN_FILENO 0
@@ -98,5 +102,9 @@ long fpathconf(int fd, int name);
 #define _PC_CHOWN_RESTRICTED 6
 #define _PC_NO_TRUNC 7
 #define _PC_VDISABLE 8
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

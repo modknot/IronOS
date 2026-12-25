@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_TIME_H
 #define _IRONOS_IO_TIME_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define IO_HZ 1000
@@ -33,5 +37,9 @@ int io_rtc_format(char *buf, size_t len);
 long io_time_unix(void);
 int io_time_set_unix(long unix_seconds);
 void io_boot_time_print(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_TIME_H */

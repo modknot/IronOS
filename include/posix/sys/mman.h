@@ -2,6 +2,10 @@
 #ifndef _POSIX_SYS_MMAN_H
 #define _POSIX_SYS_MMAN_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/types.h>
 
 #define PROT_NONE 0x0
@@ -25,5 +29,9 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd,
 int munmap(void *addr, size_t length);
 int mprotect(void *addr, size_t length, int prot);
 int madvise(void *addr, size_t length, int advice);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

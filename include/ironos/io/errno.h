@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_ERRNO_H
 #define _IRONOS_IO_ERRNO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /*
  * Negative return values.  Zero is success; a positive return is a byte
  * count or a callback's own status, so callers test for < 0.
@@ -40,5 +44,9 @@
 #define ETIMEDOUT	110
 
 const char *strerror(int err);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_ERRNO_H */

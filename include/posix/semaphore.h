@@ -2,6 +2,10 @@
 #ifndef _POSIX_SEMAPHORE_H
 #define _POSIX_SEMAPHORE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <pthread.h>
 #include <time.h>
 
@@ -21,5 +25,9 @@ int sem_trywait(sem_t *sem);
 int sem_timedwait(sem_t *sem, const struct timespec *abstime);
 int sem_post(sem_t *sem);
 int sem_getvalue(sem_t *sem, int *sval);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

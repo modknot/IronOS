@@ -2,6 +2,10 @@
 #ifndef _POSIX_STDLIB_H
 #define _POSIX_STDLIB_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 
 #define MB_CUR_MAX 4
@@ -58,5 +62,9 @@ extern char **environ;
 int rand(void);
 void srand(unsigned int seed);
 #define RAND_MAX 2147483647
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

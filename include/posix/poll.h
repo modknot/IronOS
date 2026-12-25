@@ -2,6 +2,10 @@
 #ifndef _POSIX_POLL_H
 #define _POSIX_POLL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef unsigned long nfds_t;
 
 struct pollfd {
@@ -21,5 +25,9 @@ struct pollfd {
 #define POLLRDHUP 0x2000
 
 int poll(struct pollfd *fds, nfds_t count, int timeout_ms);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

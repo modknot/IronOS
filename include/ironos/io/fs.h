@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_FS_H
 #define _IRONOS_IO_FS_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define IO_NAME_MAX 255
@@ -121,5 +125,9 @@ long io_chmod(const char *path, u32 mode);
 long io_chown(const char *path, u32 uid, u32 gid);
 long io_setlabel(const char *path, const char *label);
 int io_umask(unsigned int mask);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_FS_H */

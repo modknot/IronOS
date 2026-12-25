@@ -2,6 +2,10 @@
 #ifndef _POSIX_STDIO_H
 #define _POSIX_STDIO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdarg.h>
 #include <stddef.h>
 #include <sys/types.h>
@@ -79,5 +83,9 @@ int sscanf(const char *str, const char *fmt, ...);
 int vscanf(const char *fmt, va_list ap);
 int vfscanf(FILE *stream, const char *fmt, va_list ap);
 int vsscanf(const char *str, const char *fmt, va_list ap);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

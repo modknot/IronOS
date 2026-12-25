@@ -2,6 +2,10 @@
 #ifndef _POSIX_PTHREAD_H
 #define _POSIX_PTHREAD_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <sched.h>
 #include <signal.h>
@@ -229,5 +233,9 @@ int pthread_barrierattr_getpshared(const pthread_barrierattr_t *attr,
 /* IronOS does not unwind stacks asynchronously on cancellation. */
 #define pthread_cleanup_push(routine, arg) do { (void)(routine); (void)(arg);
 #define pthread_cleanup_pop(execute) (void)(execute); } while (0)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

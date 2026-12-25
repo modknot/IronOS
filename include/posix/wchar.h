@@ -2,6 +2,10 @@
 #ifndef _POSIX_WCHAR_H
 #define _POSIX_WCHAR_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -96,5 +100,9 @@ int vswprintf(wchar_t *s, size_t n, const wchar_t *fmt, va_list ap);
 int wscanf(const wchar_t *fmt, ...);
 int fwscanf(FILE *stream, const wchar_t *fmt, ...);
 int swscanf(const wchar_t *s, const wchar_t *fmt, ...);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

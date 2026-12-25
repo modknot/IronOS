@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_CRYPTO_H
 #define _IRONOS_IO_CRYPTO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define CRC32_INITIAL 0xffffffffu
@@ -94,5 +98,9 @@ int tls_connect(const char *hostname, u32 ip, u16 port, u32 timeout_ms);
 int tls_write(const void *data, u32 len);
 int tls_read(void *buf, u32 max, u32 timeout_ms);
 void tls_close(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_CRYPTO_H */

@@ -2,6 +2,10 @@
 #ifndef _POSIX_SYS_PRCTL_H
 #define _POSIX_SYS_PRCTL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define PR_SET_PDEATHSIG 1
 #define PR_GET_PDEATHSIG 2
 #define PR_GET_DUMPABLE 3
@@ -16,5 +20,9 @@
 #define PR_GET_TID_ADDRESS 40
 
 int prctl(int option, ...);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

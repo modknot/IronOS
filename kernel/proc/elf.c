@@ -83,7 +83,7 @@ struct elf64_verdaux {
 
 #define ELF_PHDR_MAX 16
 #define ELF_NEEDED_MAX 16
-#define ELF_NAME_MAX 127
+#define ELF_NAME_MAX 1023
 #define ELF_PAGE_INIT 64
 #define ELF_PAGE_MAX (1u << 22)
 #define ELF_STACK_PAGES USER_STACK_PAGES
@@ -1108,8 +1108,11 @@ static int relocate_table(struct exec_image *image,
 						  name, &value,
 						  &weak_undefined, &def_object,
 						  &def_symbol) < 0) {
-				if (!weak_undefined)
+				if (!weak_undefined) {
+					printk("exec: unresolved symbol %s in %s\n",
+					       name, object->path);
 					return -ENOENT;
+				}
 				value = 0;
 			} else if (object->versym) {
 				int vret = check_symbol_version(image, object,

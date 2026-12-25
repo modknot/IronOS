@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_MEMORY_H
 #define _IRONOS_IO_MEMORY_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define IO_PAGE_SIZE 4096UL
@@ -41,5 +45,9 @@ long io_set_fs_base(void *base);
 void *io_get_fs_base(void);
 long io_shm_open(unsigned int key, size_t pages);
 void *io_shm_map(long id, int prot);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_MEMORY_H */

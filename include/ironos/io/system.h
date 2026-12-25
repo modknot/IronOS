@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_SYSTEM_H
 #define _IRONOS_IO_SYSTEM_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define IO_SYSINFO_SUMMARY 0
@@ -82,5 +86,9 @@ long io_sysinfo_console_line(unsigned int index, char *out, size_t size);
 long io_sysctl(unsigned int op, const char *in, char *out, size_t outlen);
 long io_power(unsigned int action);
 long io_audit(char *buf, size_t cap, int clear);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_SYSTEM_H */

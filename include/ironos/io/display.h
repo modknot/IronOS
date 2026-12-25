@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_DISPLAY_H
 #define _IRONOS_IO_DISPLAY_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define IO_INPUT_MOUSE 0
@@ -42,5 +46,9 @@ void gfx_init_second(void *fb2, u32 w2, u32 h2, u32 stride2, u32 format2,
 long io_input_poll(struct io_input_event *events, size_t max);
 long io_input_wait(struct io_input_event *events, size_t max,
 		   unsigned int wait_ms);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_DISPLAY_H */

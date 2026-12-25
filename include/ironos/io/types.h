@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_TYPES_H
 #define _IRONOS_IO_TYPES_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -33,5 +37,9 @@ typedef int64_t ssize_t;
 #define IS_ALIGNED(x, a) (((x) & ((a) - 1)) == 0)
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
 #define BIT(nr) (1ULL << (nr))
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_TYPES_H */

@@ -2,6 +2,10 @@
 #ifndef _POSIX_STRING_H
 #define _POSIX_STRING_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <locale.h>
 
@@ -34,5 +38,9 @@ int strcoll(const char *a, const char *b);
 int strcoll_l(const char *a, const char *b, locale_t loc);
 size_t strxfrm(char *dst, const char *src, size_t n);
 size_t strxfrm_l(char *dst, const char *src, size_t n, locale_t loc);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

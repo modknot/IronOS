@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_STORAGE_H
 #define _IRONOS_IO_STORAGE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 struct io_fat32_info {
@@ -41,5 +45,9 @@ const struct io_ntfs_mount_info *ntfs_mount_get(int index);
 int ext2_wal_ready(void);
 u32 ext2_wal_generation(void);
 u32 ext2_wal_recovered(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_STORAGE_H */

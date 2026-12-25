@@ -2,6 +2,10 @@
 #ifndef _IRONOS_SIGNAL_H
 #define _IRONOS_SIGNAL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stdint.h>
 
 #define IRONOS_SIG_MAX 31
@@ -98,5 +102,9 @@ struct ironos_sigframe {
 };
 
 #define IRONOS_SIGFRAME_MAGIC 0x4f5349474652414dULL
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_SIGNAL_H */

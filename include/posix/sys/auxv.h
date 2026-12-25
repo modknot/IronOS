@@ -2,6 +2,10 @@
 #ifndef _POSIX_SYS_AUXV_H
 #define _POSIX_SYS_AUXV_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define AT_NULL 0
 #define AT_PHDR 3
 #define AT_PHENT 4
@@ -23,5 +27,9 @@
 #define AT_EXECFN 31
 
 unsigned long getauxval(unsigned long type);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

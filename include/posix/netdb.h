@@ -2,6 +2,10 @@
 #ifndef _POSIX_NETDB_H
 #define _POSIX_NETDB_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <sys/socket.h>
 #include <netinet/in.h>
 
@@ -62,5 +66,9 @@ int getnameinfo(const struct sockaddr *addr, socklen_t addrlen,
 		int flags);
 struct hostent *gethostbyname(const char *name);
 struct hostent *gethostbyname2(const char *name, int af);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

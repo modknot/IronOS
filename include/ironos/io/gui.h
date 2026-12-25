@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_GUI_H
 #define _IRONOS_IO_GUI_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 struct gui_perf_stats {
@@ -40,5 +44,9 @@ long io_desktop_cmd(unsigned int cmd, const void *in, void *out,
 long io_clipboard_set(const char *text);
 long io_clipboard_get(char *buf, size_t cap);
 long io_clipboard_clear(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_GUI_H */

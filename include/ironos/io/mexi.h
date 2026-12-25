@@ -2,6 +2,10 @@
 #ifndef _IRONOS_MEXI_H
 #define _IRONOS_MEXI_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define MEXI_VERSION 3
@@ -80,5 +84,9 @@ struct mexi_record_v1 {
 	u32 crc32;
 	char name[64];
 } __attribute__((packed));
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_MEXI_H */

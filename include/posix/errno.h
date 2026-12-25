@@ -2,6 +2,10 @@
 #ifndef _POSIX_ERRNO_H
 #define _POSIX_ERRNO_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define EPERM 1
 #define ENOENT 2
 #define ESRCH 3
@@ -67,5 +71,9 @@
 
 int *__errno_location(void);
 #define errno (*__errno_location())
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

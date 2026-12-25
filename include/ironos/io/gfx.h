@@ -2,6 +2,10 @@
 #ifndef _IRONOS_GFX_H
 #define _IRONOS_GFX_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define GFX_RGB(r, g, b) (((u32)(r) << 16) | ((u32)(g) << 8) | (u32)(b))
@@ -65,5 +69,9 @@ int gfx_text_width_mono(const char *s);
 
 void gfx_present(void);
 void gfx_present_rect(int x, int y, int w, int h);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_GFX_H */
