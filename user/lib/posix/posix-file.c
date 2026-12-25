@@ -698,7 +698,10 @@ int isatty(int fd)
 {
 	int kind = posix_fd_kind(fd, 0);
 
-	return kind == POSIX_FD_CONSOLE_IN || kind == POSIX_FD_CONSOLE_OUT;
+	if (kind == POSIX_FD_CONSOLE_IN || kind == POSIX_FD_CONSOLE_OUT)
+		return 1;
+	errno = kind == POSIX_FD_NONE ? EBADF : ENOTTY;
+	return 0;
 }
 
 ssize_t readlink(const char *path, char *buf, size_t size)

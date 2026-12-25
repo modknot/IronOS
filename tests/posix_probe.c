@@ -32,6 +32,14 @@
 #include <sys/file.h>
 #include <ucontext.h>
 #include <math.h>
+#include <termios.h>
+#include <sys/ioctl.h>
+#include <pwd.h>
+#include <grp.h>
+#include <getopt.h>
+#include <setjmp.h>
+#include <fnmatch.h>
+#include <glob.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -950,6 +958,114 @@ static void uc_child_entry(int a, int b)
 	uc_arg_value = a * 100 + b;
 }
 
+static void test_termios_passwd_getopt(void)
+{
+	struct termios tio;
+	struct winsize ws;
+	struct passwd *pw;
+	struct group *gr;
+	char buf[128];
+	char *argv[] = { (char *)"probe", (char *)"-a", (char *)"-o",
+			 (char *)"val", (char *)"--long=xyz", (char *)"arg", 0 };
+	int c, seen_a = 0, seen_o = 0, seen_l = 0;
+	static const struct option longopts[] = {
+		{ "long", required_argument, 0, 'L' },
+		{ 0, 0, 0, 0 }
+	};
+
+	CHECK(isatty(0) == 1 && isatty(1) == 1, 520, "isatty console");
+	CHECK(tcgetattr(1, &tio) == 0 && (tio.c_lflag & ECHO), 521,
+	      "tcgetattr");
+	cfmakeraw(&tio);
+	CHECK(tcsetattr(1, TCSANOW, &tio) == 0 &&
+	      tcgetattr(1, &tio) == 0 && !(tio.c_lflag & ECHO) &&
+	      !(tio.c_oflag & OPOST), 522, "tcsetattr raw");
+	CHECK(ioctl(1, TIOCGWINSZ, &ws) == 0 && ws.ws_col == 80 &&
+	      ws.ws_row == 25, 523, "ioctl winsize");
+	CHECK(strcmp(ttyname(1), "/dev/tty") == 0 && ttyname(99) == 0 &&
+	      errno == EBADF, 524, "ttyname");
+	CHECK(ioctl(9999, TCGETS, &tio) == -1 && errno == EBADF, 525,
+	      "ioctl bad fd");
+
+	pw = getpwuid(0);
+	CHECK(pw && strcmp(pw->pw_name, "root") == 0 &&
+	      strcmp(pw->pw_shell, "/bin/sh") == 0 &&
+	      getpwnam("root") == pw, 526, "getpwuid root");
+	CHECK(getpwnam("no-such-user") == 0, 527, "getpwnam missing");
+	CHECK(getpwuid_r(getuid(), &(struct passwd){0}, buf, sizeof(buf),
+			 &pw) == 0 && pw && pw->pw_uid == getuid(), 528,
+	      "getpwuid_r");
+	gr = getgrgid(0);
+	CHECK(gr && strcmp(gr->gr_name, "root") == 0 &&
+	      getgrnam("root") == gr, 529, "getgrgid root");
+	{
+		gid_t groups[4];
+		int ng = 4;
+
+		CHECK(getgrouplist("root", 0, groups, &ng) == 1 &&
+		      ng == 1 && groups[0] == 0, 530, "getgrouplist");
+	}
+
+	optind = 1;
+	opterr = 0;
+	while ((c = getopt_long(7, argv, "ao:", longopts, 0)) != -1) {
+		if (c == 'a')
+			seen_a = 1;
+		else if (c == 'o' && optarg && strcmp(optarg, "val") == 0)
+			seen_o = 1;
+		else if (c == 'L')
+			seen_l = 1;
+	}
+	CHECK(seen_a && seen_o && seen_l && optind == 5 &&
+	      strcmp(argv[optind], "arg") == 0, 531, "getopt_long");
+	optind = 1;
+	c = getopt(7, argv, "z");
+	CHECK(c == -1 || c == 'a' || c == '?', 532, "getopt reset");
+	printf("posix_probe: termios passwd getopt ok\n");
+}
+
+static volatile int jmp_marker;
+
+static void test_setjmp_glob(void)
+{
+	jmp_buf jb;
+	int r;
+	glob_t g;
+	int gfound = 0;
+
+	jmp_marker = 0;
+	r = setjmp(jb);
+	if (r == 0) {
+		jmp_marker = 1;
+		longjmp(jb, 7);
+	}
+	CHECK(r == 7 && jmp_marker == 1, 533, "setjmp longjmp");
+	CHECK(fnmatch("*.mexi", "posixprobe.mexi", 0) == 0 &&
+	      fnmatch("a?c", "abc", 0) == 0 &&
+	      fnmatch("[a-c]x", "bx", 0) == 0 &&
+	      fnmatch("*", ".hidden", FNM_PERIOD) == 1, 534, "fnmatch");
+	CHECK(fnmatch("a/*", "a/b/c", FNM_PATHNAME) == 1, 535,
+	      "fnmatch pathname");
+	memset(&g, 0, sizeof(g));
+	r = glob("/iron/work/*probe*", 0, 0, &g);
+	for (size_t i = 0; i < g.gl_pathc; i++)
+		if (strstr(g.gl_pathv[i], "posixprobe"))
+			gfound = 1;
+	CHECK(r == 0 && g.gl_pathc >= 1 && gfound, 536, "glob abs");
+	globfree(&g);
+	memset(&g, 0, sizeof(g));
+	r = glob("no_such_dir_xyz/*.foo", 0, 0, &g);
+	CHECK(r == GLOB_NOMATCH && g.gl_pathc == 0, 537, "glob nomatch");
+	globfree(&g);
+	memset(&g, 0, sizeof(g));
+	r = glob("no_such_dir_xyz/*.foo", GLOB_NOCHECK, 0, &g);
+	CHECK(r == 0 && g.gl_pathc == 1 &&
+	      strcmp(g.gl_pathv[0], "no_such_dir_xyz/*.foo") == 0, 538,
+	      "glob nocheck");
+	globfree(&g);
+	printf("posix_probe: setjmp fnmatch glob ok\n");
+}
+
 static void test_statfs_locks(void)
 {
 	struct statfs sfs;
@@ -1399,6 +1515,8 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_ucontext();
 	test_math();
 	test_statfs_locks();
+	test_termios_passwd_getopt();
+	test_setjmp_glob();
 	test_dlopen();
 	test_signals();
 	test_wait();

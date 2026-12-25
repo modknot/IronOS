@@ -282,3 +282,36 @@ int sched_get_priority_min(int policy)
 	(void)policy;
 	return 0;
 }
+
+pid_t getpgid(pid_t pid)
+{
+	if (pid == 0)
+		pid = getpid();
+	if (pid < 0) {
+		errno = ESRCH;
+		return -1;
+	}
+	return pid;
+}
+
+pid_t getpgrp(void)
+{
+	return getpid();
+}
+
+int setpgid(pid_t pid, pid_t pgid)
+{
+	(void)pid;
+	(void)pgid;
+	return 0;
+}
+
+pid_t setsid(void)
+{
+	return getpid();
+}
+
+pid_t getsid(pid_t pid)
+{
+	return pid == 0 ? getpid() : pid;
+}
