@@ -15,6 +15,9 @@ long ironos_syscall3(long number, uintptr_t arg0, uintptr_t arg1,
 		      uintptr_t arg2);
 long ironos_syscall4(long number, uintptr_t arg0, uintptr_t arg1,
 		      uintptr_t arg2, uintptr_t arg3);
+long ironos_syscall6(long number, uintptr_t arg0, uintptr_t arg1,
+		      uintptr_t arg2, uintptr_t arg3, uintptr_t arg4,
+		      uintptr_t arg5);
 
 long ironos_write(const void *buffer, size_t length);
 

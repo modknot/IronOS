@@ -162,6 +162,7 @@ int pthread_create(pthread_t *out, const pthread_attr_t *attr,
 		(void)ironos_munmap(thread->tcb_block, thread->tcb_block_size);
 		return tid < 0 ? (int)(-tid) : EAGAIN;
 	}
+	thread->tid = tid;
 	*out = thread;
 	return 0;
 }
@@ -280,6 +281,11 @@ int pthread_attr_init(pthread_attr_t *attr)
 		return EINVAL;
 	attr->stacksize = DEFAULT_STACK;
 	attr->detachstate = PTHREAD_CREATE_JOINABLE;
+	attr->schedpolicy = SCHED_OTHER;
+	attr->inheritsched = 0;
+	attr->scope = 0;
+	attr->param.sched_priority = 0;
+	attr->stackaddr = 0;
 	return 0;
 }
 

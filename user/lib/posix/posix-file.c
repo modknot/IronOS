@@ -550,11 +550,45 @@ int getpagesize(void)
 
 long sysconf(int name)
 {
+	struct ironos_sysinfo si;
+
 	switch (name) {
-	case _SC_PAGESIZE:
+	case _SC_ARG_MAX:
 		return 4096;
+	case _SC_CHILD_MAX:
+	case _SC_NPROCESSORS_CONF:
 	case _SC_NPROCESSORS_ONLN:
 		return 1;
+	case _SC_CLK_TCK:
+		return 100;
+	case _SC_NGROUPS_MAX:
+		return 8;
+	case _SC_OPEN_MAX:
+		return 64;
+	case _SC_STREAM_MAX:
+		return 64;
+	case _SC_TZNAME_MAX:
+		return 6;
+	case _SC_JOB_CONTROL:
+	case _SC_SAVED_IDS:
+		return 1;
+	case _SC_VERSION:
+		return 200809;
+	case _SC_PAGESIZE:
+		return 4096;
+	case _SC_PHYS_PAGES:
+	case _SC_AVPHYS_PAGES:
+		if (ironos_sysinfo(&si) < 0)
+			return 65536;
+		if (name == _SC_PHYS_PAGES)
+			return si.total_mem ? (long)(si.total_mem / 4096) : 65536;
+		return si.free_mem ? (long)(si.free_mem / 4096) : 32768;
+	case _SC_THREAD_STACK_MIN:
+		return 16384;
+	case _SC_SEM_VALUE_MAX:
+		return 32767;
+	case _SC_HOST_NAME_MAX:
+		return 64;
 	default:
 		errno = EINVAL;
 		return -1;

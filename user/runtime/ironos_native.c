@@ -57,6 +57,23 @@ long ironos_syscall4(long number, uintptr_t arg0,
 	return result;
 }
 
+long ironos_syscall6(long number, uintptr_t arg0, uintptr_t arg1,
+		      uintptr_t arg2, uintptr_t arg3, uintptr_t arg4,
+		      uintptr_t arg5)
+{
+	register uintptr_t r10 __asm__("r10") = arg3;
+	register uintptr_t r8 __asm__("r8") = arg4;
+	register uintptr_t r9 __asm__("r9") = arg5;
+	long result;
+
+	__asm__ volatile("int $0x80"
+			 : "=a"(result)
+			 : "a"(number), "D"(arg0), "S"(arg1), "d"(arg2),
+			   "r"(r10), "r"(r8), "r"(r9)
+			 : "memory", "cc", "rcx", "r11");
+	return result;
+}
+
 long ironos_write(const void *buffer, size_t length)
 {
 	return ironos_syscall2(IRONOS_SYS_WRITE, (uintptr_t)buffer, length);

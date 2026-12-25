@@ -3,6 +3,8 @@
 #define _POSIX_PTHREAD_H
 
 #include <stddef.h>
+#include <sched.h>
+#include <signal.h>
 #include <time.h>
 
 struct posix_thread;
@@ -46,6 +48,11 @@ typedef struct {
 typedef struct {
 	size_t stacksize;
 	int detachstate;
+	int schedpolicy;
+	int inheritsched;
+	int scope;
+	struct sched_param param;
+	void *stackaddr;
 } pthread_attr_t;
 
 typedef unsigned int pthread_key_t;
@@ -99,6 +106,40 @@ int pthread_attr_destroy(pthread_attr_t *attr);
 int pthread_attr_setstacksize(pthread_attr_t *attr, size_t size);
 int pthread_attr_getstacksize(const pthread_attr_t *attr, size_t *size);
 int pthread_attr_setdetachstate(pthread_attr_t *attr, int state);
+int pthread_attr_getdetachstate(const pthread_attr_t *attr, int *state);
+int pthread_attr_getstack(const pthread_attr_t *attr, void **addr,
+			  size_t *size);
+int pthread_attr_setstack(pthread_attr_t *attr, void *addr, size_t size);
+int pthread_attr_setinheritsched(pthread_attr_t *attr, int inherit);
+int pthread_attr_getinheritsched(const pthread_attr_t *attr, int *inherit);
+int pthread_attr_setschedpolicy(pthread_attr_t *attr, int policy);
+int pthread_attr_getschedpolicy(const pthread_attr_t *attr, int *policy);
+int pthread_attr_setschedparam(pthread_attr_t *attr,
+			       const struct sched_param *param);
+int pthread_attr_getschedparam(const pthread_attr_t *attr,
+			       struct sched_param *param);
+int pthread_attr_setscope(pthread_attr_t *attr, int scope);
+int pthread_getattr_np(pthread_t thread, pthread_attr_t *attr);
+int pthread_sigmask(int how, const sigset_t *set, sigset_t *oldset);
+int pthread_kill(pthread_t thread, int sig);
+int pthread_setname_np(pthread_t thread, const char *name);
+int pthread_getname_np(pthread_t thread, char *name, size_t len);
+int pthread_mutex_timedlock(pthread_mutex_t *mutex,
+			    const struct timespec *abstime);
+int pthread_condattr_init(pthread_condattr_t *attr);
+int pthread_condattr_destroy(pthread_condattr_t *attr);
+int pthread_condattr_setclock(pthread_condattr_t *attr, int clock_id);
+int pthread_condattr_getclock(const pthread_condattr_t *attr, int *clock_id);
+int pthread_rwlockattr_init(pthread_rwlockattr_t *attr);
+int pthread_rwlockattr_destroy(pthread_rwlockattr_t *attr);
+int pthread_rwlockattr_setkind_np(pthread_rwlockattr_t *attr, int kind);
+int pthread_rwlockattr_getkind_np(const pthread_rwlockattr_t *attr, int *kind);
+int pthread_setcancelstate(int state, int *oldstate);
+int pthread_setcanceltype(int type, int *oldtype);
+int pthread_testcancel(void);
+int pthread_atfork(void (*prepare)(void), void (*parent)(void),
+		   void (*child)(void));
+int pthread_yield(void);
 
 int pthread_rwlock_init(pthread_rwlock_t *rwlock,
 			const pthread_rwlockattr_t *attr);

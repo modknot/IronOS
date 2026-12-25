@@ -16,9 +16,25 @@
 #define W_OK 2
 #define R_OK 4
 
+#define _SC_ARG_MAX 0
+#define _SC_CHILD_MAX 1
+#define _SC_CLK_TCK 2
+#define _SC_NGROUPS_MAX 3
+#define _SC_OPEN_MAX 4
+#define _SC_STREAM_MAX 5
+#define _SC_TZNAME_MAX 6
+#define _SC_JOB_CONTROL 7
+#define _SC_SAVED_IDS 8
+#define _SC_VERSION 29
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE _SC_PAGESIZE
+#define _SC_NPROCESSORS_CONF 83
 #define _SC_NPROCESSORS_ONLN 84
+#define _SC_PHYS_PAGES 85
+#define _SC_AVPHYS_PAGES 86
+#define _SC_THREAD_STACK_MIN 75
+#define _SC_SEM_VALUE_MAX 67
+#define _SC_HOST_NAME_MAX 180
 
 ssize_t read(int fd, void *buf, size_t count);
 ssize_t write(int fd, const void *buf, size_t count);
@@ -40,6 +56,11 @@ int usleep(unsigned int usec);
 pid_t getpid(void);
 pid_t getppid(void);
 int gettid(void);
+uid_t getuid(void);
+uid_t geteuid(void);
+gid_t getgid(void);
+gid_t getegid(void);
+ssize_t getrandom(void *buf, size_t buflen, unsigned int flags);
 int getpagesize(void);
 long sysconf(int name);
 int isatty(int fd);

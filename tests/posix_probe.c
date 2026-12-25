@@ -20,7 +20,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/auxv.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -891,6 +895,66 @@ int posix_host_symbol(void)
 	return 1234;
 }
 
+static void test_misc_compat(void)
+{
+	struct rlimit rl;
+	cpu_set_t set;
+	pthread_attr_t attr;
+	void *stack_addr = 0;
+	size_t stack_size = 0;
+	char name[32];
+	int oldstate = -1;
+	unsigned char rnd[16];
+
+	CHECK(sysconf(_SC_PAGESIZE) == 4096 && sysconf(_SC_CLK_TCK) == 100 &&
+	      sysconf(_SC_OPEN_MAX) == 64, 420, "sysconf values");
+	CHECK(sysconf(_SC_PHYS_PAGES) > 0 && sysconf(_SC_THREAD_STACK_MIN) == 16384,
+	      421, "sysconf limits");
+	CHECK(getuid() == geteuid() && getgid() == getegid(), 422,
+	      "credentials");
+	CHECK(getauxval(AT_PAGESZ) == 4096 && getauxval(AT_CLKTCK) == 100 &&
+	      (getauxval(AT_HWCAP) & 0x04000000UL) != 0, 423, "auxv");
+	CHECK(getauxval(AT_RANDOM) != 0, 424, "auxv random");
+	CHECK(strcmp((const char *)(uintptr_t)getauxval(AT_PLATFORM),
+		     "x86_64") == 0, 425, "auxv platform");
+	CHECK(prctl(PR_SET_NAME, "ironprobe", 0, 0, 0) == 0 &&
+	      prctl(PR_GET_NAME, name, 0, 0, 0) == 0 &&
+	      strcmp(name, "ironprobe") == 0, 426, "prctl name");
+	CHECK(prctl(PR_SET_DUMPABLE, 1, 0, 0, 0) == 0 &&
+	      prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) == 1, 427, "prctl dumpable");
+	CHECK(getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur == 64, 428,
+	      "getrlimit nofile");
+	rl.rlim_cur = 32;
+	CHECK(setrlimit(RLIMIT_NOFILE, &rl) == 0 &&
+	      getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur == 32, 429,
+	      "setrlimit nofile");
+	rl.rlim_cur = 64;
+	CHECK(setrlimit(RLIMIT_NOFILE, &rl) == 0, 430, "restore nofile");
+	CHECK(getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur > 0, 431,
+	      "getrlimit stack");
+	CPU_ZERO(&set);
+	CHECK(sched_getaffinity(0, sizeof(set), &set) == 0 &&
+	      CPU_ISSET(0, &set) && !CPU_ISSET(1, &set), 432, "affinity");
+	CHECK(sched_getcpu() == 0 && sched_get_priority_max(0) >= 0, 433,
+	      "sched misc");
+	CHECK(pthread_getattr_np(pthread_self(), &attr) == 0 &&
+	      attr.stacksize >= 256UL * 1024UL, 434, "pthread getattr");
+	CHECK(pthread_attr_getstack(&attr, &stack_addr, &stack_size) == 0 &&
+	      stack_addr != 0 && stack_size >= 256UL * 1024UL, 435,
+	      "pthread attr stack");
+	CHECK(pthread_setname_np(pthread_self(), "probe-main") == 0 &&
+	      pthread_getname_np(pthread_self(), name, sizeof(name)) == 0 &&
+	      strcmp(name, "probe-main") == 0, 436, "pthread name");
+	CHECK(pthread_setcancelstate(1, &oldstate) == 0 && oldstate == 0 &&
+	      pthread_setcancelstate(0, &oldstate) == 0 && oldstate == 1, 437,
+	      "pthread cancel state");
+	CHECK(syscall(SYS_gettid) == (long)gettid(), 438, "syscall gettid");
+	CHECK(syscall(SYS_getpid) == (long)getpid(), 439, "syscall getpid");
+	CHECK(getrandom(rnd, sizeof(rnd), 0) == (long)sizeof(rnd), 440,
+	      "getrandom");
+	printf("posix_probe: misc compat ok\n");
+}
+
 static int (*dl_tls_get)(void);
 static void (*dl_tls_set)(int);
 
@@ -1031,6 +1095,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_stdlib_ext();
 	test_printf_stdio();
 	test_float_printf();
+	test_misc_compat();
 	test_dlopen();
 	test_signals();
 	test_wait();

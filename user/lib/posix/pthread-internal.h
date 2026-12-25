@@ -13,6 +13,10 @@ struct posix_thread {
 	size_t stack_size;
 	void *tcb_block;
 	size_t tcb_block_size;
+	long tid;
+	int cancelstate;
+	int canceltype;
+	char name[16];
 	void *retval;
 	volatile int done;
 	int detached;
