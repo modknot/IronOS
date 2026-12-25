@@ -114,6 +114,8 @@
 #define SYS_SIGALTSTACK 96
 #define SYS_CLOCK_GETTIME 97
 #define SYS_GETRANDOM 98
+#define SYS_NET_LISTEN 99
+#define SYS_NET_ACCEPT 100
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

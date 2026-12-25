@@ -1932,6 +1932,28 @@ static long sys_net_connect(u64 ip, u64 port, u64 timeout)
 	return ret;
 }
 
+static long sys_net_listen(u64 port)
+{
+	long ret;
+
+	if (!port || port > 65535)
+		return -EINVAL;
+	net_wait_irq_on();
+	ret = net_tcp_listen((u16)port);
+	net_wait_irq_off();
+	return ret;
+}
+
+static long sys_net_accept(u64 fd, u64 timeout)
+{
+	long ret;
+
+	net_wait_irq_on();
+	ret = net_tcp_accept((int)fd, (u32)timeout);
+	net_wait_irq_off();
+	return ret;
+}
+
 static long sys_net_send(struct task *task, u64 fd, u64 addr, u64 len)
 {
 	u64 cr3 = read_cr3();
@@ -2812,6 +2834,14 @@ static void do_syscall_inner(struct pt_regs *regs)
 		return;
 	case SYS_NET_CLOSE:
 		regs->rax = (u64)sys_net_close(regs->rdi);
+		return;
+
+	case SYS_NET_LISTEN:
+		regs->rax = (u64)sys_net_listen(regs->rdi);
+		return;
+
+	case SYS_NET_ACCEPT:
+		regs->rax = (u64)sys_net_accept(regs->rdi, regs->rsi);
 		return;
 	case SYS_NET_DNS:
 		regs->rax = (u64)sys_net_dns(regs->rdi, regs->rsi);

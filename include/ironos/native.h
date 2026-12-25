@@ -94,6 +94,10 @@ long ironos_clock_gettime(int clock, struct ironos_timespec *ts);
 
 long ironos_getrandom(void *buf, size_t len, unsigned int flags);
 
+long ironos_net_listen(unsigned int port);
+
+long ironos_net_accept(long listen_fd, unsigned int timeout_ms);
+
 void *ironos_mmap(void *addr, size_t length, int prot, int flags);
 
 long ironos_mprotect(void *addr, size_t length, int prot);

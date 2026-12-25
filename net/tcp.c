@@ -31,11 +31,12 @@ struct tcp_seg {
 #define TCP_STATE_IDLE		0
 #define TCP_STATE_SYN_SENT	1
 #define TCP_STATE_ESTABLISHED	2
+#define TCP_STATE_LISTEN	3
 
 #define TCP_SEQ_LT(a, b)		((s32)((a) - (b)) < 0)
 #define TCP_SEQ_LE(a, b)		((s32)((a) - (b)) <= 0)
 
-#define TCP_MAX_CONNS 4
+#define TCP_MAX_CONNS 16
 
 static struct tcp_conn {
 	int state;
@@ -52,6 +53,13 @@ static struct tcp_conn {
 	u8 rxbuf[TCP_RX_MAX];
 	net_tcp_data_callback data_callback;
 	void *data_callback_arg;
+
+	u8 accepted;
+	u8 synack;
+	u8 passive;
+	u32 iss;
+	u64 syn_at;
+	u32 syn_retries;
 
 	int pending;
 	u8 pending_flags;
@@ -404,8 +412,17 @@ static void tcp_input_conn(const u8 *pkt, u32 len, u32 src, u32 dst)
 	dlen = len - hlen;
 
 	if (flags & TCP_RST) {
+		if (cur->state == TCP_STATE_LISTEN)
+			return;
 		cur->rst = 1;
 		cur->state = TCP_STATE_IDLE;
+		return;
+	}
+
+	if (cur->passive && (flags & TCP_SYN) && !(flags & TCP_ACK)) {
+		tcp_send_seg(cur->rip, cur->rport, cur->lport, cur->iss,
+			     cur->rcv_nxt, TCP_SYN | TCP_ACK, NULL, 0);
+		cur->syn_at = get_jiffies() + TCP_RTO_MIN;
 		return;
 	}
 
@@ -438,6 +455,8 @@ static void tcp_input_conn(const u8 *pkt, u32 len, u32 src, u32 dst)
 		tcp_ack(ack, flags);
 		if (cur->failed)
 			return;
+		if (cur->synack && cur->snd_una == cur->snd_nxt)
+			cur->synack = 0;
 		tcp_stream_ack(ack, flags, net_ntohs(th->window), prev_una);
 	}
 
@@ -470,26 +489,86 @@ static void tcp_input_conn(const u8 *pkt, u32 len, u32 src, u32 dst)
 	}
 }
 
+static void tcp_accept_syn(const u8 *pkt, u32 len, u32 src, u32 dst,
+			   u32 seq, u16 sport, u16 dport)
+{
+	const struct tcp_hdr *th = (const struct tcp_hdr *)pkt;
+	u32 hlen = (u32)(th->data_off >> 4) * 4;
+	struct tcp_conn *c = 0;
+
+	for (int i = 0; i < TCP_MAX_CONNS; i++) {
+		if (tcp_conns[i].state == TCP_STATE_IDLE) {
+			c = &tcp_conns[i];
+			break;
+		}
+	}
+	if (!c)
+		return;
+	memset(c, 0, sizeof(*c));
+	c->rip = src;
+	c->rport = sport;
+	c->lport = dport;
+	c->rcv_nxt = seq + 1;
+	c->iss = 0x20000000UL + (u32)(c - tcp_conns) * 0x100000UL;
+	c->snd_nxt = c->iss + 1;
+	c->snd_una = c->iss;
+	c->state = TCP_STATE_ESTABLISHED;
+	c->passive = 1;
+	c->synack = 1;
+	c->peer_mss = TCP_MSS;
+	c->rcv_wscale = TCP_RCV_WSCALE;
+	c->snd_wnd = TCP_WINDOW;
+	c->cwnd = TCP_MSS;
+	c->ssthresh = TCP_MAX_UNACK * TCP_MSS;
+	c->rto_ms = TCP_RTO_MIN;
+	tcp_parse_syn_options(c, pkt, hlen, len);
+	cur = c;
+	tcp_send_seg(c->rip, c->rport, c->lport, c->iss, c->rcv_nxt,
+		     TCP_SYN | TCP_ACK, NULL, 0);
+	c->syn_at = get_jiffies() + TCP_RTO_MIN;
+	(void)dst;
+}
+
 void tcp_input(const u8 *pkt, u32 len, u32 src, u32 dst)
 {
 	const struct tcp_hdr *th = (const struct tcp_hdr *)pkt;
 	struct tcp_conn *saved = cur;
 	u16 dport;
 	u16 sport;
+	u8 flags;
+	u32 seq;
+	int matched = 0;
 	int i;
 
 	if (len < sizeof(*th))
 		return;
+	if (net_csum_pseudo(src, dst, IP_PROTO_TCP, pkt, len) != 0)
+		return;
 	dport = net_ntohs(th->dport);
 	sport = net_ntohs(th->sport);
+	flags = th->flags;
+	seq = net_ntohl(th->seq);
 	for (i = 0; i < TCP_MAX_CONNS; i++) {
 		struct tcp_conn *c = &tcp_conns[i];
 
-		if (c->state == TCP_STATE_IDLE || c->rip != src ||
-		    c->lport != dport || c->rport != sport)
+		if (c->state == TCP_STATE_IDLE || c->state == TCP_STATE_LISTEN ||
+		    c->rip != src || c->lport != dport || c->rport != sport)
 			continue;
+		matched = 1;
 		cur = c;
 		tcp_input_conn(pkt, len, src, dst);
+	}
+	if (!matched && (flags & TCP_SYN) && !(flags & TCP_ACK)) {
+		for (i = 0; i < TCP_MAX_CONNS; i++) {
+			struct tcp_conn *c = &tcp_conns[i];
+
+			if (c->state != TCP_STATE_LISTEN ||
+			    c->lport != dport)
+				continue;
+			tcp_accept_syn(pkt, len, src, dst, seq, sport,
+				       dport);
+			break;
+		}
 	}
 	cur = saved;
 }
@@ -775,6 +854,75 @@ int net_tcp_recv(int id, void *buf, u32 max, u32 timeout_ms)
 	if (cur->got_fin && !cur->failed && !cur->rst)
 		return 0;
 	return -1;
+}
+
+int net_tcp_listen(u16 port)
+{
+	int slot = -1;
+
+	if (!net_ready() || !port)
+		return -1;
+	for (int i = 0; i < TCP_MAX_CONNS; i++) {
+		if (tcp_conns[i].state == TCP_STATE_LISTEN &&
+		    tcp_conns[i].lport == port)
+			return -1;
+	}
+	for (int i = 0; i < TCP_MAX_CONNS; i++) {
+		if (tcp_conns[i].state == TCP_STATE_IDLE) {
+			slot = i;
+			break;
+		}
+	}
+	if (slot < 0)
+		return -1;
+	memset(&tcp_conns[slot], 0, sizeof(tcp_conns[slot]));
+	tcp_conns[slot].state = TCP_STATE_LISTEN;
+	tcp_conns[slot].lport = port;
+	return slot;
+}
+
+int net_tcp_accept(int id, u32 timeout_ms)
+{
+	struct tcp_conn *listener;
+	u64 deadline = timeout_ms ? get_jiffies() + timeout_ms : ~0ULL;
+
+	if (id < 0 || id >= TCP_MAX_CONNS)
+		return -1;
+	listener = &tcp_conns[id];
+	if (listener->state != TCP_STATE_LISTEN)
+		return -1;
+	for (;;) {
+		u64 now = get_jiffies();
+
+		for (int i = 0; i < TCP_MAX_CONNS; i++) {
+			struct tcp_conn *c = &tcp_conns[i];
+
+			if (c->state == TCP_STATE_ESTABLISHED &&
+			    c->passive && !c->accepted && !c->synack &&
+			    c->lport == listener->lport) {
+				c->accepted = 1;
+				return i;
+			}
+			if (c->state == TCP_STATE_ESTABLISHED &&
+			    c->passive && c->synack &&
+			    c->lport == listener->lport && now >= c->syn_at) {
+				if (c->syn_retries >= TCP_MAX_RETRIES) {
+					c->state = TCP_STATE_IDLE;
+					continue;
+				}
+				c->syn_retries++;
+				cur = c;
+				tcp_send_seg(c->rip, c->rport, c->lport,
+					     c->iss, c->rcv_nxt,
+					     TCP_SYN | TCP_ACK, NULL, 0);
+				c->syn_at = now + (TCP_RTO_MIN <<
+						   c->syn_retries);
+			}
+		}
+		if (now >= deadline)
+			return -1;
+		net_poll();
+	}
 }
 
 void net_tcp_close(int id)

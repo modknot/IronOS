@@ -643,6 +643,17 @@ long ironos_net_close(long fd)
 	return ironos_syscall2(IRONOS_SYS_NET_CLOSE, (uintptr_t)fd, 0);
 }
 
+long ironos_net_listen(unsigned int port)
+{
+	return ironos_syscall2(IRONOS_SYS_NET_LISTEN, port, 0);
+}
+
+long ironos_net_accept(long listen_fd, unsigned int timeout_ms)
+{
+	return ironos_syscall3(IRONOS_SYS_NET_ACCEPT, (uintptr_t)listen_fd,
+			       timeout_ms, 0);
+}
+
 long ironos_net_dns(const char *host, unsigned int *out_ip)
 {
 	return ironos_syscall2(IRONOS_SYS_NET_DNS, (uintptr_t)host,

@@ -287,6 +287,19 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 			ironos_exit_code(3);
 		ironos_exit_code(4);
 	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "netserver")) {
+		long lfd = ironos_net_listen(18081);
+		long afd;
+
+		if (lfd < 0)
+			ironos_exit_code(4);
+		afd = ironos_net_accept(lfd, 50);
+		if (afd >= 0)
+			ironos_exit_code(5);
+		if (ironos_net_close(lfd) != 0)
+			ironos_exit_code(6);
+		ironos_exit_code(0);
+	}
 	if (start->argc > 1 && texts_equal(start->argv[1], "sigalt")) {
 		struct ironos_stack ss;
 		struct ironos_stack old;
@@ -979,6 +992,28 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		REQUIRE(diff == 3, 224);
 		REQUIRE(ironos_getrandom(r1, sizeof(r1), 1) < 0, 225);
 		put_text("sysprobe: getrandom ok\n");
+	}
+
+	{
+		long lfd;
+		char *probe_argv[3];
+
+		lfd = ironos_net_listen(18080);
+		REQUIRE(lfd >= 0, 226);
+		REQUIRE(ironos_net_listen(18080) < 0, 227);
+		probe_argv[0] = start->execfn;
+		probe_argv[1] = "netserver";
+		probe_argv[2] = 0;
+		{
+			unsigned int ncode = 0;
+			long np = ironos_spawn(start->execfn, probe_argv);
+
+			REQUIRE(np > 0, 228);
+			REQUIRE(ironos_wait(np, &ncode) == np, 229);
+			REQUIRE(ncode == 0, 230);
+		}
+		REQUIRE(ironos_net_close(lfd) == 0, 231);
+		put_text("sysprobe: net listen/accept ok\n");
 	}
 
 	{
