@@ -127,6 +127,18 @@ zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -I"$root/include" \
 zig ld.lld -shared --hash-style=sysv -e _start -o "$www/sysprobe.mexi" \
 	"$out/sysprobe.o" "$out/native.o"
 sha=$(sha256sum "$www/sysprobe.mexi" | cut -d' ' -f1)
+
+# --- build the POSIX runtime probe against the same native ABI ---
+mkdir -p "$out/posix"
+for src in "$root/tests/posix_probe.c" "$root/user/runtime/ironos_native.c" \
+	"$root"/user/lib/posix/*.c; do
+	obj="$out/posix/$(basename "$src" .c).o"
+	zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -fno-builtin \
+		-I"$root/include" -I"$root/include/posix" -c -o "$obj" "$src" || exit 1
+done
+zig ld.lld -shared --hash-style=sysv -e _start -o "$www/posixprobe.mexi" \
+	"$out/posix/"*.o
+psha=$(sha256sum "$www/posixprobe.mexi" | cut -d' ' -f1)
 busybox httpd -f -p 8010 -h "$www" &
 http_pid=$!
 python3 - 8020 <<'PY' &
@@ -293,6 +305,13 @@ then
 fi
 expect 'sysprobe: netserver2 ok' 30
 echo "guest: ok TCP listen/accept echo"
+guest_cmd "pkg fetch http://10.0.2.2:8010/posixprobe.mexi $psha" 'downloaded and SHA-256 verified' 90
+guest_cmd 'chmod 0755 /iron/work/posixprobe.mexi' 'ironos:/ #' 20
+guest_cmd 'run /iron/work/posixprobe.mexi' 'posix_probe: PASS' 60
+if [[ "$buf" != *"posix_probe: PASS"* ]]; then
+	expect 'posix_probe: PASS' 20
+fi
+echo "guest: ok POSIX runtime probe"
 guest_cmd 'echo app /iron/work/sysprobe.mexi > /iron/work/m.manifest' 'ironos:/ #' 20
 guest_cmd 'pkg create sysprobe 1.0 /iron/work/m.manifest /iron/work/probe.mexi' \
 	'created package sysprobe 1.0' 40
