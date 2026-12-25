@@ -7,6 +7,20 @@
 #include <sys/types.h>
 
 #define POSIX_KEYS 32
+#define OPEN_MAX 64
+
+enum posix_fd_kind {
+	POSIX_FD_NONE = 0,
+	POSIX_FD_CONSOLE_IN,
+	POSIX_FD_CONSOLE_OUT,
+	POSIX_FD_FILE,
+};
+
+void posix_fds_init(void);
+int posix_fd_kind(int fd, long *handle);
+int posix_fd_install(int start, int kind, long handle);
+int posix_fd_assign(int fd, int kind, long handle);
+void posix_fd_clear(int fd);
 
 struct posix_thread;
 

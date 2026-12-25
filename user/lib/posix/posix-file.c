@@ -26,7 +26,12 @@ int open(const char *path, int flags, ...)
 	unsigned int nflags = 0;
 	long fd;
 	int acc = flags & O_ACCMODE;
+	int pfd;
 
+	if (!path) {
+		errno = EFAULT;
+		return -1;
+	}
 	if (acc == O_RDONLY)
 		nflags |= IRONOS_OPEN_READ;
 	else if (acc == O_WRONLY)
@@ -56,7 +61,13 @@ int open(const char *path, int flags, ...)
 	}
 	if (flags & O_APPEND)
 		(void)ironos_file_seek(fd, 0, IRONOS_SEEK_END);
-	return (int)fd;
+	pfd = posix_fd_install(3, POSIX_FD_FILE, fd);
+	if (pfd < 0) {
+		(void)ironos_file_close(fd);
+		errno = EMFILE;
+		return -1;
+	}
+	return pfd;
 }
 
 int openat(int dirfd, const char *path, int flags, ...)
@@ -73,42 +84,102 @@ int openat(int dirfd, const char *path, int flags, ...)
 
 int fcntl(int fd, int cmd, ...)
 {
+	long handle;
+
 	switch (cmd) {
 	case F_GETFD:
-		return 0;
+		return posix_fd_kind(fd, 0) == POSIX_FD_NONE ? -1 : 0;
 	case F_SETFD:
-		return 0;
+		return posix_fd_kind(fd, 0) == POSIX_FD_NONE ? -1 : 0;
 	case F_DUPFD:
 		return dup(fd);
 	case F_GETFL:
-		errno = ENOSYS;
-		return -1;
+		handle = 0;
+		if (posix_fd_kind(fd, &handle) == POSIX_FD_NONE)
+			return -1;
+		return O_RDWR;
 	default:
 		errno = EINVAL;
 		return -1;
 	}
-	(void)fd;
+	(void)handle;
 }
 
 ssize_t read(int fd, void *buf, size_t count)
 {
-	return (ssize_t)posix_ret(ironos_file_read(fd, buf, count));
+	long handle = 0;
+	int kind = posix_fd_kind(fd, &handle);
+	long ret;
+
+	if (!buf && count) {
+		errno = EFAULT;
+		return -1;
+	}
+	if (kind == POSIX_FD_FILE)
+		return (ssize_t)posix_ret(ironos_file_read(handle, buf, count));
+	if (kind == POSIX_FD_CONSOLE_IN) {
+		size_t chunk = count > 248 ? 248 : count;
+
+		ret = ironos_console_read(buf, chunk);
+		if (ret < 0) {
+			errno = (int)(-ret);
+			return -1;
+		}
+		return (ssize_t)ret;
+	}
+	errno = EBADF;
+	return -1;
 }
 
 ssize_t write(int fd, const void *buf, size_t count)
 {
-	return (ssize_t)posix_ret(ironos_file_write(fd, buf, count));
+	long handle = 0;
+	int kind = posix_fd_kind(fd, &handle);
+	long ret;
+
+	if (!buf && count) {
+		errno = EFAULT;
+		return -1;
+	}
+	if (kind == POSIX_FD_FILE)
+		return (ssize_t)posix_ret(ironos_file_write(handle, buf, count));
+	if (kind == POSIX_FD_CONSOLE_OUT) {
+		ret = ironos_write(buf, count);
+		if (ret < 0) {
+			errno = (int)(-ret);
+			return -1;
+		}
+		return (ssize_t)ret;
+	}
+	errno = EBADF;
+	return -1;
 }
 
 int close(int fd)
 {
-	return (int)posix_ret(ironos_file_close(fd));
+	long handle = 0;
+	int kind = posix_fd_kind(fd, &handle);
+
+	if (kind == POSIX_FD_NONE) {
+		errno = EBADF;
+		return -1;
+	}
+	posix_fd_clear(fd);
+	if (kind == POSIX_FD_FILE)
+		return (int)posix_ret(ironos_file_close(handle));
+	return 0;
 }
 
 off_t lseek(int fd, off_t offset, int whence)
 {
+	long handle = 0;
+	int kind = posix_fd_kind(fd, &handle);
 	int nw;
 
+	if (kind != POSIX_FD_FILE) {
+		errno = kind == POSIX_FD_NONE ? EBADF : ESPIPE;
+		return -1;
+	}
 	if (whence == SEEK_SET)
 		nw = IRONOS_SEEK_SET;
 	else if (whence == SEEK_CUR)
@@ -119,12 +190,17 @@ off_t lseek(int fd, off_t offset, int whence)
 		errno = EINVAL;
 		return -1;
 	}
-	return (off_t)posix_ret(ironos_file_seek(fd, (long)offset, nw));
+	return (off_t)posix_ret(ironos_file_seek(handle, (long)offset, nw));
 }
 
 int fsync(int fd)
 {
-	return (int)posix_ret(ironos_fsync(fd));
+	long handle = 0;
+	int kind = posix_fd_kind(fd, &handle);
+
+	if (kind == POSIX_FD_FILE)
+		return (int)posix_ret(ironos_fsync(handle));
+	return kind == POSIX_FD_NONE ? -1 : 0;
 }
 
 int unlink(const char *path)
@@ -166,18 +242,71 @@ char *getcwd(char *buf, size_t size)
 
 int dup(int oldfd)
 {
-	return (int)posix_ret(ironos_dup(oldfd));
+	long handle = 0;
+	int kind = posix_fd_kind(oldfd, &handle);
+	int pfd;
+	long newh = 0;
+
+	if (kind == POSIX_FD_NONE) {
+		errno = EBADF;
+		return -1;
+	}
+	if (kind == POSIX_FD_FILE) {
+		newh = ironos_dup(handle);
+		if (newh < 0) {
+			errno = (int)(-newh);
+			return -1;
+		}
+	}
+	pfd = posix_fd_install(3, kind, newh);
+	if (pfd < 0) {
+		if (kind == POSIX_FD_FILE)
+			(void)ironos_file_close(newh);
+		errno = EMFILE;
+		return -1;
+	}
+	return pfd;
 }
 
 int dup2(int oldfd, int newfd)
 {
-	return (int)posix_ret(ironos_dup2(oldfd, newfd));
+	long handle = 0;
+	long oldhandle = 0;
+	int kind;
+	int oldkind;
+	long newh = 0;
+
+	if (newfd < 0 || newfd >= OPEN_MAX) {
+		errno = EBADF;
+		return -1;
+	}
+	kind = posix_fd_kind(newfd, &handle);
+	oldkind = posix_fd_kind(oldfd, &oldhandle);
+	if (oldkind == POSIX_FD_NONE) {
+		errno = EBADF;
+		return -1;
+	}
+	if (oldfd == newfd)
+		return newfd;
+	if (kind == POSIX_FD_FILE)
+		(void)ironos_file_close(handle);
+	posix_fd_clear(newfd);
+	if (oldkind == POSIX_FD_FILE) {
+		newh = ironos_dup(oldhandle);
+		if (newh < 0) {
+			errno = (int)(-newh);
+			return -1;
+		}
+	}
+	posix_fd_assign(newfd, oldkind, newh);
+	return newfd;
 }
 
 int pipe(int fds[2])
 {
 	int kfds[2];
 	long ret;
+	int p0, p1;
 
 	if (!fds) {
 		errno = EFAULT;
@@ -188,8 +317,21 @@ int pipe(int fds[2])
 		errno = (int)(-ret);
 		return -1;
 	}
-	fds[0] = kfds[0];
-	fds[1] = kfds[1];
+	p0 = posix_fd_install(3, POSIX_FD_FILE, kfds[0]);
+	p1 = p0 < 0 ? -1 : posix_fd_install(3, POSIX_FD_FILE, kfds[1]);
+	if (p0 < 0 || p1 < 0) {
+		if (p0 >= 0) {
+			(void)close(p0);
+			(void)ironos_file_close(kfds[1]);
+		} else {
+			(void)ironos_file_close(kfds[0]);
+			(void)ironos_file_close(kfds[1]);
+		}
+		errno = EMFILE;
+		return -1;
+	}
+	fds[0] = p0;
+	fds[1] = p1;
 	return 0;
 }
 
@@ -219,13 +361,27 @@ int lstat(const char *path, struct stat *out)
 int fstat(int fd, struct stat *out)
 {
 	struct ironos_stat kst;
+	long handle = 0;
+	int kind;
 	long ret;
 
 	if (!out) {
 		errno = EFAULT;
 		return -1;
 	}
-	ret = ironos_fstat(fd, &kst);
+	kind = posix_fd_kind(fd, &handle);
+	if (kind == POSIX_FD_NONE) {
+		errno = EBADF;
+		return -1;
+	}
+	if (kind != POSIX_FD_FILE) {
+		memset(out, 0, sizeof(*out));
+		out->st_mode = S_IFCHR | 0620;
+		out->st_nlink = 1;
+		out->st_blksize = 4096;
+		return 0;
+	}
+	ret = ironos_fstat(handle, &kst);
 	if (ret < 0) {
 		errno = (int)(-ret);
 		return -1;
@@ -310,7 +466,9 @@ long sysconf(int name)
 
 int isatty(int fd)
 {
-	return fd >= 0 && fd <= 2;
+	int kind = posix_fd_kind(fd, 0);
+
+	return kind == POSIX_FD_CONSOLE_IN || kind == POSIX_FD_CONSOLE_OUT;
 }
 
 ssize_t readlink(const char *path, char *buf, size_t size)

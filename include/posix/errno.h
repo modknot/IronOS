@@ -34,6 +34,7 @@
 #define ENOSYS 38
 #define ENOTEMPTY 39
 #define ELOOP 40
+#define EOVERFLOW 75
 #define ENOTSOCK 88
 #define EADDRINUSE 98
 #define ECONNRESET 104

@@ -6,11 +6,14 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -324,9 +327,114 @@ static void test_threads(void)
 	put_text("posix_probe: threads ok\n");
 }
 
+static void test_printf_stdio(void)
+{
+	char buf[128];
+	FILE *f;
+	char line[32];
+	int n;
+
+	n = snprintf(buf, sizeof(buf),
+		     "v=%d h=%08x s=%-5s c=%c %%", 42, 0xabc, "hi", 'Z');
+	if (!(n == 30 && strcmp(buf, "v=42 h=00000abc s=hi    c=Z %") == 0))
+		printf("DBG n=%d buf=[%s]\n", n, buf);
+	CHECK(n == 29 && strcmp(buf, "v=42 h=00000abc s=hi    c=Z %") == 0,
+	      110, "snprintf basic");
+	CHECK(snprintf(buf, sizeof(buf), "%+05d %.3d %#x %#o", 7, 7, 0x1f, 8) > 0 &&
+	      strcmp(buf, "+0007 007 0x1f 010") == 0, 111, "snprintf flags");
+	CHECK(snprintf(buf, sizeof(buf), "%lld %llu", -1234567890123LL,
+		       18446744073709551615ULL) > 0 &&
+	      strcmp(buf, "-1234567890123 18446744073709551615") == 0,
+	      112, "snprintf long long");
+	CHECK(snprintf(buf, sizeof(buf), "%*.*s|%p", 6, 2, "abcdef",
+		       (void *)0x1234) > 0 &&
+	      strcmp(buf, "    ab|0x1234") == 0, 113, "snprintf width p");
+	CHECK(snprintf(buf, 4, "%s", "abcdef") == 6 && strcmp(buf, "abc") == 0,
+	      114, "snprintf truncate");
+
+	f = fopen(FILE_DIR, "w");
+	CHECK(f != 0, 115, "fopen write");
+	CHECK(fprintf(f, "line %d\n", 7) == 7, 116, "fprintf");
+	CHECK(fclose(f) == 0, 117, "fclose write");
+	f = fopen(FILE_DIR, "r");
+	CHECK(f != 0, 118, "fopen read");
+	CHECK(fgets(line, sizeof(line), f) && strcmp(line, "line 7\n") == 0,
+	      119, "fgets");
+	CHECK(feof(f) == 0, 120, "feof before");
+	CHECK(fgetc(f) == EOF && feof(f), 121, "feof after");
+	CHECK(fclose(f) == 0, 122, "fclose read");
+	CHECK(puts("posix_probe: stdio ok") >= 0, 123, "puts");
+	printf("posix_probe: printf ok\n");
+}
+
+static volatile int sig1_hits;
+static volatile int sig2_hits;
+
+static void on_sig1(int sig)
+{
+	if (sig == SIGUSR1)
+		sig1_hits++;
+}
+
+static void on_sig2(int sig)
+{
+	if (sig == SIGUSR2)
+		sig2_hits++;
+}
+
+static void test_signals(void)
+{
+	sigset_t set, old;
+	struct timespec ts = { 0, 1000000L };
+	int i;
+
+	sig1_hits = 0;
+	sig2_hits = 0;
+	CHECK(signal(SIGUSR1, on_sig1) != SIG_ERR, 130, "signal usr1");
+	CHECK(raise(SIGUSR1) == 0, 131, "raise usr1");
+	for (i = 0; i < 50 && !sig1_hits; i++)
+		nanosleep(&ts, 0);
+	CHECK(sig1_hits == 1, 132, "handler usr1");
+
+	CHECK(signal(SIGUSR2, on_sig2) != SIG_ERR, 133, "signal usr2");
+	CHECK(sigemptyset(&set) == 0, 134, "emptyset");
+	CHECK(sigaddset(&set, SIGUSR2) == 0, 135, "addset");
+	CHECK(sigismember(&set, SIGUSR2) == 1, 136, "ismember");
+	CHECK(sigprocmask(SIG_BLOCK, &set, &old) == 0, 137, "block usr2");
+	CHECK(raise(SIGUSR2) == 0, 138, "raise blocked");
+	for (i = 0; i < 20; i++)
+		nanosleep(&ts, 0);
+	CHECK(sig2_hits == 0, 139, "blocked not delivered");
+	CHECK(sigprocmask(SIG_UNBLOCK, &set, 0) == 0, 140, "unblock usr2");
+	for (i = 0; i < 50 && !sig2_hits; i++)
+		nanosleep(&ts, 0);
+	CHECK(sig2_hits == 1, 141, "handler usr2");
+	puts("posix_probe: signals ok");
+}
+
+static void test_wait(void)
+{
+	char *argv[3];
+	unsigned int pid;
+	int status = 0;
+	pid_t r;
+
+	argv[0] = (char *)"posixprobe";
+	argv[1] = (char *)"child";
+	argv[2] = 0;
+	pid = (unsigned int)ironos_spawn("/iron/work/posixprobe.mexi", argv);
+	CHECK((long)pid > 0, 150, "spawn child");
+	r = waitpid((pid_t)pid, &status, 0);
+	CHECK(r == (pid_t)pid, 151, "waitpid");
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 42, 152,
+	      "wait status");
+	puts("posix_probe: wait ok");
+}
+
 __attribute__((noreturn)) void _start(struct ironos_start *start)
 {
-	(void)start;
+	if (start->argc > 1 && strcmp(start->argv[1], "child") == 0)
+		ironos_exit_code(42);
 	if (mkdir(DIR, 0755) != 0 && errno != EEXIST)
 		fail(1, "mkdir probe dir");
 	test_uname_errno();
@@ -335,6 +443,9 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_memory();
 	test_time();
 	test_threads();
+	test_printf_stdio();
+	test_signals();
+	test_wait();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }
