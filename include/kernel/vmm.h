@@ -8,6 +8,7 @@
 #define VMM_WRITE   2
 #define VMM_USER    4
 #define VMM_EXEC    8
+#define VMM_NOACCESS 16
 
 u64 rust_vmm_create(void);
 int rust_vmm_map(u64 space, u64 virt, u64 phys, u32 flags);

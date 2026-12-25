@@ -210,6 +210,37 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		touch_unmapped();
 		ironos_exit_code(8);
 	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "protread")) {
+		volatile char *page = ironos_mmap(0, 4096,
+						  IRONOS_PROT_READ |
+						  IRONOS_PROT_WRITE,
+						  IRONOS_MAP_ANONYMOUS |
+						  IRONOS_MAP_PRIVATE);
+
+		if (!page)
+			ironos_exit_code(1);
+		page[0] = 'x';
+		if (ironos_mprotect((void *)page, 4096, IRONOS_PROT_READ) != 0)
+			ironos_exit_code(2);
+		page[0] = 'y';
+		ironos_exit_code(3);
+	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "protnone")) {
+		volatile char *page = ironos_mmap(0, 4096,
+						  IRONOS_PROT_READ |
+						  IRONOS_PROT_WRITE,
+						  IRONOS_MAP_ANONYMOUS |
+						  IRONOS_MAP_PRIVATE);
+
+		if (!page)
+			ironos_exit_code(1);
+		page[0] = 'z';
+		if (ironos_mprotect((void *)page, 4096, 0) != 0)
+			ironos_exit_code(2);
+		if (page[0] == 'z')
+			ironos_exit_code(3);
+		ironos_exit_code(4);
+	}
 	if (start->argc > 1 && texts_equal(start->argv[1], "sigsleep")) {
 		int i;
 
@@ -708,6 +739,37 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		REQUIRE(ironos_wait(sp, &scode) == sp, 180);
 		REQUIRE(scode == 139, 181);
 		put_text("sysprobe: fault signal dispatch ok\n");
+	}
+
+	{
+		volatile char *page;
+		char *prot_argv[3];
+		unsigned int pcode = 0;
+		long pp;
+
+		page = ironos_mmap(0, 4096, IRONOS_PROT_READ |
+				   IRONOS_PROT_WRITE,
+				   IRONOS_MAP_ANONYMOUS | IRONOS_MAP_PRIVATE);
+		REQUIRE(page != 0, 182);
+		page[0] = 'Q';
+		REQUIRE(ironos_mprotect((void *)page, 4096, 0) == 0, 183);
+		REQUIRE(ironos_mprotect((void *)page, 4096, IRONOS_PROT_READ |
+					IRONOS_PROT_WRITE) == 0, 184);
+		REQUIRE(page[0] == 'Q', 185);
+		REQUIRE(ironos_munmap((void *)page, 4096) == 0, 186);
+		prot_argv[0] = start->execfn;
+		prot_argv[1] = "protread";
+		prot_argv[2] = 0;
+		pp = ironos_spawn(start->execfn, prot_argv);
+		REQUIRE(pp > 0, 187);
+		REQUIRE(ironos_wait(pp, &pcode) == pp, 188);
+		REQUIRE(pcode == 139, 189);
+		prot_argv[1] = "protnone";
+		pp = ironos_spawn(start->execfn, prot_argv);
+		REQUIRE(pp > 0, 190);
+		REQUIRE(ironos_wait(pp, &pcode) == pp, 191);
+		REQUIRE(pcode == 139, 192);
+		put_text("sysprobe: mprotect none/ro protection ok\n");
 	}
 
 	put_text("sysprobe: PASS\n");

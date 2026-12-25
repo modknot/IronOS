@@ -353,6 +353,7 @@ pub unsafe extern "C" fn rust_vmm_map(space: u64, virt: u64, phys: u64, flags: u
         || virt & 0xfff != 0
         || phys & 0xfff != 0
         || phys & !PAGE_MASK != 0
+        || flags & 16 != 0
     {
         return -1;
     }
@@ -455,11 +456,17 @@ pub unsafe extern "C" fn rust_vmm_protect(space: u64, virt: u64, flags: u32) -> 
         return -1;
     }
     let leaf = entry(e2 & PAGE_MASK, i1);
-    if *leaf & PRESENT == 0 {
+    let phys = *leaf & PAGE_MASK;
+    if phys == 0 {
         return -1;
     }
 
-    *leaf &= !(WRITE | USER | NX);
+    if flags & 16 != 0 {
+        *leaf = phys | NX;
+        core::arch::asm!("invlpg [{}]", in(reg) virt, options(nostack, preserves_flags));
+        return 0;
+    }
+    *leaf = phys | PRESENT;
     *leaf |= (flags as u64) & (WRITE | USER);
     if NX_ENABLED && flags & 8 == 0 {
         *leaf |= NX;
@@ -499,7 +506,7 @@ pub unsafe extern "C" fn rust_vmm_unmap(space: u64, virt: u64) -> i32 {
     }
     let pt = *pd_entry & PAGE_MASK;
     let leaf = entry(pt, i1);
-    if *leaf & PRESENT == 0 {
+    if *leaf & PAGE_MASK == 0 {
         return -1;
     }
 

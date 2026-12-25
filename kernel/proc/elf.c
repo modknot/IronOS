@@ -339,6 +339,8 @@ static int image_fault_page(struct exec_image *image, u64 virt)
 
 		if (!user_vma_lookup(image->vmas, page, &flags))
 			return -EFAULT;
+		if (flags & VMM_NOACCESS)
+			return -EFAULT;
 		phys = alloc_pages(1);
 		if (!phys)
 			return -ENOMEM;
@@ -1460,6 +1462,8 @@ static u32 user_prot_flags(u32 prot)
 {
 	u32 flags = 0;
 
+	if (!(prot & 7))
+		flags |= VMM_NOACCESS;
 	if (prot & 2)
 		flags |= VMM_WRITE;
 	if (prot & 4)
@@ -1551,10 +1555,14 @@ long user_mem_protect(u64 addr, u64 length, u32 prot)
 		return -ENOMEM;
 	flags = user_prot_flags(prot) | VMM_USER;
 	if (user_vma_protect(image->vmas, addr, end, flags) == 0) {
-		for (page = addr; page < end; page += PAGE_SIZE) {
-			if (!rust_vmm_translate(image->space, page))
+		u32 index;
+
+		for (index = 0; index < image->page_count; index++) {
+			u64 virt = image->pages[index].virt;
+
+			if (virt < addr || virt >= end)
 				continue;
-			if (rust_vmm_protect(image->space, page, flags) < 0)
+			if (rust_vmm_protect(image->space, virt, flags) < 0)
 				return -ENOMEM;
 		}
 		return 0;
