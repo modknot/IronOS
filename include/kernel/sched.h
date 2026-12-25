@@ -11,6 +11,7 @@
 #define TASK_FLAG_USER 1
 #define TASK_FLAG_WAITABLE 2
 #define TASK_FLAG_SIGNALED 4
+#define TASK_FLAG_THREAD 8
 #define TASK_PARENT_NONE 0xffffffffu
 #define TASK_FILE_MAX 16
 #define TASK_SIG_MAX 31
@@ -42,6 +43,11 @@ struct task_file {
 	u64 pos;
 };
 
+struct task_files {
+	u32 refs;
+	struct task_file files[TASK_FILE_MAX];
+};
+
 enum task_state {
 	TASK_RUNNING = 0,
 	TASK_READY,
@@ -51,6 +57,7 @@ enum task_state {
 
 struct task {
 	u32 pid;
+	u32 tgid;		/* thread-group id, shared by threads */
 	u32 state;
 	u32 flags;
 	u32 cpu;		/* owning CPU runqueue */
@@ -84,7 +91,7 @@ struct task {
 	char *io_buf;		/* per-task syscall I/O buffer */
 	struct task_stdio stdio;
 	char cwd[PATH_MAX];
-	struct task_file files[TASK_FILE_MAX];
+	struct task_files *file_table;
 	u64 sig_handler[TASK_SIG_MAX + 1];
 	u64 sig_restorer[TASK_SIG_MAX + 1];
 	u64 sig_frame[TASK_SIG_DEPTH][TASK_SIG_FRAME_WORDS];
@@ -108,6 +115,9 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 			      const struct task_stdio *stdio,
 			      void (*release)(struct task *),
 			      const char *name, u32 parent_pid);
+struct task *task_create_thread(u64 entry, u64 stack, u64 arg, u64 fs_base,
+				void *user_data,
+				void (*release)(struct task *));
 void schedule(void);
 void task_yield(void);
 void task_sleep_ms(u32 ms);

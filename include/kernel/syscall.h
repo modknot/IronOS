@@ -103,6 +103,7 @@
 #define SYS_FUTEX 85
 #define SYS_SET_FS_BASE 86
 #define SYS_GET_FS_BASE 87
+#define SYS_THREAD_CREATE 88
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

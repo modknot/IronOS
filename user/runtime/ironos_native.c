@@ -257,6 +257,14 @@ void *ironos_get_fs_base(void)
 	return (void *)(uintptr_t)result;
 }
 
+long ironos_thread_create(void (*entry)(void *), void *stack_top,
+			  void *arg, void *fs_base)
+{
+	return ironos_syscall4(IRONOS_SYS_THREAD_CREATE, (uintptr_t)entry,
+			       (uintptr_t)stack_top, (uintptr_t)arg,
+			       (uintptr_t)fs_base);
+}
+
 long ironos_console_read(char *buffer, size_t length)
 {
 	return ironos_syscall2(IRONOS_SYS_CONSOLE_READ, (uintptr_t)buffer,

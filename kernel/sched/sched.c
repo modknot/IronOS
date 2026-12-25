@@ -288,7 +288,11 @@ static struct task *task_alloc(const char *name)
 	t = kzalloc(sizeof(*t));
 	io_buf = kmalloc(TASK_IO_MAX);
 	stack = alloc_pages(STACK_PAGES);
-	if (!t || !io_buf || !stack) {
+	if (t)
+		t->file_table = kzalloc(sizeof(*t->file_table));
+	if (!t || !io_buf || !stack || !t->file_table) {
+		if (t && t->file_table)
+			kfree(t->file_table);
 		if (stack)
 			free_pages(stack, STACK_PAGES);
 		if (io_buf)
@@ -298,6 +302,7 @@ static struct task *task_alloc(const char *name)
 		printk("sched: out of memory for task\n");
 		return 0;
 	}
+	t->file_table->refs = 1;
 
 	flags = irq_save();
 	spin_lock(&sched_lock);
@@ -308,6 +313,7 @@ static struct task *task_alloc(const char *name)
 	t->stack_base = stack;
 
 	t->pid = next_pid++;
+	t->tgid = t->pid;
 	t->state = TASK_READY;
 	t->cpu = smp_cpu_index();
 	t->ticks = TASK_SLICE_TICKS;
@@ -408,6 +414,7 @@ void sched_init(void)
 	memcpy(&main_task.fpu, &default_fpu, sizeof(main_task.fpu));
 
 	main_task.pid = 0;
+	main_task.tgid = 0;
 	main_task.parent_pid = TASK_PARENT_NONE;
 	main_task.cwd[0] = '/';
 	main_task.cwd[1] = '\0';
@@ -533,6 +540,40 @@ struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,
 	t->user_arg = user_arg;
 	t->user_code_phys = code_phys;
 	t->user_stack_phys = stack_phys;
+	t->user_data = user_data;
+	t->release = release;
+	task_link(t);
+	return t;
+}
+
+struct task *task_create_thread(u64 entry, u64 stack, u64 arg, u64 fs_base,
+				void *user_data,
+				void (*release)(struct task *))
+{
+	struct task *cur = current;
+	struct task *t;
+
+	if (!cur || !(cur->flags & TASK_FLAG_USER) || !cur->file_table)
+		return 0;
+	t = task_alloc("thread");
+	if (!t)
+		return 0;
+
+	kfree(t->file_table);
+	t->file_table = cur->file_table;
+	t->file_table->refs++;
+	t->flags = TASK_FLAG_USER | TASK_FLAG_THREAD;
+	t->tgid = cur->tgid;
+	t->parent_pid = TASK_PARENT_NONE;
+	t->cred = cur->cred;
+	t->umask = cur->umask;
+	strncpy(t->cwd, cur->cwd, sizeof(t->cwd) - 1);
+	t->stdio = cur->stdio;
+	t->cr3 = cur->cr3;
+	t->user_entry = entry;
+	t->user_stack = stack;
+	t->user_arg = arg;
+	t->fs_base = fs_base;
 	t->user_data = user_data;
 	t->release = release;
 	task_link(t);

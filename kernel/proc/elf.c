@@ -172,6 +172,7 @@ struct exec_lazy {
 struct exec_image {
 	u64 space;
 	u32 page_count;
+	u32 refs;
 	struct image_page *pages;
 	u64 heap_end;
 	u32 lazy_count;
@@ -217,6 +218,10 @@ static void exec_image_release(struct task *task)
 
 	if (!image)
 		return;
+	if (image->refs > 1) {
+		image->refs--;
+		return;
+	}
 	if (image->space)
 		rust_vmm_destroy(image->space);
 	for (i = 0; i < image->page_count; i++)
@@ -1265,6 +1270,7 @@ int user_exec_stdio(const char *path, int argc, char **argv, u32 parent_pid,
 		kfree(objects);
 		return -ENOMEM;
 	}
+	image->refs = 1;
 	image->pages = kmalloc(sizeof(*image->pages) * ELF_PAGE_MAX);
 	if (!image->pages) {
 		kfree(image);
@@ -1565,6 +1571,38 @@ long user_mem_unmap(u64 addr, u64 length)
 		}
 	}
 	return 0;
+}
+
+long user_thread_create(u64 entry, u64 stack, u64 arg, u64 fs_base)
+{
+	struct task *task = task_current();
+	struct exec_image *image;
+	struct task *thread;
+
+	if (!task || task->release != exec_image_release)
+		return -ENOSYS;
+	image = task->user_data;
+	if (!image)
+		return -ENOSYS;
+	if (entry < USER_CODE_BASE || entry >= USER_REGION_END ||
+	    stack <= USER_CODE_BASE || stack > USER_REGION_END ||
+	    (stack & 7))
+		return -EINVAL;
+	if (!rust_vmm_translate(image->space, entry & PAGE_MASK) ||
+	    !rust_vmm_translate(image->space, (stack - 8) & PAGE_MASK))
+		return -EFAULT;
+	if (fs_base && (fs_base < USER_CODE_BASE || fs_base >= USER_REGION_END ||
+			!rust_vmm_translate(image->space, fs_base & PAGE_MASK)))
+		return -EINVAL;
+
+	image->refs++;
+	thread = task_create_thread(entry, stack, arg, fs_base, image,
+				    exec_image_release);
+	if (!thread) {
+		image->refs--;
+		return -EAGAIN;
+	}
+	return (long)thread->pid;
 }
 
 u64 user_mem_map_phys(const u64 *phys, u32 page_count, u32 prot)

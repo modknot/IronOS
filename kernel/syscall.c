@@ -256,9 +256,9 @@ static struct task_file *file_handle(struct task *task, u64 handle)
 {
 	if (handle >= TASK_FILE_MAX)
 		return 0;
-	if (!task->files[handle].inode && !task->files[handle].pipe)
+	if (!task->file_table->files[handle].inode && !task->file_table->files[handle].pipe)
 		return 0;
-	return &task->files[handle];
+	return &task->file_table->files[handle];
 }
 
 static void task_file_clear(struct task_file *file)
@@ -330,8 +330,8 @@ static long sys_file_open(struct task *task, u64 addr, u64 flags)
 	}
 
 	for (i = 0; i < TASK_FILE_MAX; i++) {
-		if (!task->files[i].inode && !task->files[i].pipe) {
-			slot = &task->files[i];
+		if (!task->file_table->files[i].inode && !task->file_table->files[i].pipe) {
+			slot = &task->file_table->files[i];
 			break;
 		}
 	}
@@ -455,7 +455,7 @@ static long sys_file_close(struct task *task, u64 handle)
 	if (!file)
 		return -EBADF;
 	if (file->inode)
-		vfs_lock_release_inode(file->inode, task->pid);
+		vfs_lock_release_inode(file->inode, task->tgid);
 	task_file_clear(file);
 	return 0;
 }
@@ -733,7 +733,7 @@ static long sys_pipe(struct task *task, u64 addr)
 	if (!user_range_mapped(cr3, addr, sizeof(fds)))
 		return -EFAULT;
 	for (i = 0, j = 0; i < TASK_FILE_MAX && j < 2; i++) {
-		if (!task->files[i].inode && !task->files[i].pipe)
+		if (!task->file_table->files[i].inode && !task->file_table->files[i].pipe)
 			slots[j++] = i;
 	}
 	if (j < 2)
@@ -741,16 +741,16 @@ static long sys_pipe(struct task *task, u64 addr)
 	p = pipe_create();
 	if (!p)
 		return -ENOMEM;
-	task->files[slots[0]].inode = 0;
-	task->files[slots[0]].pipe = p;
-	task->files[slots[0]].pipe_write = 0;
-	task->files[slots[0]].flags = OPEN_READ;
-	task->files[slots[0]].pos = 0;
-	task->files[slots[1]].inode = 0;
-	task->files[slots[1]].pipe = p;
-	task->files[slots[1]].pipe_write = 1;
-	task->files[slots[1]].flags = OPEN_WRITE;
-	task->files[slots[1]].pos = 0;
+	task->file_table->files[slots[0]].inode = 0;
+	task->file_table->files[slots[0]].pipe = p;
+	task->file_table->files[slots[0]].pipe_write = 0;
+	task->file_table->files[slots[0]].flags = OPEN_READ;
+	task->file_table->files[slots[0]].pos = 0;
+	task->file_table->files[slots[1]].inode = 0;
+	task->file_table->files[slots[1]].pipe = p;
+	task->file_table->files[slots[1]].pipe_write = 1;
+	task->file_table->files[slots[1]].flags = OPEN_WRITE;
+	task->file_table->files[slots[1]].pos = 0;
 	fds[0] = slots[0];
 	fds[1] = slots[1];
 	memcpy((void *)(uintptr_t)addr, fds, sizeof(fds));
@@ -769,7 +769,7 @@ static long sys_dup2(struct task *task, u64 oldfd, u64 newfd)
 		return -EBADF;
 	if (oldfd == newfd)
 		return (long)newfd;
-	newf = &task->files[newfd];
+	newf = &task->file_table->files[newfd];
 	if (newf->inode || newf->pipe)
 		task_file_clear(newf);
 	*newf = *oldf;
@@ -1736,7 +1736,7 @@ static long sys_flock(struct task *task, u64 handle, u64 op)
 
 	if (!file || !file->inode)
 		return -EBADF;
-	return vfs_lock_file(file->inode, task->pid, (int)op);
+	return vfs_lock_file(file->inode, task->tgid, (int)op);
 }
 
 static long sys_net_close(u64 fd)
@@ -2567,6 +2567,10 @@ static void do_syscall_inner(struct pt_regs *regs)
 		return;
 	case SYS_GET_FS_BASE:
 		regs->rax = task_get_fs_base();
+		return;
+	case SYS_THREAD_CREATE:
+		regs->rax = (u64)user_thread_create(regs->rdi, regs->rsi,
+						    regs->rdx, regs->r10);
 		return;
 
 	default:

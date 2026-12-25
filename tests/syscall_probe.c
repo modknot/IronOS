@@ -46,6 +46,26 @@ static void put_number(long value)
 static volatile int sig_seen;
 static volatile int sig_arg;
 
+struct thread_shared {
+	volatile int state;
+	volatile unsigned long seen_tls;
+};
+
+static struct thread_shared thread_test;
+
+static void thread_worker(void *arg)
+{
+	struct thread_shared *shared = arg;
+	unsigned long tls = 0;
+
+	__asm__ volatile("movq %%fs:0, %0" : "=r"(tls));
+	shared->seen_tls = tls;
+	__atomic_store_n(&shared->state, 1, __ATOMIC_RELEASE);
+	(void)ironos_futex((void *)&shared->state,
+			   IRONOS_FUTEX_WAKE | IRONOS_FUTEX_PRIVATE, 1, 0);
+	ironos_exit();
+}
+
 static void on_sig(int sig)
 {
 	sig_arg = sig;
@@ -536,6 +556,41 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		for (i = 0; i < 12; i++)
 			REQUIRE(ironos_wait(pids[i], &code) == pids[i], 160);
 		put_text("sysprobe: 12 concurrent tasks ok\n");
+	}
+
+	{
+		unsigned long tls[2];
+		void *stack;
+		void *stack_top;
+		long tid;
+
+		stack = ironos_mmap(0, 65536, 3, IRONOS_MAP_ANONYMOUS |
+				    IRONOS_MAP_PRIVATE);
+		REQUIRE(stack != 0, 161);
+		stack_top = (void *)(((uintptr_t)stack + 65536) & ~15UL);
+		stack_top = (void *)((uintptr_t)stack_top - 8);
+		tls[0] = 0x51a7c0deUL;
+		thread_test.state = 0;
+		thread_test.seen_tls = 0;
+		tid = ironos_thread_create(thread_worker, stack_top,
+					   &thread_test, tls);
+		REQUIRE(tid > 0, 162);
+		while (__atomic_load_n(&thread_test.state,
+				       __ATOMIC_ACQUIRE) == 0) {
+			long r = ironos_futex((void *)&thread_test.state,
+					      IRONOS_FUTEX_WAIT |
+					      IRONOS_FUTEX_PRIVATE, 0, 2000);
+			if (r == -110)
+				break;
+		}
+		REQUIRE(thread_test.state == 1, 163);
+		REQUIRE(thread_test.seen_tls == tls[0], 164);
+		REQUIRE(ironos_get_fs_base() == 0, 165);
+		REQUIRE(ironos_thread_create(thread_worker,
+					     (void *)0x1000, 0, 0) < 0, 166);
+		ironos_sleep(50);
+		REQUIRE(ironos_munmap(stack, 65536) == 0, 167);
+		put_text("sysprobe: thread shared address space ok\n");
 	}
 
 	put_text("sysprobe: PASS\n");

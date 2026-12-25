@@ -85,13 +85,15 @@ void pipe_dup(struct pipe *p, int write_end)
 
 void task_files_close(struct task *t)
 {
-	vfs_lock_release_owner(t->pid);
 	int i;
 
-	if (!t)
+	if (!t || !t->file_table)
 		return;
+	if (--t->file_table->refs)
+		return;
+	vfs_lock_release_owner(t->tgid);
 	for (i = 0; i < TASK_FILE_MAX; i++) {
-		struct task_file *f = &t->files[i];
+		struct task_file *f = &t->file_table->files[i];
 
 		if (f->pipe) {
 			pipe_close(f->pipe, f->pipe_write);
@@ -114,6 +116,8 @@ void task_files_close(struct task *t)
 	t->stdio.in_pos = 0;
 	t->stdio.out_inode = 0;
 	t->stdio.out_pos = 0;
+	kfree(t->file_table);
+	t->file_table = 0;
 }
 
 long pipe_read(struct pipe *p, void *buf, u32 len)

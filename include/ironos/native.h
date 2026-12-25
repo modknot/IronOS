@@ -91,6 +91,9 @@ long ironos_set_fs_base(void *base);
 
 void *ironos_get_fs_base(void);
 
+long ironos_thread_create(void (*entry)(void *), void *stack_top,
+			  void *arg, void *fs_base);
+
 long ironos_console_read(char *buffer, size_t length);
 
 void *ironos_mmap_file(long handle, size_t length, int prot);
