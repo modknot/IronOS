@@ -100,9 +100,12 @@ void task_files_close(struct task *t)
 			f->pipe = 0;
 			f->pipe_write = 0;
 		}
+		if (f->pos_ref) {
+			task_file_pos_put(f->pos_ref);
+			f->pos_ref = 0;
+		}
 		f->inode = 0;
 		f->flags = 0;
-		f->pos = 0;
 	}
 	if (t->stdio.stdin_pipe) {
 		pipe_close(t->stdio.stdin_pipe, 0);

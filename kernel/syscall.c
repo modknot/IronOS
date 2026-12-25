@@ -268,15 +268,48 @@ static struct task_file *file_handle(struct task *task, u64 handle)
 	return &task->file_table->files[handle];
 }
 
+void task_file_pos_put(struct task_file_pos *pos)
+{
+	if (!pos)
+		return;
+	if (--pos->refs == 0)
+		kfree(pos);
+}
+
+static struct task_file_pos *task_file_pos_new(u64 pos)
+{
+	struct task_file_pos *p = kmalloc(sizeof(*p));
+
+	if (!p)
+		return 0;
+	p->refs = 1;
+	p->pad = 0;
+	p->pos = pos;
+	return p;
+}
+
+static u64 task_file_pos_get(struct task_file *file)
+{
+	return file->pos_ref ? file->pos_ref->pos : 0;
+}
+
+static void task_file_pos_set(struct task_file *file, u64 pos)
+{
+	if (file->pos_ref)
+		file->pos_ref->pos = pos;
+}
+
 static void task_file_clear(struct task_file *file)
 {
 	if (file->pipe)
 		pipe_close(file->pipe, file->pipe_write);
+	if (file->pos_ref)
+		task_file_pos_put(file->pos_ref);
 	file->inode = 0;
 	file->pipe = 0;
 	file->pipe_write = 0;
 	file->flags = 0;
-	file->pos = 0;
+	file->pos_ref = 0;
 }
 
 static long sys_file_open(struct task *task, u64 addr, u64 flags)
@@ -346,11 +379,15 @@ static long sys_file_open(struct task *task, u64 addr, u64 flags)
 		ret = -ENOSPC;
 		goto out;
 	}
+	slot->pos_ref = task_file_pos_new(0);
+	if (!slot->pos_ref) {
+		ret = -ENOMEM;
+		goto out;
+	}
 	slot->inode = inode;
 	slot->pipe = 0;
 	slot->pipe_write = 0;
 	slot->flags = (u32)flags;
-	slot->pos = 0;
 	ret = i;
 
 out:
@@ -397,11 +434,11 @@ static long sys_file_read(struct task *task, u64 handle, u64 addr, u64 len)
 		return -EFAULT;
 	{
 		long n = (long)vfs_read(file->inode, (void *)(uintptr_t)addr,
-					(size_t)len, file->pos);
+					(size_t)len, task_file_pos_get(file));
 
 		if (n <= 0)
 			return n;
-		file->pos += (u64)n;
+		task_file_pos_set(file, task_file_pos_get(file) + (u64)n);
 		return n;
 	}
 }
@@ -446,11 +483,11 @@ static long sys_file_write(struct task *task, u64 handle, u64 addr, u64 len)
 	{
 		long n = (long)vfs_write(file->inode,
 					 (const void *)(uintptr_t)addr,
-					 (size_t)len, file->pos);
+					 (size_t)len, task_file_pos_get(file));
 
 		if (n <= 0)
 			return n;
-		file->pos += (u64)n;
+		task_file_pos_set(file, task_file_pos_get(file) + (u64)n);
 		return n;
 	}
 }
@@ -483,7 +520,7 @@ static s64 sys_file_seek(struct task *task, u64 handle, s64 offset,
 		base = 0;
 		break;
 	case 1:
-		base = (s64)file->pos;
+		base = (s64)task_file_pos_get(file);
 		break;
 	case 2:
 		base = (s64)file->inode->size;
@@ -496,7 +533,7 @@ static s64 sys_file_seek(struct task *task, u64 handle, s64 offset,
 	target = base + offset;
 	if (target < 0 || (u64)target > file->inode->size)
 		return -EINVAL;
-	file->pos = (u64)target;
+	task_file_pos_set(file, (u64)target);
 	return (long)target;
 }
 
@@ -752,12 +789,12 @@ static long sys_pipe(struct task *task, u64 addr)
 	task->file_table->files[slots[0]].pipe = p;
 	task->file_table->files[slots[0]].pipe_write = 0;
 	task->file_table->files[slots[0]].flags = OPEN_READ;
-	task->file_table->files[slots[0]].pos = 0;
+	task->file_table->files[slots[0]].pos_ref = 0;
 	task->file_table->files[slots[1]].inode = 0;
 	task->file_table->files[slots[1]].pipe = p;
 	task->file_table->files[slots[1]].pipe_write = 1;
 	task->file_table->files[slots[1]].flags = OPEN_WRITE;
-	task->file_table->files[slots[1]].pos = 0;
+	task->file_table->files[slots[1]].pos_ref = 0;
 	fds[0] = slots[0];
 	fds[1] = slots[1];
 	memcpy((void *)(uintptr_t)addr, fds, sizeof(fds));
@@ -782,6 +819,8 @@ static long sys_dup2(struct task *task, u64 oldfd, u64 newfd)
 	*newf = *oldf;
 	if (newf->pipe)
 		pipe_dup(newf->pipe, newf->pipe_write);
+	if (newf->pos_ref)
+		newf->pos_ref->refs++;
 	return (long)newfd;
 }
 
@@ -829,6 +868,8 @@ static long sys_dup(struct task *task, u64 oldfd)
 		*slot = *oldf;
 		if (slot->pipe)
 			pipe_dup(slot->pipe, slot->pipe_write);
+		if (slot->pos_ref)
+			slot->pos_ref->refs++;
 		return i;
 	}
 	return -ENOSPC;
@@ -907,10 +948,10 @@ static u64 sys_mmap_file(struct task *task, u64 fd, u64 length, u64 prot,
 	addr = user_mem_map(length, (u32)prot);
 	if ((s64)addr < 0)
 		return addr;
-	saved = file->pos;
-	file->pos = 0;
+	saved = task_file_pos_get(file);
+	task_file_pos_set(file, 0);
 	ret = sys_file_read(task, fd, addr, length);
-	file->pos = saved;
+	task_file_pos_set(file, saved);
 	return ret < 0 ? (u64)ret : addr;
 }
 
@@ -925,10 +966,10 @@ static long sys_msync_file(struct task *task, u64 fd, u64 addr, u64 length,
 		return -EBADF;
 	if (!(file->flags & OPEN_WRITE) || !S_ISREG(file->inode->mode))
 		return -EINVAL;
-	saved = file->pos;
-	file->pos = offset;
+	saved = task_file_pos_get(file);
+	task_file_pos_set(file, offset);
 	ret = sys_file_write(task, fd, addr, length);
-	file->pos = saved;
+	task_file_pos_set(file, saved);
 	return ret;
 }
 

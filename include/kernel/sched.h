@@ -35,13 +35,21 @@ struct task_stdio {
 struct inode;
 struct pipe;
 
+struct task_file_pos {
+	u32 refs;
+	u32 pad;
+	u64 pos;
+};
+
 struct task_file {
 	struct inode *inode;
 	struct pipe *pipe;
 	u8 pipe_write;
 	u32 flags;
-	u64 pos;
+	struct task_file_pos *pos_ref;
 };
+
+void task_file_pos_put(struct task_file_pos *pos);
 
 struct task_files {
 	u32 refs;

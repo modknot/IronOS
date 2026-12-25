@@ -913,7 +913,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		REQUIRE(ironos_fstat(ddup, &st) == 0, 199);
 		REQUIRE(st.size == 7 && (st.mode & 0170000) == 0100000, 200);
 		REQUIRE(ironos_file_seek(ddup, 0, IRONOS_SEEK_SET) == 0, 201);
-		REQUIRE(ironos_file_read(ddup, dbuf, 7) == 7, 202);
+		REQUIRE(ironos_file_read(dfd, dbuf, 7) == 7, 202);
 		REQUIRE(dbuf[0] == 'd' && dbuf[6] == 't', 203);
 		REQUIRE(ironos_dup(1000) < 0, 204);
 		REQUIRE(ironos_fstat(1000, &st) < 0, 205);
