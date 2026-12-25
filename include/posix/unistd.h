@@ -11,6 +11,11 @@
 #define SEEK_CUR 1
 #define SEEK_END 2
 
+#define F_OK 0
+#define X_OK 1
+#define W_OK 2
+#define R_OK 4
+
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE _SC_PAGESIZE
 #define _SC_NPROCESSORS_ONLN 84
@@ -38,6 +43,9 @@ int gettid(void);
 int getpagesize(void);
 long sysconf(int name);
 int isatty(int fd);
+int access(const char *path, int mode);
+int chown(const char *path, uid_t owner, gid_t group);
+char *realpath(const char *path, char *resolved);
 void _exit(int status) __attribute__((noreturn));
 void exit(int status) __attribute__((noreturn));
 ssize_t readlink(const char *path, char *buf, size_t size);

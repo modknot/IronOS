@@ -3,6 +3,7 @@
 #include <ironos/native.h>
 
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -27,9 +28,9 @@
 #include <time.h>
 #include <unistd.h>
 
-#define DIR "/iron/work/posix"
-#define FILE_DIR DIR "/data.txt"
-#define SUB_DIR DIR "/sub"
+#define PROBE_DIR "/iron/work/posix"
+#define FILE_DIR PROBE_DIR "/data.txt"
+#define SUB_DIR PROBE_DIR "/sub"
 
 static size_t text_len(const char *text)
 {
@@ -83,7 +84,7 @@ static void test_uname_errno(void)
 	CHECK(strcmp(u.sysname, "IronOS") == 0, 11, "sysname");
 	CHECK(strcmp(u.machine, "x86_64") == 0, 12, "machine");
 	errno = 0;
-	CHECK(open(DIR "/missing", O_RDONLY) == -1, 13, "open missing");
+	CHECK(open(PROBE_DIR "/missing", O_RDONLY) == -1, 13, "open missing");
 	CHECK(errno == ENOENT, 14, "errno enoent");
 	put_text("posix_probe: uname errno ok\n");
 }
@@ -323,6 +324,74 @@ static void test_sockets(void)
 	CHECK(getsockname(9999, (struct sockaddr *)&named, &len) == -1 &&
 	      errno == EBADF, 342, "getsockname bad");
 	puts("posix_probe: sockets ok");
+}
+
+static void test_dir_path(void)
+{
+	DIR *dir;
+	struct dirent *ent;
+	char first[256];
+	char resolved[64];
+	char *alloc_path;
+	struct dirent **list = 0;
+	int found = 0;
+	int n;
+
+	dir = opendir(PROBE_DIR);
+	CHECK(dir != 0, 350, "opendir");
+	if (dir) {
+		while ((ent = readdir(dir)) != 0) {
+			if (strcmp(ent->d_name, "data.txt") == 0)
+				found = 1;
+		}
+		CHECK(found, 351, "readdir data.txt");
+		rewinddir(dir);
+		ent = readdir(dir);
+		CHECK(ent != 0, 352, "readdir after rewind");
+		if (ent) {
+			strcpy(first, ent->d_name);
+			rewinddir(dir);
+			ent = readdir(dir);
+			CHECK(ent && strcmp(ent->d_name, first) == 0, 353,
+			      "rewind repeat");
+		}
+		CHECK(closedir(dir) == 0, 354, "closedir");
+	}
+	CHECK(opendir(FILE_DIR) == 0 && errno == ENOTDIR, 355,
+	      "opendir file");
+	n = scandir(PROBE_DIR, &list, 0, alphasort);
+	CHECK(n >= 1, 356, "scandir");
+	if (n >= 1) {
+		int sorted = 1;
+
+		for (int i = 1; i < n; i++) {
+			if (strcmp(list[i - 1]->d_name, list[i]->d_name) > 0)
+				sorted = 0;
+		}
+		CHECK(sorted, 357, "scandir sorted");
+		for (int i = 0; i < n; i++)
+			free(list[i]);
+		free(list);
+	}
+	CHECK(access(FILE_DIR, F_OK) == 0, 358, "access F_OK");
+	CHECK(access(PROBE_DIR, R_OK | X_OK) == 0, 359, "access dir RW");
+	CHECK(access(FILE_DIR, X_OK) == -1 && errno == EACCES, 360,
+	      "access no x");
+	CHECK(access("/no-such-entry", F_OK) == -1 && errno == ENOENT, 361,
+	      "access missing");
+	CHECK(realpath(FILE_DIR, resolved) == resolved &&
+	      strcmp(resolved, FILE_DIR) == 0, 362, "realpath abs");
+	CHECK(realpath("/iron/work/posix/../posix/data.txt", resolved) == resolved &&
+	      strcmp(resolved, FILE_DIR) == 0, 363, "realpath dotdot");
+	alloc_path = realpath(PROBE_DIR, 0);
+	CHECK(alloc_path != 0 && strcmp(alloc_path, PROBE_DIR) == 0, 364,
+	      "realpath alloc");
+	free(alloc_path);
+	CHECK(realpath("/no-such-entry", resolved) == 0 && errno == ENOENT,
+	      365, "realpath missing");
+	CHECK(chown("/no-such-entry", 1, 1) == -1 && errno == ENOENT, 366,
+	      "chown missing");
+	put_text("posix_probe: dirs ok\n");
 }
 
 static void test_memory(void)
@@ -808,12 +877,13 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 {
 	if (start->argc > 1 && strcmp(start->argv[1], "child") == 0)
 		ironos_exit_code(42);
-	if (mkdir(DIR, 0755) != 0 && errno != EEXIST)
+	if (mkdir(PROBE_DIR, 0755) != 0 && errno != EEXIST)
 		fail(1, "mkdir probe dir");
 	test_uname_errno();
 	test_files();
 	test_pipe_dirs();
 	test_sockets();
+	test_dir_path();
 	test_memory();
 	test_time();
 	test_threads();

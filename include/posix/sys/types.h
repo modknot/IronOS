@@ -14,5 +14,10 @@ typedef uint32_t mode_t;
 typedef int64_t time_t;
 typedef int64_t clock_t;
 typedef int32_t suseconds_t;
+typedef unsigned long ino_t;
+typedef unsigned long dev_t;
+typedef unsigned long nlink_t;
+typedef long blksize_t;
+typedef long blkcnt_t;
 
 #endif
