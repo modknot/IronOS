@@ -180,6 +180,14 @@ int net_udp_recv(u32 *ip, u16 *port, void *buf, u32 max, u32 timeout_ms);
 int net_udp_recv_on(u16 local_port, u32 *ip, u16 *port, void *buf, u32 max,
 		    u32 timeout_ms);
 void net_udp_flush(void);
+int net_udp_socket(void);
+int net_udp_bind_socket(int id, u16 port);
+int net_udp_send_socket(int id, u32 ip, u16 dport, const void *data, u32 len);
+int net_udp_recv_socket(int id, u32 *ip, u16 *port, void *buf, u32 max,
+			u32 timeout_ms);
+int net_udp_poll_socket(int id);
+int net_udp_local_port_socket(int id);
+void net_udp_close_socket(int id);
 void udp_input(const u8 *pkt, u32 len, u32 src, u32 dst);
 
 /* TCP client (net/tcp.c). */

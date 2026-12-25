@@ -244,6 +244,17 @@ long ironos_net_close(long fd);
 long ironos_net_shutdown(long fd, int how);
 
 long ironos_net_poll(long fd);
+
+long ironos_net_udp_socket(void);
+long ironos_net_udp_bind(int id, unsigned int port);
+long ironos_net_udp_sendto(int id, unsigned int ip, unsigned int port,
+			   const void *buf, size_t len);
+long ironos_net_udp_recvfrom(int id, void *buf, size_t len,
+			     unsigned int timeout_ms, unsigned int *src_ip,
+			     unsigned int *src_port);
+long ironos_net_udp_poll(int id);
+long ironos_net_udp_close(int id);
+long ironos_net_udp_local_port(int id);
 long ironos_file_poll(long handle);
 
 long ironos_net_dns(const char *host, unsigned int *out_ip);

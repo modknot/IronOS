@@ -205,12 +205,21 @@ while True:
     threading.Thread(target=echo, args=(conn,), daemon=True).start()
 PY
 echo_pid=$!
+python3 - 8021 <<'PY' &
+import socket, sys
+srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+srv.bind(("127.0.0.1", int(sys.argv[1])))
+while True:
+    data, addr = srv.recvfrom(4096)
+    srv.sendto(data, addr)
+PY
+udp_pid=$!
 sleep 0.3
-if ! kill -0 "$echo_pid" 2>/dev/null; then
+if ! kill -0 "$echo_pid" 2>/dev/null || ! kill -0 "$udp_pid" 2>/dev/null; then
 	echo "install: echo server failed to start"
 	exit 1
 fi
-trap 'kill "$echo_pid" "$http_pid" "$pid" 2>/dev/null || true' EXIT
+trap 'kill "$udp_pid" "$echo_pid" "$http_pid" "$pid" 2>/dev/null || true' EXIT
 
 # --- boot the installed disk and drive the guest shell ---
 ser_port=4561

@@ -27,8 +27,7 @@ static int socket_revents(int fd, short events)
 	if (kind == POSIX_FD_NONE)
 		return POLLNVAL;
 	if (kind == POSIX_FD_SOCKET) {
-		long nfd = posix_socket_native(handle);
-		long ev = nfd >= 0 ? ironos_net_poll(nfd) : -1;
+		long ev = posix_socket_poll(handle);
 
 		if (ev < 0) {
 			revents |= POLLERR;

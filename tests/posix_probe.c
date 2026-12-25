@@ -1558,6 +1558,45 @@ static void *dl_tls_worker(void *arg)
 	return 0;
 }
 
+static void test_udp_socket(void)
+{
+	struct sockaddr_in dst, from, local;
+	socklen_t flen, llen;
+	struct timeval tv = { 3, 0 };
+	char buf[32];
+	ssize_t n;
+	int fd = socket(AF_INET, SOCK_DGRAM, 0);
+
+	CHECK(fd >= 0, 633, "udp socket");
+	(void)setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	memset(&dst, 0, sizeof(dst));
+	dst.sin_family = AF_INET;
+	dst.sin_port = htons(8021);
+	CHECK(inet_pton(AF_INET, "10.0.2.2", &dst.sin_addr) == 1, 634,
+	      "udp peer address");
+	CHECK(sendto(fd, "udp-echo", 8, 0, (struct sockaddr *)&dst,
+		     sizeof(dst)) == 8, 635, "udp sendto");
+	flen = sizeof(from);
+	memset(&from, 0, sizeof(from));
+	n = recvfrom(fd, buf, sizeof(buf), 0, (struct sockaddr *)&from, &flen);
+	CHECK(n == 8 && memcmp(buf, "udp-echo", 8) == 0, 636,
+	      "udp recvfrom");
+	CHECK(from.sin_family == AF_INET && ntohs(from.sin_port) == 8021, 637,
+	      "udp source port");
+	llen = sizeof(local);
+	memset(&local, 0, sizeof(local));
+	CHECK(getsockname(fd, (struct sockaddr *)&local, &llen) == 0 &&
+	      ntohs(local.sin_port) != 0, 638, "udp getsockname");
+	CHECK(connect(fd, (struct sockaddr *)&dst, sizeof(dst)) == 0, 639,
+	      "udp connect");
+	CHECK(send(fd, "connected", 9, 0) == 9, 640, "udp send");
+	n = recv(fd, buf, sizeof(buf), 0);
+	CHECK(n == 9 && memcmp(buf, "connected", 9) == 0, 641,
+	      "udp recv");
+	close(fd);
+	printf("posix_probe: udp socket ok\n");
+}
+
 static void test_sigsetjmp(void)
 {
 	sigjmp_buf jb;
@@ -1811,6 +1850,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_regex();
 	test_wchar();
 	test_sigsetjmp();
+	test_udp_socket();
 	test_dlopen();
 	test_signals();
 	test_wait();

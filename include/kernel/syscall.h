@@ -120,6 +120,13 @@
 #define SYS_NET_POLL 102
 #define SYS_FILE_POLL 103
 #define SYS_NET_SHUTDOWN 104
+#define SYS_NET_UDP_SOCKET 105
+#define SYS_NET_UDP_BIND 106
+#define SYS_NET_UDP_SENDTO 107
+#define SYS_NET_UDP_RECVFROM 108
+#define SYS_NET_UDP_POLL 109
+#define SYS_NET_UDP_CLOSE 110
+#define SYS_NET_UDP_LOCAL_PORT 111
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

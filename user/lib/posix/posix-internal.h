@@ -30,6 +30,7 @@ int posix_socket_addref(long handle);
 int posix_socket_getflags(long handle);
 int posix_socket_setflags(long handle, int flags);
 long posix_socket_native(long handle);
+long posix_socket_poll(long handle);
 int posix_epoll_release(long handle);
 int posix_epoll_addref(long handle);
 int posix_eventfd_release(long handle);

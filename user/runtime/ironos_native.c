@@ -685,6 +685,56 @@ long ironos_net_shutdown(long fd, int how)
 			       (uintptr_t)how);
 }
 
+long ironos_net_udp_socket(void)
+{
+	return ironos_syscall0(IRONOS_SYS_NET_UDP_SOCKET);
+}
+
+long ironos_net_udp_bind(int id, unsigned int port)
+{
+	return ironos_syscall2(IRONOS_SYS_NET_UDP_BIND, (uintptr_t)id, port);
+}
+
+long ironos_net_udp_sendto(int id, unsigned int ip, unsigned int port,
+			   const void *buf, size_t len)
+{
+	return ironos_syscall6(IRONOS_SYS_NET_UDP_SENDTO, (uintptr_t)id, ip,
+			       port, (uintptr_t)buf, len, 0);
+}
+
+long ironos_net_udp_recvfrom(int id, void *buf, size_t len,
+			     unsigned int timeout_ms, unsigned int *src_ip,
+			     unsigned int *src_port)
+{
+	unsigned int out[2] = { 0, 0 };
+	long ret = ironos_syscall6(IRONOS_SYS_NET_UDP_RECVFROM,
+				   (uintptr_t)id, (uintptr_t)buf, len,
+				   timeout_ms, (uintptr_t)out, 0);
+
+	if (ret >= 0) {
+		if (src_ip)
+			*src_ip = out[0];
+		if (src_port)
+			*src_port = out[1];
+	}
+	return ret;
+}
+
+long ironos_net_udp_poll(int id)
+{
+	return ironos_syscall2(IRONOS_SYS_NET_UDP_POLL, (uintptr_t)id, 0);
+}
+
+long ironos_net_udp_close(int id)
+{
+	return ironos_syscall2(IRONOS_SYS_NET_UDP_CLOSE, (uintptr_t)id, 0);
+}
+
+long ironos_net_udp_local_port(int id)
+{
+	return ironos_syscall2(IRONOS_SYS_NET_UDP_LOCAL_PORT, (uintptr_t)id, 0);
+}
+
 long ironos_net_listen(unsigned int port)
 {
 	return ironos_syscall2(IRONOS_SYS_NET_LISTEN, port, 0);

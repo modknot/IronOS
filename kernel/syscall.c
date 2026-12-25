@@ -2103,6 +2103,110 @@ static long sys_net_close(u64 fd)
 	return 0;
 }
 
+static long sys_net_udp_socket(void)
+{
+	long ret;
+
+	net_wait_irq_on();
+	ret = net_udp_socket();
+	net_wait_irq_off();
+	return ret;
+}
+
+static long sys_net_udp_bind(u64 id, u64 port)
+{
+	long ret;
+
+	if (port > 65535)
+		return -EINVAL;
+	net_wait_irq_on();
+	ret = net_udp_bind_socket((int)id, (u16)port);
+	net_wait_irq_off();
+	return ret;
+}
+
+static long sys_net_udp_sendto(struct task *task, u64 id, u64 ip, u64 port,
+			       u64 addr, u64 len)
+{
+	u64 cr3 = read_cr3();
+	char *kbuf = task->io_buf;
+	long ret;
+
+	if (!kbuf)
+		return -EIO;
+	if (!port || port > 65535 || len > NET_MTU - 20 - 8)
+		return -EINVAL;
+	if (len && !user_range_mapped(cr3, addr, len))
+		return -EFAULT;
+	if (len)
+		memcpy(kbuf, (const void *)(uintptr_t)addr, (size_t)len);
+	net_wait_irq_on();
+	ret = net_udp_send_socket((int)id, (u32)ip, (u16)port, kbuf, (u32)len);
+	net_wait_irq_off();
+	return ret < 0 ? ret : (long)len;
+}
+
+static long sys_net_udp_recvfrom(struct task *task, u64 id, u64 addr,
+				 u64 len, u64 timeout, u64 out_addr)
+{
+	u64 cr3 = read_cr3();
+	char *kbuf = task->io_buf;
+	u32 src_ip = 0;
+	u16 src_port = 0;
+	long ret;
+
+	if (!kbuf)
+		return -EIO;
+	if (len > USER_IO_MAX)
+		len = USER_IO_MAX;
+	if (len && !user_range_mapped(cr3, addr, len))
+		return -EFAULT;
+	if (out_addr && !user_range_writable(cr3, out_addr, 8))
+		return -EFAULT;
+	net_wait_irq_on();
+	ret = net_udp_recv_socket((int)id, &src_ip, &src_port, kbuf,
+				  (u32)len, (u32)timeout);
+	net_wait_irq_off();
+	if (ret < 0)
+		return ret;
+	if (ret)
+		memcpy((void *)(uintptr_t)addr, kbuf, (size_t)ret);
+	if (out_addr) {
+		u32 out[2] = { src_ip, src_port };
+
+		memcpy((void *)(uintptr_t)out_addr, out, sizeof(out));
+	}
+	return ret;
+}
+
+static long sys_net_udp_poll(u64 id)
+{
+	long ret;
+
+	net_wait_irq_on();
+	ret = net_udp_poll_socket((int)id);
+	net_wait_irq_off();
+	return ret;
+}
+
+static long sys_net_udp_close(u64 id)
+{
+	net_wait_irq_on();
+	net_udp_close_socket((int)id);
+	net_wait_irq_off();
+	return 0;
+}
+
+static long sys_net_udp_local_port(u64 id)
+{
+	long ret;
+
+	net_wait_irq_on();
+	ret = net_udp_local_port_socket((int)id);
+	net_wait_irq_off();
+	return ret;
+}
+
 static long sys_net_dns(u64 host_addr, u64 out_addr)
 {
 	char host[256];
@@ -2895,6 +2999,38 @@ static void do_syscall_inner(struct pt_regs *regs)
 		return;
 	case SYS_NET_SHUTDOWN:
 		regs->rax = (u64)sys_net_shutdown(regs->rdi, regs->rsi);
+		return;
+
+	case SYS_NET_UDP_SOCKET:
+		regs->rax = (u64)sys_net_udp_socket();
+		return;
+
+	case SYS_NET_UDP_BIND:
+		regs->rax = (u64)sys_net_udp_bind(regs->rdi, regs->rsi);
+		return;
+
+	case SYS_NET_UDP_SENDTO:
+		regs->rax = (u64)sys_net_udp_sendto(task, regs->rdi, regs->rsi,
+						    regs->rdx, regs->rcx,
+						    regs->r8);
+		return;
+
+	case SYS_NET_UDP_RECVFROM:
+		regs->rax = (u64)sys_net_udp_recvfrom(task, regs->rdi,
+						      regs->rsi, regs->rdx,
+						      regs->rcx, regs->r8);
+		return;
+
+	case SYS_NET_UDP_POLL:
+		regs->rax = (u64)sys_net_udp_poll(regs->rdi);
+		return;
+
+	case SYS_NET_UDP_CLOSE:
+		regs->rax = (u64)sys_net_udp_close(regs->rdi);
+		return;
+
+	case SYS_NET_UDP_LOCAL_PORT:
+		regs->rax = (u64)sys_net_udp_local_port(regs->rdi);
 		return;
 
 	case SYS_NET_LISTEN:

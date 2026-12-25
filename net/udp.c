@@ -4,18 +4,20 @@
  * datagrams from stealing each other's receive slots.
  */
 
+#include <kernel/errno.h>
 #include <kernel/net.h>
 #include <kernel/string.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
 
 #define UDP_RX_MAX	512
-#define UDP_SLOTS	4
+#define UDP_SLOTS	16
 
 struct udp_slot {
 	int valid;
 	int bound;
 	int permanent;
+	int user;
 	u16 local_port;
 	u32 ip;
 	u16 port;
@@ -24,6 +26,9 @@ struct udp_slot {
 };
 
 static struct udp_slot udp_slots[UDP_SLOTS];
+
+static int udp_recv_slot(struct udp_slot *slot, u32 *ip, u16 *port,
+			 void *buf, u32 max);
 
 static struct udp_slot *slot_for_port(u16 port)
 {
@@ -34,6 +39,144 @@ static struct udp_slot *slot_for_port(u16 port)
 			return &udp_slots[i];
 	}
 	return NULL;
+}
+
+static struct udp_slot *user_slot(int id)
+{
+	if (id < 0 || id >= UDP_SLOTS || !udp_slots[id].bound ||
+	    !udp_slots[id].user)
+		return NULL;
+	return &udp_slots[id];
+}
+
+static int user_bind_port(struct udp_slot *slot, u16 port)
+{
+	int id = (int)(slot - udp_slots);
+	int p;
+
+	if (port) {
+		struct udp_slot *other = slot_for_port(port);
+
+		if (other && other != slot)
+			return -EINVAL;
+		slot->local_port = port;
+		return 0;
+	}
+	for (p = 42000 + id; p < 43000; p++) {
+		if (!slot_for_port((u16)p)) {
+			slot->local_port = (u16)p;
+			return 0;
+		}
+	}
+	for (p = 42000; p < 42000 + id; p++) {
+		if (!slot_for_port((u16)p)) {
+			slot->local_port = (u16)p;
+			return 0;
+		}
+	}
+	return -EAGAIN;
+}
+
+int net_udp_socket(void)
+{
+	int i;
+
+	for (i = 0; i < UDP_SLOTS; i++) {
+		if (!udp_slots[i].bound) {
+			memset(&udp_slots[i], 0, sizeof(udp_slots[i]));
+			udp_slots[i].bound = 1;
+			udp_slots[i].user = 1;
+			return i;
+		}
+	}
+	return -ENOMEM;
+}
+
+int net_udp_bind_socket(int id, u16 port)
+{
+	struct udp_slot *slot = user_slot(id);
+	int ret;
+
+	if (!slot)
+		return -EBADF;
+	if (slot->local_port) {
+		if (!port || port == slot->local_port)
+			return (int)slot->local_port;
+		return -EINVAL;
+	}
+	ret = user_bind_port(slot, port);
+	if (ret < 0)
+		return ret;
+	return (int)slot->local_port;
+}
+
+int net_udp_send_socket(int id, u32 ip, u16 dport, const void *data, u32 len)
+{
+	struct udp_slot *slot = user_slot(id);
+
+	if (!slot || !ip || !dport || len > NET_MTU - 20 - 8)
+		return -EINVAL;
+	if (!slot->local_port) {
+		int ret = user_bind_port(slot, 0);
+
+		if (ret < 0)
+			return ret;
+	}
+	if (net_udp_send(ip, dport, slot->local_port, data, len) < 0)
+		return -EIO;
+	return 0;
+}
+
+int net_udp_recv_socket(int id, u32 *ip, u16 *port, void *buf, u32 max,
+			u32 timeout_ms)
+{
+	struct udp_slot *slot = user_slot(id);
+	u64 deadline;
+
+	if (!slot)
+		return -EBADF;
+	if (!slot->valid) {
+		net_poll();
+		if (!slot->valid && !timeout_ms)
+			return -EAGAIN;
+	}
+	if (!timeout_ms)
+		return udp_recv_slot(slot, ip, port, buf, max);
+	deadline = get_jiffies() + timeout_ms;
+	while (get_jiffies() < deadline) {
+		if (slot->valid)
+			return udp_recv_slot(slot, ip, port, buf, max);
+		net_poll();
+	}
+	return -EAGAIN;
+}
+
+int net_udp_poll_socket(int id)
+{
+	struct udp_slot *slot = user_slot(id);
+
+	if (!slot)
+		return -EBADF;
+	if (!slot->valid)
+		net_poll();
+	return slot->valid ? 1 : 0;
+}
+
+int net_udp_local_port_socket(int id)
+{
+	struct udp_slot *slot = user_slot(id);
+
+	if (!slot)
+		return -EBADF;
+	return (int)slot->local_port;
+}
+
+void net_udp_close_socket(int id)
+{
+	struct udp_slot *slot = user_slot(id);
+
+	if (slot)
+		memset(slot, 0, sizeof(*slot));
 }
 
 int net_udp_bind(u16 port)
@@ -76,7 +219,7 @@ void net_udp_flush(void)
 
 	for (i = 0; i < UDP_SLOTS; i++) {
 		udp_slots[i].valid = 0;
-		if (!udp_slots[i].permanent)
+		if (!udp_slots[i].permanent && !udp_slots[i].user)
 			memset(&udp_slots[i], 0, sizeof(udp_slots[i]));
 	}
 }
@@ -176,7 +319,7 @@ static int udp_recv_slot(struct udp_slot *slot, u32 *ip, u16 *port,
 		copy = max;
 	memcpy(buf, slot->data, copy);
 	slot->valid = 0;
-	if (!slot->permanent)
+	if (!slot->permanent && !slot->user)
 		memset(slot, 0, sizeof(*slot));
 	return (int)copy;
 }
@@ -204,7 +347,7 @@ int net_udp_recv(u32 *ip, u16 *port, void *buf, u32 max, u32 timeout_ms)
 
 	while (get_jiffies() < deadline) {
 		for (i = 0; i < UDP_SLOTS; i++) {
-			if (udp_slots[i].valid)
+			if (udp_slots[i].valid && !udp_slots[i].user)
 				return udp_recv_slot(&udp_slots[i], ip, port,
 						     buf, max);
 		}

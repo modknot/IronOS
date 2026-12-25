@@ -78,8 +78,12 @@ int posix_socket_release(long handle)
 		return -1;
 	if (--s->refs > 0)
 		return 0;
-	if (s->native_fd >= 0)
-		(void)ironos_net_close(s->native_fd);
+	if (s->native_fd >= 0) {
+		if (s->type == SOCK_DGRAM)
+			(void)ironos_net_udp_close(s->native_fd);
+		else
+			(void)ironos_net_close(s->native_fd);
+	}
 	memset(s, 0, sizeof(*s));
 	s->native_fd = -1;
 	return 0;
@@ -107,6 +111,25 @@ long posix_socket_native(long handle)
 	return sockets[handle].native_fd;
 }
 
+long posix_socket_poll(long handle)
+{
+	struct posix_socket *s;
+
+	if (handle < 0 || handle >= OPEN_MAX || !sockets[handle].refs)
+		return -1;
+	s = &sockets[handle];
+	if (s->native_fd < 0)
+		return -1;
+	if (s->type == SOCK_DGRAM) {
+		long ev = ironos_net_udp_poll(s->native_fd);
+
+		if (ev < 0)
+			return -1;
+		return (ev & 1) | 2;
+	}
+	return ironos_net_poll(s->native_fd);
+}
+
 int posix_socket_setflags(long handle, int flags)
 {
 	if (handle < 0 || handle >= OPEN_MAX || !sockets[handle].refs)
@@ -121,8 +144,29 @@ int socket(int domain, int type, int protocol)
 	int fd;
 
 	if (domain != AF_INET) {
-		errno = domain == AF_INET6 ? EAFNOSUPPORT : EAFNOSUPPORT;
+		errno = EAFNOSUPPORT;
 		return -1;
+	}
+	if (base == SOCK_DGRAM) {
+		long id;
+
+		if (protocol && protocol != IPPROTO_UDP) {
+			errno = EPROTONOSUPPORT;
+			return -1;
+		}
+		fd = sock_alloc(domain, base, IPPROTO_UDP);
+		if (fd < 0)
+			return -1;
+		id = ironos_net_udp_socket();
+		if (id < 0) {
+			(void)posix_socket_release(fd);
+			errno = (int)(-id);
+			return -1;
+		}
+		sockets[fd].native_fd = (int)id;
+		if (type & SOCK_NONBLOCK)
+			sockets[fd].flags |= O_NONBLOCK;
+		return fd;
 	}
 	if (base != SOCK_STREAM) {
 		errno = EOPNOTSUPP;
@@ -169,6 +213,19 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len)
 	if (s->state != SOCK_INIT) {
 		errno = EINVAL;
 		return -1;
+	}
+	if (s->type == SOCK_DGRAM) {
+		long ret = ironos_net_udp_bind(s->native_fd,
+					       ntohs(in->sin_port));
+
+		if (ret < 0) {
+			errno = (int)(-ret);
+			return -1;
+		}
+		s->local_ip = in->sin_addr.s_addr;
+		s->local_port = (uint16_t)ret;
+		s->state = SOCK_BOUND;
+		return 0;
 	}
 	s->local_ip = in->sin_addr.s_addr;
 	s->local_port = ntohs(in->sin_port);
@@ -288,6 +345,26 @@ int connect(int fd, const struct sockaddr *addr, socklen_t len)
 		errno = EAFNOSUPPORT;
 		return -1;
 	}
+	if (s->type == SOCK_DGRAM) {
+		long ret;
+
+		if (s->native_fd < 0) {
+			errno = EBADF;
+			return -1;
+		}
+		if (!s->local_port) {
+			ret = ironos_net_udp_bind(s->native_fd, 0);
+			if (ret < 0) {
+				errno = (int)(-ret);
+				return -1;
+			}
+			s->local_port = (uint16_t)ret;
+		}
+		s->peer_ip = in->sin_addr.s_addr;
+		s->peer_port = ntohs(in->sin_port);
+		s->state = SOCK_CONNECTED;
+		return 0;
+	}
 	if (s->state == SOCK_LISTEN) {
 		errno = EISCONN;
 		return -1;
@@ -340,6 +417,19 @@ ssize_t send(int fd, const void *buf, size_t len, int flags)
 		errno = EFAULT;
 		return -1;
 	}
+	if (s->type == SOCK_DGRAM) {
+		if (s->native_fd < 0 || s->state != SOCK_CONNECTED) {
+			errno = ENOTCONN;
+			return -1;
+		}
+		ret = ironos_net_udp_sendto(s->native_fd, s->peer_ip,
+					    s->peer_port, buf, len);
+		if (ret < 0) {
+			errno = (int)(-ret);
+			return -1;
+		}
+		return (ssize_t)ret;
+	}
 	if (s->native_fd < 0 || s->state != SOCK_CONNECTED) {
 		errno = ENOTCONN;
 		return -1;
@@ -367,8 +457,54 @@ ssize_t send(int fd, const void *buf, size_t len, int flags)
 ssize_t sendto(int fd, const void *buf, size_t len, int flags,
 	       const struct sockaddr *addr, socklen_t addrlen)
 {
-	(void)addr;
-	(void)addrlen;
+	struct posix_socket *s = sock_get(fd);
+	long ret;
+
+	if (!s) {
+		errno = EBADF;
+		return -1;
+	}
+	if (!buf && len) {
+		errno = EFAULT;
+		return -1;
+	}
+	if (s->type == SOCK_DGRAM) {
+		uint32_t ip;
+		uint16_t port;
+
+		if (s->native_fd < 0) {
+			errno = EBADF;
+			return -1;
+		}
+		if (!addr) {
+			if (s->state != SOCK_CONNECTED) {
+				errno = ENOTCONN;
+				return -1;
+			}
+			ip = s->peer_ip;
+			port = s->peer_port;
+		} else {
+			const struct sockaddr_in *in =
+				(const struct sockaddr_in *)addr;
+
+			if (addrlen < sizeof(*in)) {
+				errno = EINVAL;
+				return -1;
+			}
+			if (in->sin_family != AF_INET) {
+				errno = EAFNOSUPPORT;
+				return -1;
+			}
+			ip = in->sin_addr.s_addr;
+			port = ntohs(in->sin_port);
+		}
+		ret = ironos_net_udp_sendto(s->native_fd, ip, port, buf, len);
+		if (ret < 0) {
+			errno = (int)(-ret);
+			return -1;
+		}
+		return (ssize_t)ret;
+	}
 	return send(fd, buf, len, flags);
 }
 
@@ -380,6 +516,66 @@ static int elapsed_ms(const struct timespec *start)
 		return 0;
 	return (int)((now.tv_sec - start->tv_sec) * 1000 +
 		     (now.tv_nsec - start->tv_nsec) / 1000000);
+}
+
+static ssize_t recv_udp(struct posix_socket *s, void *buf, size_t len, int flags,
+			struct sockaddr *addr, socklen_t *addrlen)
+{
+	struct timespec start;
+	unsigned int src_ip = 0;
+	unsigned int src_port = 0;
+	int nonblock = (s->flags & O_NONBLOCK) || (flags & MSG_DONTWAIT);
+
+	if (s->native_fd < 0) {
+		errno = EBADF;
+		return -1;
+	}
+	if (!buf && len) {
+		errno = EFAULT;
+		return -1;
+	}
+	(void)clock_gettime(CLOCK_MONOTONIC, &start);
+	for (;;) {
+		long ret = ironos_net_udp_recvfrom(s->native_fd, buf, len, 0,
+						   &src_ip, &src_port);
+
+		if (ret >= 0) {
+			s->peer_ip = src_ip;
+			s->peer_port = (uint16_t)src_port;
+			if (addr && addrlen) {
+				struct sockaddr_in from;
+
+				memset(&from, 0, sizeof(from));
+				from.sin_family = AF_INET;
+				from.sin_addr.s_addr = src_ip;
+				from.sin_port = htons((uint16_t)src_port);
+				if (*addrlen > sizeof(from)) {
+					memcpy(addr, &from, sizeof(from));
+					*addrlen = sizeof(from);
+				} else {
+					memcpy(addr, &from, *addrlen);
+				}
+			}
+			return (ssize_t)ret;
+		}
+		if (ret != -EAGAIN) {
+			errno = (int)(-ret);
+			return -1;
+		}
+		if (nonblock) {
+			errno = EAGAIN;
+			return -1;
+		}
+		if (s->rcvtimeo_ms > 0 && elapsed_ms(&start) >= s->rcvtimeo_ms) {
+			errno = EAGAIN;
+			return -1;
+		}
+		{
+			struct timespec req = { 0, 2000000L };
+
+			(void)nanosleep(&req, 0);
+		}
+	}
 }
 
 ssize_t recv(int fd, void *buf, size_t len, int flags)
@@ -397,6 +593,8 @@ ssize_t recv(int fd, void *buf, size_t len, int flags)
 		errno = EFAULT;
 		return -1;
 	}
+	if (s->type == SOCK_DGRAM)
+		return recv_udp(s, buf, len, flags, 0, 0);
 	if (s->native_fd < 0 || s->state != SOCK_CONNECTED) {
 		errno = ENOTCONN;
 		return -1;
@@ -454,7 +652,15 @@ ssize_t recv(int fd, void *buf, size_t len, int flags)
 ssize_t recvfrom(int fd, void *buf, size_t len, int flags,
 		 struct sockaddr *addr, socklen_t *addrlen)
 {
-	ssize_t n = recv(fd, buf, len, flags);
+	ssize_t n;
+
+	{
+		struct posix_socket *s = sock_get(fd);
+
+		if (s && s->type == SOCK_DGRAM)
+			return recv_udp(s, buf, len, flags, addr, addrlen);
+	}
+	n = recv(fd, buf, len, flags);
 
 	if (n >= 0 && addr && addrlen) {
 		struct posix_socket *s = sock_get(fd);
@@ -528,6 +734,13 @@ int shutdown(int fd, int how)
 	if (how != SHUT_RD && how != SHUT_WR && how != SHUT_RDWR) {
 		errno = EINVAL;
 		return -1;
+	}
+	if (s->type == SOCK_DGRAM) {
+		if (s->state != SOCK_CONNECTED) {
+			errno = ENOTCONN;
+			return -1;
+		}
+		return 0;
 	}
 	if (s->native_fd < 0) {
 		errno = ENOTCONN;
@@ -660,6 +873,12 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *len)
 	if (!s) {
 		errno = EBADF;
 		return -1;
+	}
+	if (s->type == SOCK_DGRAM && s->native_fd >= 0 && !s->local_port) {
+		long ret = ironos_net_udp_local_port(s->native_fd);
+
+		if (ret > 0)
+			s->local_port = (uint16_t)ret;
 	}
 	fill_addr(addr, len, s->local_ip, s->local_port);
 	return 0;
