@@ -90,6 +90,8 @@ long ironos_sigaltstack(const struct ironos_stack *ss,
 long ironos_rt_sigaction(int signal, void (*handler)(int, void *, void *),
 			 void (*restorer)(void), uint32_t flags);
 
+long ironos_clock_gettime(int clock, struct ironos_timespec *ts);
+
 void *ironos_mmap(void *addr, size_t length, int prot, int flags);
 
 long ironos_mprotect(void *addr, size_t length, int prot);

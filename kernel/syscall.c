@@ -259,6 +259,51 @@ static long sys_time(u64 addr)
 	return 0;
 }
 
+static s64 days_from_civil(int y, unsigned int m, unsigned int d)
+{
+	int era;
+	unsigned int yoe;
+	int doy;
+	unsigned int doe;
+
+	y -= m <= 2;
+	era = (y >= 0 ? y : y - 399) / 400;
+	yoe = (unsigned int)(y - era * 400);
+	doy = (153 * ((int)m + (m > 2 ? -3 : 9)) + 2) / 5 + (int)d - 1;
+	doe = yoe * 365u + yoe / 4u - yoe / 100u + (unsigned int)doy;
+	return (s64)era * 146097 + (s64)doe - 719468;
+}
+
+static long sys_clock_gettime(struct task *task, u64 clock, u64 addr)
+{
+	struct ironos_timespec ts;
+	u64 cr3 = read_cr3();
+
+	if (clock == IRONOS_CLOCK_REALTIME) {
+		struct rtc_time now;
+		s64 days;
+
+		if (rtc_read(&now) < 0)
+			return -EIO;
+		days = days_from_civil(now.year, now.month, now.day);
+		ts.tv_sec = days * 86400 + (s64)now.hour * 3600 +
+			    (s64)now.min * 60 + now.sec;
+		ts.tv_nsec = (s64)(get_jiffies() % 1000) * 1000000LL;
+	} else if (clock == IRONOS_CLOCK_MONOTONIC) {
+		u64 j = get_jiffies();
+
+		ts.tv_sec = (s64)(j / 1000);
+		ts.tv_nsec = (s64)(j % 1000) * 1000000LL;
+	} else {
+		return -EINVAL;
+	}
+	(void)task;
+	if (!user_range_writable(cr3, addr, sizeof(ts)))
+		return -EFAULT;
+	memcpy((void *)(uintptr_t)addr, &ts, sizeof(ts));
+	return 0;
+}
+
 static struct task_file *file_handle(struct task *task, u64 handle)
 {
 	if (handle >= TASK_FILE_MAX)
@@ -2634,6 +2679,10 @@ static void do_syscall_inner(struct pt_regs *regs)
 
 	case SYS_SIGALTSTACK:
 		regs->rax = (u64)sys_sigaltstack(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_CLOCK_GETTIME:
+		regs->rax = (u64)sys_clock_gettime(task, regs->rdi, regs->rsi);
 		return;
 
 	case SYS_TTY_SET_FG:

@@ -940,6 +940,24 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	}
 
 	{
+		struct ironos_timespec a, b, real;
+
+		REQUIRE(ironos_clock_gettime(IRONOS_CLOCK_MONOTONIC, &a) == 0,
+			216);
+		ironos_sleep(30);
+		REQUIRE(ironos_clock_gettime(IRONOS_CLOCK_MONOTONIC, &b) == 0,
+			217);
+		REQUIRE((b.tv_sec > a.tv_sec) ||
+			(b.tv_sec == a.tv_sec && b.tv_nsec > a.tv_nsec), 218);
+		REQUIRE(ironos_clock_gettime(IRONOS_CLOCK_REALTIME, &real) == 0,
+			219);
+		REQUIRE(real.tv_sec > 1700000000LL && real.tv_nsec >= 0 &&
+			real.tv_nsec < 1000000000LL, 220);
+		REQUIRE(ironos_clock_gettime(7, &real) < 0, 221);
+		put_text("sysprobe: clock_gettime ok\n");
+	}
+
+	{
 		char *alt_argv[3];
 		unsigned int acode = 0;
 		long ap;

@@ -244,6 +244,12 @@ long ironos_sigaltstack(const struct ironos_stack *ss,
 			       (uintptr_t)old);
 }
 
+long ironos_clock_gettime(int clock, struct ironos_timespec *ts)
+{
+	return ironos_syscall2(IRONOS_SYS_CLOCK_GETTIME, (uintptr_t)clock,
+			       (uintptr_t)ts);
+}
+
 long ironos_rt_sigaction(int signal, void (*handler)(int, void *, void *),
 			 void (*restorer)(void), uint32_t flags)
 {

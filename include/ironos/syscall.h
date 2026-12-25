@@ -102,6 +102,7 @@
 #define IRONOS_SYS_FSTAT 94
 #define IRONOS_SYS_SIGPROCMASK 95
 #define IRONOS_SYS_SIGALTSTACK 96
+#define IRONOS_SYS_CLOCK_GETTIME 97
 
 #define IRONOS_SPAWN_OUT_APPEND 1
 #define IRONOS_ABI_VERSION 2
@@ -224,6 +225,14 @@ struct ironos_stat {
 	uint64_t ino;
 	char label[64];
 };
+
+struct ironos_timespec {
+	int64_t tv_sec;
+	int64_t tv_nsec;
+};
+
+#define IRONOS_CLOCK_REALTIME 0
+#define IRONOS_CLOCK_MONOTONIC 1
 
 struct ironos_statfs {
 	uint64_t block_size;
