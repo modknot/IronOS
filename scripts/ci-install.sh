@@ -503,7 +503,8 @@ guest_cmd 'pkg repo list' 'not configured' 20
 
 exec 3<&-
 wait_pid_gone "$pid"
-kill "$http_pid" "$echo_pid" "$rx_pid" 2>/dev/null || true
+kill "$udp_pid" "$http_pid" "$echo_pid" "$rx_pid" 2>/dev/null || true
+wait "$udp_pid" 2>/dev/null || true
 wait "$http_pid" 2>/dev/null || true
 wait "$echo_pid" 2>/dev/null || true
 wait "$rx_pid" 2>/dev/null || true
