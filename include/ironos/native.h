@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <ironos/syscall.h>
+#include <ironos/signal.h>
 
 /* IronOS native layer: the only user-mode code allowed to issue system calls. */
 
@@ -82,6 +83,12 @@ long ironos_dup(long oldfd);
 long ironos_fstat(long handle, struct ironos_stat *out);
 
 long ironos_sigprocmask(int how, const uint32_t *set, uint32_t *oldset);
+
+long ironos_sigaltstack(const struct ironos_stack *ss,
+			struct ironos_stack *old);
+
+long ironos_rt_sigaction(int signal, void (*handler)(int, void *, void *),
+			 void (*restorer)(void), uint32_t flags);
 
 void *ironos_mmap(void *addr, size_t length, int prot, int flags);
 

@@ -41,7 +41,10 @@ int task_rt_sigaction(struct task *t, u32 sig, u64 handler, u64 restorer,
 	t->sig->handler[sig] = handler;
 	t->sig->restorer[sig] = restorer;
 	t->sig->flags[sig] = handler ?
-		(IRONOS_SA_FRAME | (flags & IRONOS_SA_SIGINFO)) : 0;
+		(IRONOS_SA_FRAME | (flags & (IRONOS_SA_SIGINFO |
+					     IRONOS_SA_ONSTACK |
+					     IRONOS_SA_RESTART |
+					     IRONOS_SA_NODEFER))) : 0;
 	if (!handler)
 		t->sig_pending &= ~(1u << sig);
 	return 0;
@@ -134,6 +137,10 @@ int task_sigreturn(struct task *t, struct pt_regs *regs)
 			write_cr3(cr3);
 		restore_ucontext(regs, &uc);
 		t->sig_blocked = (u32)uc.uc_sigmask[0] & 0xfffffffdU;
+		if (t->sig_on_alt[depth]) {
+			t->sig_on_alt[depth] = 0;
+			t->sig_alt_flags &= ~IRONOS_SS_ONSTACK;
+		}
 		return 0;
 	}
 	memcpy(saved, t->sig_frame[depth], sizeof(saved));
@@ -183,12 +190,23 @@ static int deliver_frame_signal(struct task *t, struct pt_regs *regs,
 	u32 cr3;
 	u32 fcode = t->sig_fault_code;
 	u64 faddr = t->sig_fault_addr;
+	u64 stack_rsp = regs->rsp;
+	u64 stack_base = USER_STACK_BASE;
+	u64 stack_top = USER_STACK_TOP;
+	int on_alt = 0;
 
-	frame_base = (regs->rsp - sizeof(frame)) & ~15ULL;
+	if ((flags & IRONOS_SA_ONSTACK) && t->sig_alt_sp &&
+	    !(t->sig_alt_flags & IRONOS_SS_ONSTACK)) {
+		stack_base = t->sig_alt_sp;
+		stack_top = t->sig_alt_sp + t->sig_alt_size;
+		stack_rsp = stack_top;
+		on_alt = 1;
+	}
+	frame_base = (stack_rsp - sizeof(frame)) & ~15ULL;
 	sp_entry = frame_base - 8;
 	frame_end = frame_base + sizeof(frame);
-	if (frame_base < USER_STACK_BASE || sp_entry < USER_STACK_BASE ||
-	    frame_end > USER_STACK_TOP)
+	if (frame_base < stack_base || sp_entry < stack_base ||
+	    frame_end > stack_top)
 		return -1;
 	for (page = sp_entry & PAGE_MASK; page < frame_end; page += PAGE_SIZE) {
 		if (!rust_vmm_translate(t->cr3, page))
@@ -198,6 +216,11 @@ static int deliver_frame_signal(struct task *t, struct pt_regs *regs,
 	memset(&frame, 0, sizeof(frame));
 	fill_ucontext(&frame.uc, regs, fcode ? faddr : 0);
 	frame.uc.uc_sigmask[0] = t->sig_blocked;
+	if (on_alt) {
+		frame.uc.uc_stack.ss_sp = (void *)(uintptr_t)t->sig_alt_sp;
+		frame.uc.uc_stack.ss_size = t->sig_alt_size;
+		frame.uc.uc_stack.ss_flags = 0;
+	}
 	frame.info.si_signo = (int32_t)sig;
 	frame.info.si_errno = 0;
 	if (fcode) {
@@ -218,6 +241,9 @@ static int deliver_frame_signal(struct task *t, struct pt_regs *regs,
 		write_cr3(cr3);
 
 	t->sig_user_frame[t->sig_depth] = 1;
+	t->sig_on_alt[t->sig_depth] = (u8)on_alt;
+	if (on_alt)
+		t->sig_alt_flags |= IRONOS_SS_ONSTACK;
 	t->sig_depth++;
 	t->sig_pending &= ~(1u << sig);
 	t->sig_blocked |= 1u << sig;

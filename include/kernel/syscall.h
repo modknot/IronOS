@@ -111,6 +111,7 @@
 #define SYS_DUP 93
 #define SYS_FSTAT 94
 #define SYS_SIGPROCMASK 95
+#define SYS_SIGALTSTACK 96
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

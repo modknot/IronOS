@@ -237,6 +237,20 @@ long ironos_sigprocmask(int how, const uint32_t *set, uint32_t *oldset)
 			       (uintptr_t)set, (uintptr_t)oldset);
 }
 
+long ironos_sigaltstack(const struct ironos_stack *ss,
+			struct ironos_stack *old)
+{
+	return ironos_syscall2(IRONOS_SYS_SIGALTSTACK, (uintptr_t)ss,
+			       (uintptr_t)old);
+}
+
+long ironos_rt_sigaction(int signal, void (*handler)(int, void *, void *),
+			 void (*restorer)(void), uint32_t flags)
+{
+	return ironos_syscall4(IRONOS_SYS_RT_SIGACTION, (uintptr_t)signal,
+			       (uintptr_t)handler, (uintptr_t)restorer, flags);
+}
+
 void *ironos_mmap(void *addr, size_t length, int prot, int flags)
 {
 	long result = ironos_syscall4(IRONOS_SYS_MMAP, (uintptr_t)addr, length,
@@ -339,9 +353,8 @@ long ironos_sigaction_info(int signal,
 				   void (*handler)(int, void *, void *),
 				   void (*restorer)(void))
 {
-	return ironos_syscall4(IRONOS_SYS_RT_SIGACTION, (uintptr_t)signal,
-			       (uintptr_t)handler, (uintptr_t)restorer,
-			       IRONOS_SA_SIGINFO);
+	return ironos_rt_sigaction(signal, handler, restorer,
+				   IRONOS_SA_SIGINFO);
 }
 
 __attribute__((naked, noreturn)) void

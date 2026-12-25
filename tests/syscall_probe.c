@@ -90,6 +90,24 @@ static void on_sig(int sig)
 	sig_seen = 1;
 }
 
+static char *alt_mem;
+static volatile int alt_seen;
+static volatile int alt_onstack;
+
+static void on_alt_sig(int sig, void *info, void *uc)
+{
+	char local;
+	struct ironos_stack cur;
+
+	(void)info;
+	(void)uc;
+	alt_seen = sig == 10 && &local >= alt_mem &&
+		   &local < alt_mem + 16384;
+	if (ironos_sigaltstack(0, &cur) == 0 &&
+	    (cur.ss_flags & IRONOS_SS_ONSTACK))
+		alt_onstack = 1;
+}
+
 static void on_segv_quit(int sig)
 {
 	(void)sig;
@@ -268,6 +286,43 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		if (page[0] == 'z')
 			ironos_exit_code(3);
 		ironos_exit_code(4);
+	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "sigalt")) {
+		struct ironos_stack ss;
+		struct ironos_stack old;
+
+		alt_mem = ironos_mmap(0, 16384, IRONOS_PROT_READ |
+				      IRONOS_PROT_WRITE,
+				      IRONOS_MAP_ANONYMOUS |
+				      IRONOS_MAP_PRIVATE);
+		if (!alt_mem)
+			ironos_exit_code(4);
+		ss.ss_sp = alt_mem;
+		ss.ss_flags = 0;
+		ss.ss_size = 16384;
+		if (ironos_sigaltstack(&ss, &old) != 0 ||
+		    old.ss_flags != IRONOS_SS_DISABLE)
+			ironos_exit_code(5);
+		if (ironos_rt_sigaction(10, on_alt_sig,
+					ironos_sigreturn_restorer,
+					IRONOS_SA_SIGINFO |
+					IRONOS_SA_ONSTACK) != 0)
+			ironos_exit_code(6);
+		if (ironos_kill(ironos_getpid(), 10) != 0)
+			ironos_exit_code(7);
+		if (!alt_seen || !alt_onstack)
+			ironos_exit_code(8);
+		if (ironos_sigaltstack(0, &old) != 0 ||
+		    old.ss_sp != alt_mem || old.ss_size != 16384 ||
+		    (old.ss_flags & IRONOS_SS_ONSTACK))
+			ironos_exit_code(9);
+		ss.ss_flags = IRONOS_SS_DISABLE;
+		if (ironos_sigaltstack(&ss, &old) != 0)
+			ironos_exit_code(10);
+		if (ironos_sigaltstack(0, &old) != 0 ||
+		    !(old.ss_flags & IRONOS_SS_DISABLE))
+			ironos_exit_code(11);
+		ironos_exit_code(0);
 	}
 	if (start->argc > 1 && texts_equal(start->argv[1], "sigblock")) {
 		uint32_t block = 1u << 10;
@@ -882,6 +937,21 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		REQUIRE(ironos_wait(mp, &mcode) == mp, 211);
 		REQUIRE(mcode == 0, 212);
 		put_text("sysprobe: sigprocmask defer/unblock ok\n");
+	}
+
+	{
+		char *alt_argv[3];
+		unsigned int acode = 0;
+		long ap;
+
+		alt_argv[0] = start->execfn;
+		alt_argv[1] = "sigalt";
+		alt_argv[2] = 0;
+		ap = ironos_spawn(start->execfn, alt_argv);
+		REQUIRE(ap > 0, 213);
+		REQUIRE(ironos_wait(ap, &acode) == ap, 214);
+		REQUIRE(acode == 0, 215);
+		put_text("sysprobe: sigaltstack SA_ONSTACK ok\n");
 	}
 
 	put_text("sysprobe: PASS\n");

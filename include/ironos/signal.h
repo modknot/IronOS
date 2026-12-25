@@ -6,6 +6,12 @@
 
 #define IRONOS_SIG_MAX 31
 #define IRONOS_SA_SIGINFO 4
+#define IRONOS_SA_ONSTACK 0x08000000
+#define IRONOS_SA_RESTART 0x10000000
+#define IRONOS_SA_NODEFER 0x40000000
+
+#define IRONOS_SS_ONSTACK 1
+#define IRONOS_SS_DISABLE 2
 /* Internal: use the user-stack sigframe/restorer ABI. */
 #define IRONOS_SA_FRAME 0x100
 

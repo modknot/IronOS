@@ -1009,7 +1009,8 @@ static long sys_sigaction(struct task *task, u64 sig, u64 handler,
 static long sys_rt_sigaction(struct task *task, u64 sig, u64 handler,
 			     u64 restorer, u64 flags)
 {
-	if (flags & ~(u64)IRONOS_SA_SIGINFO)
+	if (flags & ~(u64)(IRONOS_SA_SIGINFO | IRONOS_SA_ONSTACK |
+			   IRONOS_SA_RESTART | IRONOS_SA_NODEFER))
 		return -EINVAL;
 	return task_rt_sigaction(task, (u32)sig, handler, restorer,
 				 (u32)flags);
@@ -1047,6 +1048,58 @@ static long sys_sigprocmask(struct task *task, u64 how, u64 set_addr,
 	else
 		next = mask;
 	task->sig_blocked = next;
+	return 0;
+}
+
+static long sys_sigaltstack(struct task *task, u64 ss_addr, u64 old_addr)
+{
+	struct ironos_stack ss;
+	struct ironos_stack old;
+	u64 cr3 = read_cr3();
+	u64 sp;
+	u64 size;
+	u64 page;
+
+	memset(&old, 0, sizeof(old));
+	if (!task->sig_alt_sp) {
+		old.ss_flags = IRONOS_SS_DISABLE;
+	} else {
+		old.ss_sp = (void *)(uintptr_t)task->sig_alt_sp;
+		old.ss_size = task->sig_alt_size;
+		old.ss_flags = task->sig_alt_flags & IRONOS_SS_ONSTACK;
+	}
+	if (old_addr) {
+		if (!user_range_writable(cr3, old_addr, sizeof(old)))
+			return -EFAULT;
+		memcpy((void *)(uintptr_t)old_addr, &old, sizeof(old));
+	}
+	if (!ss_addr)
+		return 0;
+	if (task->sig_alt_flags & IRONOS_SS_ONSTACK)
+		return -EPERM;
+	if (!user_range_mapped(cr3, ss_addr, sizeof(ss)))
+		return -EFAULT;
+	memcpy(&ss, (const void *)(uintptr_t)ss_addr, sizeof(ss));
+	if (ss.ss_flags == IRONOS_SS_DISABLE) {
+		task->sig_alt_sp = 0;
+		task->sig_alt_size = 0;
+		task->sig_alt_flags = IRONOS_SS_DISABLE;
+		return 0;
+	}
+	if (ss.ss_flags != 0 || !ss.ss_sp || ss.ss_size < 2048)
+		return -EINVAL;
+	sp = (u64)(uintptr_t)ss.ss_sp;
+	size = ss.ss_size;
+	if (sp < USER_CODE_BASE || sp + size < sp ||
+	    sp + size > USER_REGION_END)
+		return -ENOMEM;
+	for (page = sp & ~0xfffULL; page < sp + size; page += 4096) {
+		if (!user_range_mapped(cr3, page, 1))
+			return -ENOMEM;
+	}
+	task->sig_alt_sp = sp;
+	task->sig_alt_size = size;
+	task->sig_alt_flags = 0;
 	return 0;
 }
 
@@ -2536,6 +2589,10 @@ static void do_syscall_inner(struct pt_regs *regs)
 	case SYS_SIGPROCMASK:
 		regs->rax = (u64)sys_sigprocmask(task, regs->rdi, regs->rsi,
 						  regs->rdx);
+		return;
+
+	case SYS_SIGALTSTACK:
+		regs->rax = (u64)sys_sigaltstack(task, regs->rdi, regs->rsi);
 		return;
 
 	case SYS_TTY_SET_FG:
