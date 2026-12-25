@@ -66,11 +66,15 @@ static void thread_worker(void *arg)
 	ironos_exit();
 }
 
+static volatile int group_tid_ok;
+
 static void group_thread(void *arg)
 {
 	const char *path = arg;
 	long handle;
 
+	if (ironos_gettid() != ironos_getpid())
+		group_tid_ok = 1;
 	ironos_sleep(150);
 	handle = ironos_file_open(path, IRONOS_OPEN_WRITE |
 				  IRONOS_OPEN_CREATE | IRONOS_OPEN_TRUNC);
@@ -166,14 +170,20 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 					  IRONOS_MAP_ANONYMOUS |
 					  IRONOS_MAP_PRIVATE);
 		void *top;
+		int i;
 
 		if (!stack)
 			ironos_exit_code(1);
+		group_tid_ok = 0;
 		top = (void *)((((uintptr_t)stack + 65536) & ~15UL) - 8);
 		if (ironos_thread_create(group_thread, top,
 					 (void *)(PROBE_DIR "/group-marker"),
 					 0) <= 0)
 			ironos_exit_code(2);
+		for (i = 0; i < 50 && !group_tid_ok; i++)
+			ironos_sleep(1);
+		if (!group_tid_ok)
+			ironos_exit_group(6);
 		ironos_exit_group(5);
 	}
 	if (start->argc > 1 && texts_equal(start->argv[1], "sigsleep")) {

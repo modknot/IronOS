@@ -55,6 +55,12 @@ enum task_state {
 	TASK_DEAD,
 };
 
+struct task_signal {
+	u32 refs;
+	u64 handler[TASK_SIG_MAX + 1];
+	u64 restorer[TASK_SIG_MAX + 1];
+};
+
 struct task {
 	u32 pid;
 	u32 tgid;		/* thread-group id, shared by threads */
@@ -92,8 +98,7 @@ struct task {
 	struct task_stdio stdio;
 	char cwd[PATH_MAX];
 	struct task_files *file_table;
-	u64 sig_handler[TASK_SIG_MAX + 1];
-	u64 sig_restorer[TASK_SIG_MAX + 1];
+	struct task_signal *sig;
 	u64 sig_frame[TASK_SIG_DEPTH][TASK_SIG_FRAME_WORDS];
 	u32 sig_pending;
 	u32 sig_depth;
@@ -130,6 +135,7 @@ void task_exit_group(u32 code) __attribute__((noreturn));
 long task_wait_child(u32 pid, u32 *code);
 long task_try_wait_child(u32 pid, u32 *code);
 int task_signal(u32 pid, u32 sig);
+int task_signal_tgid(u32 tgid, u32 sig);
 int task_sigaction(struct task *t, u32 sig, u64 handler, u64 restorer);
 int task_sigreturn(struct task *t, struct pt_regs *regs);
 void task_deliver_signal(struct pt_regs *regs);

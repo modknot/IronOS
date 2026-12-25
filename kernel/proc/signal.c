@@ -9,19 +9,19 @@
 
 int task_has_signal_handler(struct task *t, u32 sig)
 {
-	if (!t || !sig || sig > TASK_SIG_MAX || sig == 9)
+	if (!t || !t->sig || !sig || sig > TASK_SIG_MAX || sig == 9)
 		return 0;
-	return t->sig_handler[sig] != 0;
+	return t->sig->handler[sig] != 0;
 }
 
 int task_sigaction(struct task *t, u32 sig, u64 handler, u64 restorer)
 {
-	if (!t || !sig || sig > TASK_SIG_MAX)
+	if (!t || !t->sig || !sig || sig > TASK_SIG_MAX)
 		return -EINVAL;
 	if (sig == 9 || (handler && !restorer))
 		return -EINVAL;
-	t->sig_handler[sig] = handler;
-	t->sig_restorer[sig] = restorer;
+	t->sig->handler[sig] = handler;
+	t->sig->restorer[sig] = restorer;
 	if (!handler)
 		t->sig_pending &= ~(1u << sig);
 	return 0;
@@ -48,7 +48,7 @@ void task_deliver_signal(struct pt_regs *regs)
 	u64 newrsp;
 	u64 restorer;
 
-	if (!t || !regs || !(t->flags & TASK_FLAG_USER))
+	if (!t || !regs || !(t->flags & TASK_FLAG_USER) || !t->sig)
 		return;
 	if ((regs->cs & 3) != 3 || !t->sig_pending)
 		return;
@@ -59,11 +59,11 @@ void task_deliver_signal(struct pt_regs *regs)
 	for (sig = 1; sig <= TASK_SIG_MAX; sig++) {
 		if (!(pending & (1u << sig)))
 			continue;
-		if (!t->sig_handler[sig]) {
+		if (!t->sig->handler[sig]) {
 			t->sig_pending &= ~(1u << sig);
 			continue;
 		}
-		restorer = t->sig_restorer[sig];
+		restorer = t->sig->restorer[sig];
 		newrsp = regs->rsp - 8;
 		if (!restorer || newrsp < USER_STACK_BASE ||
 		    newrsp + 8 > USER_STACK_TOP)
@@ -82,7 +82,7 @@ void task_deliver_signal(struct pt_regs *regs)
 
 		regs->rsp = newrsp;
 		regs->rdi = sig;
-		regs->rip = t->sig_handler[sig];
+		regs->rip = t->sig->handler[sig];
 		return;
 	}
 }

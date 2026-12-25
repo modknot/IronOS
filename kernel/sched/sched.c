@@ -78,6 +78,7 @@ static u64 rdmsr_cpu(u32 msr)
 }
 
 static struct task main_task;
+static struct task_signal main_signal;
 static struct task_fpu default_fpu;
 
 static struct task *all_head;
@@ -281,6 +282,7 @@ static struct task *task_alloc(const char *name)
 {
 	struct task *t;
 	struct task_files *file_table;
+	struct task_signal *sig;
 	char *io_buf;
 	u64 stack;
 	u64 *sp;
@@ -288,9 +290,12 @@ static struct task *task_alloc(const char *name)
 
 	t = kzalloc(sizeof(*t));
 	file_table = kzalloc(sizeof(*file_table));
+	sig = kzalloc(sizeof(*sig));
 	io_buf = kmalloc(TASK_IO_MAX);
 	stack = alloc_pages(STACK_PAGES);
-	if (!t || !io_buf || !stack || !file_table) {
+	if (!t || !io_buf || !stack || !file_table || !sig) {
+		if (sig)
+			kfree(sig);
 		if (file_table)
 			kfree(file_table);
 		if (stack)
@@ -303,11 +308,13 @@ static struct task *task_alloc(const char *name)
 		return 0;
 	}
 	file_table->refs = 1;
+	sig->refs = 1;
 
 	flags = irq_save();
 	spin_lock(&sched_lock);
 	memset(t, 0, sizeof(*t));
 	t->file_table = file_table;
+	t->sig = sig;
 	memcpy(&t->fpu, &default_fpu, sizeof(t->fpu));
 	t->stack_slot = -1;
 	t->io_buf = io_buf;
@@ -395,6 +402,8 @@ static void task_reap(struct task *keep)
 				free_pages(t->stack_base, STACK_PAGES);
 			if (t->io_buf)
 				kfree(t->io_buf);
+			if (t->sig && --t->sig->refs == 0)
+				kfree(t->sig);
 			kfree(t);
 		} else {
 			prev = t;
@@ -416,6 +425,8 @@ void sched_init(void)
 
 	main_task.pid = 0;
 	main_task.tgid = 0;
+	main_signal.refs = 1;
+	main_task.sig = &main_signal;
 	main_task.parent_pid = TASK_PARENT_NONE;
 	main_task.cwd[0] = '/';
 	main_task.cwd[1] = '\0';
@@ -563,6 +574,11 @@ struct task *task_create_thread(u64 entry, u64 stack, u64 arg, u64 fs_base,
 	kfree(t->file_table);
 	t->file_table = cur->file_table;
 	t->file_table->refs++;
+	if (cur->sig) {
+		kfree(t->sig);
+		t->sig = cur->sig;
+		t->sig->refs++;
+	}
 	t->flags = TASK_FLAG_USER | TASK_FLAG_THREAD;
 	t->tgid = cur->tgid;
 	t->parent_pid = TASK_PARENT_NONE;
@@ -971,6 +987,52 @@ long task_try_wait_child(u32 pid, u32 *code)
 	spin_unlock(&sched_lock);
 	irq_restore(flags);
 	return found ? 0 : -10;
+}
+
+int task_signal_tgid(u32 tgid, u32 sig)
+{
+	unsigned long flags = irq_save();
+	struct task *t;
+	struct task *target = 0;
+	int ret = -3;	/* ESRCH */
+
+	if (!sig)
+		sig = 0;
+	spin_lock(&sched_lock);
+	for (t = all_head; t; t = t->all_next) {
+		if (t->tgid != tgid)
+			continue;
+		if (sig == 0) {
+			ret = t->state == TASK_DEAD ? -3 : 0;
+			if (ret == 0)
+				break;
+			continue;
+		}
+		if (t->state == TASK_DEAD)
+			continue;
+		ret = 0;
+		if (sig != 9 && task_has_signal_handler(t, sig)) {
+			if (!target)
+				target = t;
+			continue;
+		}
+		t->flags |= TASK_FLAG_SIGNALED;
+		t->exit_code = 128 + sig;
+		if (t->state == TASK_SLEEPING)
+			task_wake(t);
+		if (t == current)
+			need_resched = 1;
+	}
+	if (target && sig != 9) {
+		target->sig_pending |= 1u << sig;
+		if (target->state == TASK_SLEEPING)
+			task_wake(target);
+		if (target == current)
+			need_resched = 1;
+	}
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
+	return ret;
 }
 
 int task_signal(u32 pid, u32 sig)

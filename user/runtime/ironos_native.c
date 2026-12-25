@@ -342,6 +342,17 @@ __attribute__((noreturn)) void ironos_exit_group(int code)
 		__asm__ volatile("hlt");
 }
 
+int ironos_gettid(void)
+{
+	return (int)ironos_syscall2(IRONOS_SYS_GETTID, 0, 0);
+}
+
+long ironos_tkill(int tid, int sig)
+{
+	return ironos_syscall2(IRONOS_SYS_TKILL, (uintptr_t)tid,
+				       (uintptr_t)sig);
+}
+
 long ironos_tty_set_fg(uint32_t pid)
 {
 	return ironos_syscall2(IRONOS_SYS_TTY_SET_FG, pid, 0);

@@ -922,11 +922,29 @@ static long sys_kill(struct task *task, u64 pid, u64 sig)
 	if (sig > 31)
 		return -EINVAL;
 	for (t = task_first(); t; t = task_next(t)) {
-		if (t->pid != pid)
+		if (t->tgid != pid)
 			continue;
 		if (task->cred.uid != 0 && task->cred.uid != t->cred.uid)
 			return -EPERM;
-		ret = task_signal((u32)pid, (u32)sig);
+		ret = task_signal_tgid((u32)pid, (u32)sig);
+		break;
+	}
+	return ret;
+}
+
+static long sys_tkill(struct task *task, u64 tid, u64 sig)
+{
+	struct task *t;
+	int ret = -ESRCH;
+
+	if (sig > 31)
+		return -EINVAL;
+	for (t = task_first(); t; t = task_next(t)) {
+		if (t->pid != tid)
+			continue;
+		if (task->cred.uid != 0 && task->cred.uid != t->cred.uid)
+			return -EPERM;
+		ret = task_signal((u32)tid, (u32)sig);
 		break;
 	}
 	return ret;
@@ -2246,6 +2264,10 @@ static void do_syscall_inner(struct pt_regs *regs)
 		regs->rax = task->tgid;
 		return;
 
+	case SYS_GETTID:
+		regs->rax = task->pid;
+		return;
+
 	case SYS_SLEEP:
 		task_sleep_ms((u32)regs->rdi);
 		regs->rax = 0;
@@ -2366,6 +2388,10 @@ static void do_syscall_inner(struct pt_regs *regs)
 
 	case SYS_KILL:
 		regs->rax = (u64)sys_kill(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_TKILL:
+		regs->rax = (u64)sys_tkill(task, regs->rdi, regs->rsi);
 		return;
 
 	case SYS_CONSOLE_READ:

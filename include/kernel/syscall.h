@@ -105,6 +105,8 @@
 #define SYS_GET_FS_BASE 87
 #define SYS_THREAD_CREATE 88
 #define SYS_EXIT_GROUP 89
+#define SYS_GETTID 90
+#define SYS_TKILL 91
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 
