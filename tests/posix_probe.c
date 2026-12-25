@@ -540,6 +540,70 @@ static void on_sig2(int sig)
 		sig2_hits++;
 }
 
+static void test_float_printf(void)
+{
+	char buf[128];
+
+	CHECK(snprintf(buf, sizeof(buf), "%.2f", 3.14159) == 4 &&
+	      strcmp(buf, "3.14") == 0, 170, "printf f basic");
+	CHECK(snprintf(buf, sizeof(buf), "%.0f", 2.5) == 1 &&
+	      strcmp(buf, "2") == 0, 171, "printf f tie even down");
+	CHECK(snprintf(buf, sizeof(buf), "%.0f", 3.5) == 1 &&
+	      strcmp(buf, "4") == 0, 172, "printf f tie even up");
+	CHECK(snprintf(buf, sizeof(buf), "%.2f", 0.125) == 4 &&
+	      strcmp(buf, "0.12") == 0, 173, "printf f tie .125");
+	CHECK(snprintf(buf, sizeof(buf), "%.2f", 0.375) == 4 &&
+	      strcmp(buf, "0.38") == 0, 174, "printf f tie .375");
+	CHECK(snprintf(buf, sizeof(buf), "%.2f", -0.004) == 5 &&
+	      strcmp(buf, "-0.00") == 0, 175, "printf f neg zero");
+	CHECK(snprintf(buf, sizeof(buf), "%e", 12345.678) == 12 &&
+	      strcmp(buf, "1.234568e+04") == 0, 176, "printf e basic");
+	CHECK(snprintf(buf, sizeof(buf), "%.2e", 0.001234) == 8 &&
+	      strcmp(buf, "1.23e-03") == 0, 177, "printf e small");
+	CHECK(snprintf(buf, sizeof(buf), "%E", 12345.678) == 12 &&
+	      strcmp(buf, "1.234568E+04") == 0, 178, "printf E upper");
+	CHECK(snprintf(buf, sizeof(buf), "%g", 123.0) == 3 &&
+	      strcmp(buf, "123") == 0, 179, "printf g integer");
+	CHECK(snprintf(buf, sizeof(buf), "%.3g", 999.9) == 5 &&
+	      strcmp(buf, "1e+03") == 0, 180, "printf g carry exp");
+	CHECK(snprintf(buf, sizeof(buf), "%g", 0.0001) == 6 &&
+	      strcmp(buf, "0.0001") == 0, 181, "printf g fixed small");
+	CHECK(snprintf(buf, sizeof(buf), "%g", 0.00001) == 5 &&
+	      strcmp(buf, "1e-05") == 0, 182, "printf g scientific small");
+	CHECK(snprintf(buf, sizeof(buf), "%.4g", 123.456) == 5 &&
+	      strcmp(buf, "123.5") == 0, 183, "printf g round");
+	CHECK(snprintf(buf, sizeof(buf), "%g", 1.0) == 1 &&
+	      strcmp(buf, "1") == 0, 184, "printf g one");
+	CHECK(snprintf(buf, sizeof(buf), "%8.2f", 3.5) == 8 &&
+	      strcmp(buf, "    3.50") == 0, 185, "printf f width");
+	CHECK(snprintf(buf, sizeof(buf), "%-8.2f", 3.5) == 8 &&
+	      strcmp(buf, "3.50    ") == 0, 186, "printf f left");
+	CHECK(snprintf(buf, sizeof(buf), "%08.2f", -3.5) == 8 &&
+	      strcmp(buf, "-0003.50") == 0, 187, "printf f zero pad");
+	CHECK(snprintf(buf, sizeof(buf), "%f", __builtin_inf()) == 3 &&
+	      strcmp(buf, "inf") == 0, 188, "printf inf");
+	CHECK(snprintf(buf, sizeof(buf), "%+F", __builtin_inf()) == 4 &&
+	      strcmp(buf, "+INF") == 0, 189, "printf plus INF");
+	CHECK(snprintf(buf, sizeof(buf), "%f", __builtin_nan("")) == 3 &&
+	      strcmp(buf, "nan") == 0, 190, "printf nan");
+	CHECK(snprintf(buf, sizeof(buf), "%a", 1.5) == 8 &&
+	      strcmp(buf, "0x1.8p+0") == 0, 191, "printf a");
+	CHECK(snprintf(buf, sizeof(buf), "%a", 0.5) == 6 &&
+	      strcmp(buf, "0x1p-1") == 0, 192, "printf a frac exp");
+	CHECK(snprintf(buf, sizeof(buf), "%.1Lf", (long double)2.5) == 3 &&
+	      strcmp(buf, "2.5") == 0, 193, "printf long double");
+	CHECK(snprintf(buf, sizeof(buf), "%#.0f", 3.0) == 2 &&
+	      strcmp(buf, "3.") == 0, 194, "printf alt f");
+	CHECK(snprintf(buf, sizeof(buf), "%#.4g", 12.0) == 5 &&
+	      strcmp(buf, "12.00") == 0, 195, "printf alt g");
+	CHECK(snprintf(buf, sizeof(buf), "%.2f", 9.999) == 5 &&
+	      strcmp(buf, "10.00") == 0, 196, "printf f carry");
+	CHECK(snprintf(buf, sizeof(buf), "%.2f", 1e20) == 24 &&
+	      strcmp(buf, "100000000000000000000.00") == 0, 197,
+	      "printf f huge");
+	printf("posix_probe: float printf ok\n");
+}
+
 static void test_signals(void)
 {
 	sigset_t set, old;
@@ -603,6 +667,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_threads();
 	test_stdlib_ext();
 	test_printf_stdio();
+	test_float_printf();
 	test_signals();
 	test_wait();
 	put_text("posix_probe: PASS\n");

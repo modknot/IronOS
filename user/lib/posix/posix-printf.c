@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "posix-internal.h"
+#include "posix-printf-internal.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,14 +8,7 @@
 #include <stddef.h>
 #include <unistd.h>
 
-struct out {
-	char *buf;
-	size_t cap;
-	size_t len;
-	int fd;
-};
-
-static void out_c(struct out *o, char c)
+void printf_out_c(struct printf_out *o, char c)
 {
 	if (o->buf && o->len + 1 < o->cap)
 		o->buf[o->len] = c;
@@ -23,10 +17,10 @@ static void out_c(struct out *o, char c)
 	o->len++;
 }
 
-static void out_repeat(struct out *o, char c, int count)
+void printf_out_repeat(struct printf_out *o, char c, int count)
 {
 	while (count-- > 0)
-		out_c(o, c);
+		printf_out_c(o, c);
 }
 
 enum len_mod {
@@ -38,6 +32,7 @@ enum len_mod {
 	LEN_SIZE,
 	LEN_PTRDIFF,
 	LEN_INTMAX,
+	LEN_LDBL,
 };
 
 static long long get_signed(va_list ap, enum len_mod len)
@@ -68,7 +63,7 @@ static unsigned long long get_unsigned(va_list ap, enum len_mod len)
 	}
 }
 
-static void emit_number(struct out *o, int left, int zero, int alt,
+static void emit_number(struct printf_out *o, int left, int zero, int alt,
 			int width, int prec, int has_prec, int base,
 			int upper, char sign, unsigned long long value)
 {
@@ -119,19 +114,19 @@ static void emit_number(struct out *o, int left, int zero, int alt,
 	}
 	total = plen + zeros + dlen;
 	if (!left)
-		out_repeat(o, ' ', width - total);
+		printf_out_repeat(o, ' ', width - total);
 	for (i = 0; i < plen; i++)
-		out_c(o, prefix[i]);
-	out_repeat(o, '0', zeros);
+		printf_out_c(o, prefix[i]);
+	printf_out_repeat(o, '0', zeros);
 	for (i = dlen - 1; i >= 0; i--)
-		out_c(o, digits[i]);
+		printf_out_c(o, digits[i]);
 	if (left)
-		out_repeat(o, ' ', width - total);
+		printf_out_repeat(o, ' ', width - total);
 }
 
 int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
 {
-	struct out o;
+	struct printf_out o;
 	const char *p = fmt;
 
 	o.buf = size ? buf : 0;
@@ -150,7 +145,7 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
 		char conv;
 
 		if (*p != '%') {
-			out_c(&o, *p++);
+			printf_out_c(&o, *p++);
 			continue;
 		}
 		p++;
@@ -214,6 +209,9 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
 		} else if (*p == 'j') {
 			len = LEN_INTMAX;
 			p++;
+		} else if (*p == 'L') {
+			len = LEN_LDBL;
+			p++;
 		}
 		conv = *p ? *p++ : '\0';
 		switch (conv) {
@@ -255,14 +253,32 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
 				    has_prec, 16, 0, 0, v);
 			break;
 		}
+		case 'f':
+		case 'F':
+		case 'e':
+		case 'E':
+		case 'g':
+		case 'G':
+		case 'a':
+		case 'A': {
+			double dv;
+
+			if (len == LEN_LDBL)
+				dv = (double)va_arg(ap, long double);
+			else
+				dv = va_arg(ap, double);
+			printf_emit_float(&o, dv, conv, left, plus, space, zero,
+					  alt, width, prec, has_prec);
+			break;
+		}
 		case 'c': {
 			int c = va_arg(ap, int);
 
 			if (!left)
-				out_repeat(&o, ' ', width - 1);
-			out_c(&o, (char)c);
+				printf_out_repeat(&o, ' ', width - 1);
+			printf_out_c(&o, (char)c);
 			if (left)
-				out_repeat(&o, ' ', width - 1);
+				printf_out_repeat(&o, ' ', width - 1);
 			break;
 		}
 		case 's': {
@@ -277,11 +293,11 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
 				n = prec;
 			outn = n;
 			if (!left)
-				out_repeat(&o, ' ', width - outn);
+				printf_out_repeat(&o, ' ', width - outn);
 			while (n--)
-				out_c(&o, *s++);
+				printf_out_c(&o, *s++);
 			if (left)
-				out_repeat(&o, ' ', width - outn);
+				printf_out_repeat(&o, ' ', width - outn);
 			break;
 		}
 		case 'n': {
@@ -292,12 +308,12 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap)
 			break;
 		}
 		case '%':
-			out_c(&o, '%');
+			printf_out_c(&o, '%');
 			break;
 		default:
-			out_c(&o, '%');
+			printf_out_c(&o, '%');
 			if (conv)
-				out_c(&o, conv);
+				printf_out_c(&o, conv);
 			break;
 		}
 	}
