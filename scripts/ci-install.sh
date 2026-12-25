@@ -252,7 +252,7 @@ while True:
     os.write(fd, chunk)
 PY
 rx_pid=$!
-trap 'kill "$rx_pid" "$echo_pid" "$http_pid" "$pid" 2>/dev/null || true' EXIT
+trap 'kill "$rx_pid" "$udp_pid" "$echo_pid" "$http_pid" "$pid" 2>/dev/null || true' EXIT
 
 buf=""
 pos=0
