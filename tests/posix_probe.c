@@ -27,6 +27,7 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <ucontext.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -914,6 +915,46 @@ int posix_host_symbol(void)
 	return 1234;
 }
 
+static ucontext_t uc_main;
+static ucontext_t uc_child;
+static volatile int uc_arg_value;
+
+static void uc_child_entry(int a, int b)
+{
+	uc_arg_value = a * 100 + b;
+}
+
+static void test_ucontext(void)
+{
+	char *stack;
+	volatile int resumed = 0;
+
+	CHECK(sizeof(ucontext_t) == sizeof(struct ironos_ucontext), 468,
+	      "ucontext size");
+	CHECK(__builtin_offsetof(ucontext_t, uc_sigmask) ==
+	      __builtin_offsetof(struct ironos_ucontext, uc_sigmask), 469,
+	      "ucontext sigmask offset");
+	stack = mmap(0, 65536, PROT_READ | PROT_WRITE,
+		     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	CHECK(stack != MAP_FAILED, 470, "ucontext stack mmap");
+	memset(&uc_child, 0, sizeof(uc_child));
+	memset(&uc_main, 0, sizeof(uc_main));
+	uc_child.uc_stack.ss_sp = stack;
+	uc_child.uc_stack.ss_size = 65536;
+	uc_child.uc_link = &uc_main;
+	uc_arg_value = 0;
+	makecontext(&uc_child, (void (*)(void))uc_child_entry, 2, 4, 2);
+	CHECK(uc_child.uc_mcontext.gregs[REG_RIP] ==
+	      (uint64_t)(uintptr_t)uc_child_entry, 471, "makecontext rip");
+	CHECK(swapcontext(&uc_main, &uc_child) == 0, 472, "swapcontext");
+	CHECK(uc_arg_value == 402, 473, "ucontext args");
+	CHECK(getcontext(&uc_main) == 0, 474, "getcontext");
+	resumed = 1;
+	CHECK(resumed == 1, 475, "getcontext return");
+	CHECK(munmap(stack, 65536) == 0, 476, "ucontext stack munmap");
+	printf("posix_probe: ucontext ok\n");
+}
+
 static void test_epoll_eventfd(void)
 {
 	int efd, epfd;
@@ -1229,6 +1270,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_float_printf();
 	test_misc_compat();
 	test_epoll_eventfd();
+	test_ucontext();
 	test_dlopen();
 	test_signals();
 	test_wait();
