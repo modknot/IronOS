@@ -4,6 +4,7 @@
 
 #include <arpa/inet.h>
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <langinfo.h>
@@ -885,6 +886,50 @@ static void test_float_printf(void)
 	printf("posix_probe: float printf ok\n");
 }
 
+int posix_host_symbol(void)
+{
+	return 1234;
+}
+
+static void test_dlopen(void)
+{
+	void *h;
+	int (*add)(int, int);
+	int (*dep)(int, int);
+	int (*host)(void);
+	int *val;
+	void *self;
+
+	h = dlopen("libdlprobe.mexi", RTLD_NOW);
+	if (!h) {
+		put_text("posix_probe: dlopen failed: ");
+		put_text(dlerror());
+		put_text("\n");
+		fail(400, "dlopen");
+	}
+	add = (int (*)(int, int))dlsym(h, "dlprobe_add");
+	CHECK(add && add(20, 22) == 42, 401, "dlsym add");
+	val = (int *)dlsym(h, "dlprobe_value");
+	CHECK(val && *val == 0x55, 402, "dl constructor");
+	dep = (int (*)(int, int))dlsym(h, "dlprobe_use_dep");
+	CHECK(dep && dep(6, 7) == 42, 403, "dl dependency");
+	host = (int (*)(void))dlsym(h, "dlprobe_call_host");
+	CHECK(host && host() == 1234, 404, "dl host symbol");
+	CHECK(dlsym(h, "dlprobe_missing") == 0 && dlerror() != 0, 405,
+	      "dlsym missing");
+	CHECK(dlopen("/iron/libs/libdlprobe.mexi", RTLD_NOW) == h, 406,
+	      "dlopen cached");
+	CHECK(dlclose(h) == 0 && dlclose(h) == 0, 407, "dlclose");
+	self = dlopen(0, RTLD_NOW);
+	CHECK(self != 0, 408, "dlopen self");
+	host = (int (*)(void))dlsym(self, "posix_host_symbol");
+	CHECK(host && host() == 1234, 409, "dlsym self");
+	CHECK(dlsym(RTLD_DEFAULT, "posix_host_symbol") ==
+	      (void *)posix_host_symbol, 410, "dlsym default");
+	CHECK(dlclose(self) == 0, 411, "dlclose self");
+	printf("posix_probe: dlopen ok\n");
+}
+
 static void test_signals(void)
 {
 	sigset_t set, old;
@@ -936,6 +981,7 @@ static void test_wait(void)
 
 __attribute__((noreturn)) void _start(struct ironos_start *start)
 {
+	ironos_program_base = start ? start->base : 0;
 	if (start->argc > 1 && strcmp(start->argv[1], "child") == 0)
 		ironos_exit_code(42);
 	if (mkdir(PROBE_DIR, 0755) != 0 && errno != EEXIST)
@@ -952,6 +998,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_stdlib_ext();
 	test_printf_stdio();
 	test_float_printf();
+	test_dlopen();
 	test_signals();
 	test_wait();
 	put_text("posix_probe: PASS\n");

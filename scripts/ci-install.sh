@@ -139,6 +139,22 @@ done
 zig ld.lld -shared --hash-style=sysv -e _start -o "$www/posixprobe.mexi" \
 	"$out/posix/"*.o
 psha=$(sha256sum "$www/posixprobe.mexi" | cut -d' ' -f1)
+
+# --- test shared objects for the userland dynamic loader ---
+mkdir -p "$out/dl"
+zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -fno-builtin \
+	-I"$root/include" -I"$root/include/posix" \
+	-c -o "$out/dl/dlprobe_dep.o" "$root/tests/dlprobe_dep.c"
+zig ld.lld -shared --hash-style=sysv -soname libdlprobe_dep.mexi \
+	-o "$www/libdlprobe_dep.mexi" "$out/dl/dlprobe_dep.o"
+dsha=$(sha256sum "$www/libdlprobe_dep.mexi" | cut -d' ' -f1)
+zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -fno-builtin \
+	-I"$root/include" -I"$root/include/posix" \
+	-c -o "$out/dl/dlprobe_lib.o" "$root/tests/dlprobe_lib.c"
+zig ld.lld -shared --hash-style=sysv -soname libdlprobe.mexi \
+	-L"$www" --no-as-needed -l:libdlprobe_dep.mexi \
+	-o "$www/libdlprobe.mexi" "$out/dl/dlprobe_lib.o"
+lsha=$(sha256sum "$www/libdlprobe.mexi" | cut -d' ' -f1)
 busybox httpd -f -p 8010 -h "$www" &
 http_pid=$!
 python3 - 8020 <<'PY' &
@@ -305,6 +321,10 @@ then
 fi
 expect 'sysprobe: netserver2 ok' 30
 echo "guest: ok TCP listen/accept echo"
+guest_cmd "pkg fetch http://10.0.2.2:8010/libdlprobe_dep.mexi $dsha" 'downloaded and SHA-256 verified' 90
+guest_cmd 'install /iron/work/libdlprobe_dep.mexi lib' 'installed libdlprobe_dep.mexi to /iron/libs/libdlprobe_dep.mexi' 40
+guest_cmd "pkg fetch http://10.0.2.2:8010/libdlprobe.mexi $lsha" 'downloaded and SHA-256 verified' 90
+guest_cmd 'install /iron/work/libdlprobe.mexi lib' 'installed libdlprobe.mexi to /iron/libs/libdlprobe.mexi' 40
 guest_cmd "pkg fetch http://10.0.2.2:8010/posixprobe.mexi $psha" 'downloaded and SHA-256 verified' 90
 guest_cmd 'chmod 0755 /iron/work/posixprobe.mexi' 'ironos:/ #' 20
 guest_cmd 'run /iron/work/posixprobe.mexi' 'posix_probe: PASS' 60

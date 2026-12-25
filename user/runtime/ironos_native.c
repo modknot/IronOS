@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <ironos/native.h>
+#include <ironos/start.h>
 #include <ironos/signal.h>
+
+uint64_t ironos_program_base;
 
 long ironos_syscall0(long number)
 {

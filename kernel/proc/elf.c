@@ -102,10 +102,11 @@ struct user_start_header {
 	u32 argc;
 	u32 heap_pages;
 	u32 reserved;
+	u64 base;
 	u64 execfn;
 };
 
-_Static_assert(sizeof(struct user_start_header) == 48,
+_Static_assert(sizeof(struct user_start_header) == 56,
 	       "startup header layout must match include/ironos/start.h");
 
 struct elf64_ehdr {
@@ -1218,7 +1219,7 @@ static int stack_push_string(u8 *data, u64 *offset, const char *text,
 
 static int build_user_start(u8 *data, const char *path, int argc,
 			    char **argv, const struct security_cred *cred,
-			    u64 *rsp, u64 *start)
+			    u64 exec_base, u64 *rsp, u64 *start)
 {
 	struct user_start_header header;
 	u64 arg_addr[ELF_START_MAX_ARGS];
@@ -1242,13 +1243,14 @@ static int build_user_start(u8 *data, const char *path, int argc,
 
 	memset(&header, 0, sizeof(header));
 	memcpy(header.magic, "IRONSTAR", 8);
-	header.version = 1;
+	header.version = 2;
 	header.size = sizeof(header);
 	header.uid = cred->uid;
 	header.gid = cred->gid;
 	header.page_size = PAGE_SIZE;
 	header.argc = (u32)argc;
 	header.heap_pages = USER_HEAP_PAGES;
+	header.base = exec_base;
 	ret = stack_push_string(data, &offset, path, &header.execfn);
 	if (ret < 0)
 		return ret;
@@ -1358,7 +1360,7 @@ int user_exec_stdio(const char *path, int argc, char **argv, u32 parent_pid,
 		goto fail;
 	}
 	ret = build_user_start(stack_image, path, argc, argv, cred,
-			       &stack, &user_start);
+			       objects[main_index].bias, &stack, &user_start);
 	if (ret < 0) {
 		kfree(stack_image);
 		stack_image = 0;

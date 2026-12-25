@@ -327,5 +327,6 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	int argc = start ? (int)start->argc : 0;
 	char **argv = start ? start->argv : 0;
 
+	ironos_program_base = start ? start->base : 0;
 	ironos_exit_code(ironos_main(argc, argv));
 }
