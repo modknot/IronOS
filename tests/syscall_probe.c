@@ -287,6 +287,28 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 			ironos_exit_code(3);
 		ironos_exit_code(4);
 	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "netserver2")) {
+		char req[8];
+		long lfd, afd, n;
+
+		lfd = ironos_net_listen(18082);
+		if (lfd < 0)
+			ironos_exit_code(4);
+		put_text("sysprobe: netserver2 listening\n");
+		afd = ironos_net_accept(lfd, 10000);
+		if (afd < 0)
+			ironos_exit_code(5);
+		n = ironos_net_recv(afd, req, 5, 5000);
+		if (n != 5 || req[0] != 'h' || req[4] != 'o')
+			ironos_exit_code(6);
+		n = ironos_net_send(afd, "world", 5);
+		if (n != 5)
+			ironos_exit_code(7);
+		ironos_net_close(afd);
+		ironos_net_close(lfd);
+		put_text("sysprobe: netserver2 ok\n");
+		ironos_exit_code(0);
+	}
 	if (start->argc > 1 && texts_equal(start->argv[1], "netserver")) {
 		long lfd = ironos_net_listen(18081);
 		long afd;

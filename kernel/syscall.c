@@ -1976,11 +1976,7 @@ static long sys_net_send(struct task *task, u64 fd, u64 addr, u64 len)
 		net_wait_irq_off();
 		if (n < 0)
 			return done ? (long)done : n;
-		if (!n)
-			break;
-		done += (u64)n;
-		if ((u64)n < chunk)
-			break;
+		done += chunk;
 	}
 	return (long)done;
 }

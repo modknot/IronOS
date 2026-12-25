@@ -163,7 +163,8 @@ qemu-system-x86_64 -machine q35 -m 512M -cpu qemu64,+rdrand -display none -no-re
 	-serial "tcp:127.0.0.1:$ser_port,server=on,wait=off" \
 	"${pflash[@]}" \
 	-drive "file=$disk,format=raw,file.locking=off,if=ide,index=0" \
-	-netdev user,id=n0 -device virtio-net-pci,netdev=n0 &
+	-netdev user,id=n0,hostfwd=tcp:127.0.0.1:18082-:18082 \
+	-device virtio-net-pci,netdev=n0 &
 pid=$!
 
 sleep 1
@@ -269,6 +270,29 @@ if [[ "$buf" != *"sysprobe: child ok"* ]]; then
 	expect "sysprobe: child ok" 20
 fi
 echo "guest: ok sysprobe child"
+pump
+pos=${#buf}
+send_line 'run /iron/work/sysprobe.mexi netserver2'
+expect 'sysprobe: netserver2 listening' 20
+if ! python3 - 18082 <<'PY'
+import socket, sys
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=5)
+s.sendall(b"hello")
+data = b""
+while len(data) < 5:
+    part = s.recv(5 - len(data))
+    if not part:
+        break
+    data += part
+s.close()
+sys.exit(0 if data == b"world" else 1)
+PY
+then
+	echo "guest: TCP server client failed"
+	exit 1
+fi
+expect 'sysprobe: netserver2 ok' 30
+echo "guest: ok TCP listen/accept echo"
 guest_cmd 'echo app /iron/work/sysprobe.mexi > /iron/work/m.manifest' 'ironos:/ #' 20
 guest_cmd 'pkg create sysprobe 1.0 /iron/work/m.manifest /iron/work/probe.mexi' \
 	'created package sysprobe 1.0' 40

@@ -1,9 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * One synchronous TCP client.  The last transmitted segment that needs an
- * acknowledgement is copied into pending_data, so a dropped SYN or data
- * segment is retransmitted with the same sequence number and exponential
- * RTO.  No listen/server state machine yet.
+ * Synchronous TCP client and passive-open server.  Unacknowledged stream data
+ * stays in the per-connection unacked ring for retransmission; listeners own
+ * no sequence state, accepted children are matched by remote tuple.
  */
 
 #include <kernel/net.h>
