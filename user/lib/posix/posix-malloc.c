@@ -180,6 +180,18 @@ int posix_memalign(void **out, size_t alignment, size_t size)
 	return 0;
 }
 
+void *aligned_alloc(size_t alignment, size_t size)
+{
+	void *p = 0;
+
+	if (alignment < sizeof(void *) || (alignment & (alignment - 1)) ||
+	    (size % alignment))
+		return 0;
+	if (posix_memalign(&p, alignment, size) != 0)
+		return 0;
+	return p;
+}
+
 void abort(void)
 {
 	(void)ironos_write("Aborted\n", 8);

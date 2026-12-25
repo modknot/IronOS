@@ -42,6 +42,13 @@ DIR *opendir(const char *path)
 	return dir;
 }
 
+DIR *fdopendir(int fd)
+{
+	(void)fd;
+	errno = ENOSYS;
+	return 0;
+}
+
 struct dirent *readdir(DIR *dir)
 {
 	long ret;

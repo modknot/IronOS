@@ -286,6 +286,7 @@ int pthread_attr_init(pthread_attr_t *attr)
 	attr->scope = 0;
 	attr->param.sched_priority = 0;
 	attr->stackaddr = 0;
+	attr->guardsize = 0;
 	return 0;
 }
 

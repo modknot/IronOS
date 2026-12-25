@@ -27,6 +27,9 @@
 #define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
 #define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)
 #define S_ISCHR(m) (((m) & S_IFMT) == S_IFCHR)
+#define S_ISBLK(m) (((m) & S_IFMT) == S_IFBLK)
+#define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)
+#define S_ISSOCK(m) (((m) & S_IFMT) == S_IFSOCK)
 
 struct stat {
 	uint64_t st_dev;
@@ -40,10 +43,7 @@ struct stat {
 	uint32_t st_blksize;
 	uint32_t __pad;
 	uint64_t st_blocks;
-	struct {
-		time_t tv_sec;
-		long tv_nsec;
-	} st_atim, st_mtim, st_ctim;
+	struct timespec st_atim, st_mtim, st_ctim;
 };
 
 #define st_atime st_atim.tv_sec
@@ -60,6 +60,7 @@ int fchmod(int fd, mode_t mode);
 int fchown(int fd, uid_t owner, gid_t group);
 int utimensat(int dirfd, const char *path, const struct timespec times[2],
 	      int flags);
+int fchmodat(int dirfd, const char *path, mode_t mode, int flags);
 int futimens(int fd, const struct timespec times[2]);
 int utime(const char *path, const void *times);
 int utimes(const char *path, const void *times);

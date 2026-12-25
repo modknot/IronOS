@@ -40,6 +40,7 @@
 #include <setjmp.h>
 #include <fnmatch.h>
 #include <glob.h>
+#include <regex.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -49,6 +50,9 @@
 #include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
+#include <wchar.h>
+#include <wctype.h>
+#include <uchar.h>
 
 #define PROBE_DIR "/iron/work/posix"
 #define FILE_DIR PROBE_DIR "/data.txt"
@@ -280,12 +284,89 @@ static void test_sockets(void)
 		      res->ai_socktype == SOCK_STREAM, 310, "getaddrinfo addr");
 		freeaddrinfo(res);
 	}
-	CHECK(getaddrinfo("10.0.2.2", "http", &hints, &res) == EAI_SERVICE,
+	CHECK(getaddrinfo("10.0.2.2", "http", &hints, &res) == 0 && res &&
+	      ntohs(((struct sockaddr_in *)res->ai_addr)->sin_port) == 80,
 	      311, "getaddrinfo service");
+	if (res)
+		freeaddrinfo(res);
+	res = 0;
+	CHECK(getaddrinfo("10.0.2.2", "no-such-service-xyz", &hints, &res) ==
+	      EAI_SERVICE, 580, "getaddrinfo bad service");
+	{
+		struct addrinfo h6;
+
+		memset(&h6, 0, sizeof(h6));
+		h6.ai_family = AF_INET6;
+		h6.ai_socktype = SOCK_STREAM;
+		CHECK(getaddrinfo("::1", "https", &h6, &res) == 0 && res &&
+		      res->ai_family == AF_INET6 &&
+		      ntohs(((struct sockaddr_in6 *)res->ai_addr)->sin6_port) ==
+		      443 &&
+		      ((struct sockaddr_in6 *)res->ai_addr)->sin6_addr.s6_addr[15]
+		      == 1, 581, "getaddrinfo v6");
+		if (res)
+			freeaddrinfo(res);
+		res = 0;
+		memset(&h6, 0, sizeof(h6));
+		h6.ai_family = AF_INET6;
+		h6.ai_flags = AI_V4MAPPED;
+		CHECK(getaddrinfo("1.2.3.4", "80", &h6, &res) == 0 && res &&
+		      res->ai_family == AF_INET6 &&
+		      ((struct sockaddr_in6 *)res->ai_addr)->sin6_addr.s6_addr[10]
+		      == 0xff &&
+		      ((struct sockaddr_in6 *)res->ai_addr)->sin6_addr.s6_addr[12]
+		      == 1 &&
+		      ((struct sockaddr_in6 *)res->ai_addr)->sin6_addr.s6_addr[15]
+		      == 4, 582, "getaddrinfo v4mapped");
+		if (res)
+			freeaddrinfo(res);
+		res = 0;
+		{
+			struct addrinfo hd;
+
+			memset(&hd, 0, sizeof(hd));
+			hd.ai_family = AF_INET;
+			hd.ai_socktype = SOCK_DGRAM;
+			hd.ai_flags = AI_PASSIVE;
+			CHECK(getaddrinfo(0, "domain", &hd, &res) == 0 && res &&
+			      res->ai_protocol == IPPROTO_UDP &&
+			      ntohs(((struct sockaddr_in *)res->ai_addr)->sin_port)
+			      == 53 &&
+			      ((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr
+			      == 0, 583, "getaddrinfo udp passive");
+			if (res)
+				freeaddrinfo(res);
+			res = 0;
+		}
+	}
+	{
+		struct sockaddr_in6 sa6;
+		char hbuf[64], sbuf[32];
+
+		memset(&sa6, 0, sizeof(sa6));
+		sa6.sin6_family = AF_INET6;
+		sa6.sin6_port = htons(443);
+		sa6.sin6_addr.s6_addr[15] = 1;
+		CHECK(getnameinfo((struct sockaddr *)&sa6, sizeof(sa6),
+				  hbuf, sizeof(hbuf), sbuf, sizeof(sbuf),
+				  NI_NUMERICHOST | NI_NUMERICSERV) == 0 &&
+		      strcmp(hbuf, "::1") == 0 && strcmp(sbuf, "443") == 0,
+		      584, "getnameinfo numeric");
+		CHECK(getnameinfo((struct sockaddr *)&sa6, sizeof(sa6),
+				  hbuf, sizeof(hbuf), sbuf, sizeof(sbuf), 0) == 0 &&
+		      strcmp(hbuf, "localhost") == 0 && strcmp(sbuf, "https") == 0,
+		      585, "getnameinfo names");
+		CHECK(getnameinfo((struct sockaddr *)&sa6, sizeof(sa6),
+				  hbuf, 2, sbuf, sizeof(sbuf), 0) == EAI_OVERFLOW,
+		      586, "getnameinfo overflow");
+	}
 	CHECK(gai_strerror(EAI_NONAME) != 0, 312, "gai_strerror");
 	he = gethostbyname("127.0.0.1");
 	CHECK(he && he->h_length == 4 &&
 	      memcmp(he->h_addr, &a4, 4) == 0, 313, "gethostbyname");
+	he = gethostbyname2("::1", AF_INET6);
+	CHECK(he && he->h_length == 16 && he->h_addrtype == AF_INET6 &&
+	      he->h_addr[15] == 1, 587, "gethostbyname2 v6");
 
 	fd = socket(AF_INET, SOCK_STREAM, 0);
 	CHECK(fd >= 3, 314, "socket");
@@ -707,6 +788,70 @@ static void test_threads(void)
 		      129, "cond timedwait timeout");
 		CHECK(pthread_mutex_unlock(&lock) == 0, 130, "cw unlock");
 	}
+	{
+		pthread_mutex_t echeck;
+		int mtype = -1, pshared = -1, robust = -1;
+		pthread_spinlock_t spin = 0;
+		pthread_barrier_t bar;
+		pthread_condattr_t ca;
+		pthread_cond_t mcond;
+		pthread_attr_t tattr;
+		size_t gsize = 0;
+		int scope = -1, clock_id = -1;
+		struct timespec mnow;
+
+		CHECK(pthread_mutexattr_init(&mattr) == 0 &&
+		      pthread_mutexattr_settype(&mattr, PTHREAD_MUTEX_ERRORCHECK) == 0 &&
+		      pthread_mutexattr_gettype(&mattr, &mtype) == 0 &&
+		      mtype == PTHREAD_MUTEX_ERRORCHECK, 160, "errorcheck attr");
+		CHECK(pthread_mutexattr_setpshared(&mattr, PTHREAD_PROCESS_SHARED) == 0 &&
+		      pthread_mutexattr_getpshared(&mattr, &pshared) == 0 &&
+		      pshared == PTHREAD_PROCESS_SHARED, 161, "mutex pshared");
+		CHECK(pthread_mutexattr_setrobust(&mattr, PTHREAD_MUTEX_ROBUST) == 0 &&
+		      pthread_mutexattr_getrobust(&mattr, &robust) == 0 &&
+		      robust == PTHREAD_MUTEX_ROBUST, 162, "mutex robust attr");
+		CHECK(pthread_mutex_init(&echeck, &mattr) == 0, 163, "errorcheck init");
+		CHECK(pthread_mutex_lock(&echeck) == 0 &&
+		      pthread_mutex_lock(&echeck) == EDEADLK &&
+		      pthread_mutex_consistent(&echeck) == 0, 164,
+		      "errorcheck deadlock");
+		CHECK(pthread_mutex_unlock(&echeck) == 0 &&
+		      pthread_mutex_unlock(&echeck) == EPERM, 165,
+		      "errorcheck unlock owner");
+		(void)pthread_mutex_destroy(&echeck);
+
+		CHECK(pthread_spin_init(&spin, 0) == 0 &&
+		      pthread_spin_lock(&spin) == 0 &&
+		      pthread_spin_trylock(&spin) == EBUSY &&
+		      pthread_spin_unlock(&spin) == 0 &&
+		      pthread_spin_destroy(&spin) == 0, 166, "spinlock");
+
+		CHECK(pthread_barrier_init(&bar, 0, 1) == 0 &&
+		      pthread_barrier_wait(&bar) == PTHREAD_BARRIER_SERIAL_THREAD &&
+		      pthread_barrier_destroy(&bar) == 0, 167, "barrier serial");
+
+		CHECK(pthread_condattr_init(&ca) == 0 &&
+		      pthread_condattr_setclock(&ca, CLOCK_MONOTONIC) == 0 &&
+		      pthread_condattr_getclock(&ca, &clock_id) == 0 &&
+		      clock_id == CLOCK_MONOTONIC, 168, "condattr clock");
+		CHECK(pthread_cond_init(&mcond, &ca) == 0, 169, "cond mono init");
+		CHECK(pthread_mutex_lock(&lock) == 0 &&
+		      clock_gettime(CLOCK_MONOTONIC, &mnow) == 0, 170,
+		      "mono now");
+		mnow.tv_sec--;
+		CHECK(pthread_cond_timedwait(&mcond, &lock, &mnow) == ETIMEDOUT &&
+		      pthread_mutex_unlock(&lock) == 0, 171,
+		      "cond mono timeout");
+		(void)pthread_condattr_destroy(&ca);
+		(void)pthread_cond_destroy(&mcond);
+
+		CHECK(pthread_attr_init(&tattr) == 0 &&
+		      pthread_attr_setguardsize(&tattr, 4096) == 0 &&
+		      pthread_attr_getguardsize(&tattr, &gsize) == 0 &&
+		      gsize == 4096 && pthread_attr_getscope(&tattr, &scope) == 0,
+		      172, "attr guardsize");
+		(void)pthread_attr_destroy(&tattr);
+	}
 	put_text("posix_probe: threads ok\n");
 }
 
@@ -1066,6 +1211,60 @@ static void test_setjmp_glob(void)
 	printf("posix_probe: setjmp fnmatch glob ok\n");
 }
 
+static void test_regex(void)
+{
+	regex_t re;
+	regmatch_t m[4];
+	char err[64];
+
+	CHECK(regcomp(&re, "(ab)+c", REG_EXTENDED) == 0, 590, "regcomp ere");
+	CHECK(regexec(&re, "xxababcYY", 3, m, 0) == 0 && m[0].rm_so == 2 &&
+	      m[0].rm_eo == 7 && m[1].rm_so == 4 && m[1].rm_eo == 6, 591,
+	      "regexec group repeat");
+	CHECK(regexec(&re, "xxabcYY", 1, m, 0) == 0 && m[0].rm_so == 2 &&
+	      m[0].rm_eo == 5, 592, "regexec one group");
+	CHECK(regexec(&re, "abYY", 1, m, 0) == REG_NOMATCH, 593,
+	      "regexec nomatch");
+	regfree(&re);
+
+	CHECK(regcomp(&re, "^foo|bar$", REG_EXTENDED) == 0, 594,
+	      "regcomp alt anchor");
+	CHECK(regexec(&re, "xxbar", 1, m, 0) == 0 && m[0].rm_so == 2 &&
+	      m[0].rm_eo == 5, 595, "regexec alt anchor end");
+	CHECK(regexec(&re, "fooYY", 1, m, 0) == 0 && m[0].rm_so == 0 &&
+	      m[0].rm_eo == 3, 596, "regexec alt anchor start");
+	regfree(&re);
+
+	CHECK(regcomp(&re, "[[:digit:]]{2,3}", REG_EXTENDED) == 0, 597,
+	      "regcomp class bounds");
+	CHECK(regexec(&re, "ab1234", 1, m, 0) == 0 && m[0].rm_so == 2 &&
+	      m[0].rm_eo == 5, 598, "regexec longest class");
+	regfree(&re);
+
+	CHECK(regcomp(&re, "\\(ab\\)*c", 0) == 0, 599, "regcomp bre");
+	CHECK(regexec(&re, "ababc", 2, m, 0) == 0 && m[0].rm_so == 0 &&
+	      m[0].rm_eo == 5 && m[1].rm_so == 2 && m[1].rm_eo == 4, 600,
+	      "regexec bre group");
+	regfree(&re);
+
+	CHECK(regcomp(&re, "HELLO", REG_ICASE) == 0, 601, "regcomp icase");
+	CHECK(regexec(&re, "say hello!", 1, m, 0) == 0 && m[0].rm_so == 4 &&
+	      m[0].rm_eo == 9, 602, "regexec icase");
+	regfree(&re);
+
+	CHECK(regcomp(&re, "^b", REG_EXTENDED | REG_NEWLINE) == 0, 603,
+	      "regcomp newline");
+	CHECK(regexec(&re, "a\nb", 1, m, 0) == 0 && m[0].rm_so == 2 &&
+	      m[0].rm_eo == 3, 604, "regexec newline anchor");
+	regfree(&re);
+
+	CHECK(regcomp(&re, "[", REG_EXTENDED) == REG_EBRACK, 605,
+	      "regcomp bad bracket");
+	CHECK(regerror(REG_EBRACK, 0, err, sizeof(err)) > 0 && err[0], 606,
+	      "regerror");
+	printf("posix_probe: regex ok\n");
+}
+
 static void test_statfs_locks(void)
 {
 	struct statfs sfs;
@@ -1352,6 +1551,69 @@ static void *dl_tls_worker(void *arg)
 	return 0;
 }
 
+static void test_wchar(void)
+{
+	wchar_t buf[64];
+	wchar_t *end;
+	char mb[16];
+	mbstate_t st;
+	const char *cs;
+	const wchar_t *ws;
+	char16_t c16;
+	char32_t c32;
+
+	wcscpy(buf, L"hello");
+	CHECK(wcscat(buf, L" world") == buf && wcslen(buf) == 11 &&
+	      wcscmp(buf, L"hello world") == 0, 610, "wcscpy cat len cmp");
+	CHECK(wcschr(buf, L'w') == buf + 6 && wcsrchr(buf, L'l') == buf + 9 &&
+	      wcsstr(buf, L"lo w") == buf + 3, 611, "wcschr rchr str");
+	CHECK(wcsspn(L"aaabx", L"ab") == 4 && wcscspn(L"xyzab", L"ab") == 3 &&
+	      wcspbrk(L"xyzab", L"ba")[0] == 'a', 612, "wcsspn cspn pbrk");
+	CHECK(wcscasecmp(L"HeLLo", L"hello") == 0 && wcsncasecmp(L"ABx", L"aby", 2) == 0,
+	      613, "wcscasecmp");
+	CHECK(wcstol(L"  -123x", &end, 10) == -123 && *end == 'x', 614,
+	      "wcstol");
+	CHECK(wcstoul(L"0xff!", &end, 0) == 255 && *end == '!', 615,
+	      "wcstoul");
+	wcscpy(buf, L"1.5e2");
+	CHECK(wcstod(buf, &end) == 150.0 && *end == 0, 616, "wcstod");
+	CHECK(swprintf(buf, 64, L"n=%d", 42) == 4 && wcscmp(buf, L"n=42") == 0,
+	      617, "swprintf");
+
+	memset(&st, 0, sizeof(st));
+	CHECK(mbrtowc(buf, "\xe4\xb8\xad", 3, &st) == 3 && buf[0] == 0x4e2d,
+	      618, "mbrtowc utf8");
+	CHECK(wcrtomb(mb, 0x4e2d, 0) == 3 && memcmp(mb, "\xe4\xb8\xad", 3) == 0,
+	      619, "wcrtomb utf8");
+	cs = "a\xe4\xb8\xad" "z";
+	CHECK(mbsrtowcs(buf, &cs, 8, 0) == 3 && buf[1] == 0x4e2d &&
+	      buf[2] == 'z' && cs == 0, 620, "mbsrtowcs");
+	ws = buf;
+	memset(mb, 0, sizeof(mb));
+	CHECK(wcsrtombs(mb, &ws, sizeof(mb), 0) == 5 &&
+	      memcmp(mb, "a\xe4\xb8\xadz", 5) == 0 && ws == 0, 621,
+	      "wcsrtombs");
+	CHECK(mbrtoc32(&c32, "\xe4\xb8\xad", 3, 0) == 3 && c32 == 0x4e2d,
+	      622, "mbrtoc32");
+	CHECK(c32rtomb(mb, 0x4e2d, 0) == 3 && memcmp(mb, "\xe4\xb8\xad", 3) == 0,
+	      623, "c32rtomb");
+	CHECK(mbrtoc16(&c16, "\xe4\xb8\xad", 3, 0) == 3 && c16 == 0x4e2d,
+	      624, "mbrtoc16");
+	CHECK(iswalpha(L'A') && !iswalpha(L'1') && towupper(L'a') == L'A' &&
+	      iswspace(L'\t') && iswctype(L'7', wctype("digit")), 625,
+	      "wctype");
+	{
+		wchar_t tok[16], *save = 0;
+
+		wcscpy(tok, L" a,b,,c ");
+		CHECK(wcstok(tok, L" ,", &save) != 0 &&
+		      wcscmp(wcstok(0, L" ,", &save), L"b") == 0 &&
+		      wcscmp(wcstok(0, L" ,", &save), L"c") == 0, 626,
+		      "wcstok");
+	}
+	printf("posix_probe: wchar ok\n");
+}
+
 static void test_dlopen(void)
 {
 	void *h;
@@ -1517,6 +1779,8 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_statfs_locks();
 	test_termios_passwd_getopt();
 	test_setjmp_glob();
+	test_regex();
+	test_wchar();
 	test_dlopen();
 	test_signals();
 	test_wait();

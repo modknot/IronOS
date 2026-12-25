@@ -183,6 +183,8 @@ int pthread_condattr_init(pthread_condattr_t *attr)
 	if (!attr)
 		return EINVAL;
 	attr->unused = 0;
+	attr->clock_id = CLOCK_REALTIME;
+	attr->pshared = PTHREAD_PROCESS_PRIVATE;
 	return 0;
 }
 
@@ -194,17 +196,60 @@ int pthread_condattr_destroy(pthread_condattr_t *attr)
 
 int pthread_condattr_setclock(pthread_condattr_t *attr, int clock_id)
 {
-	(void)attr;
-	(void)clock_id;
+	if (!attr)
+		return EINVAL;
+	if (clock_id != CLOCK_REALTIME && clock_id != CLOCK_MONOTONIC)
+		return EINVAL;
+	attr->clock_id = clock_id;
 	return 0;
 }
 
 int pthread_condattr_getclock(const pthread_condattr_t *attr, int *clock_id)
 {
-	(void)attr;
-	if (!clock_id)
+	if (!attr || !clock_id)
 		return EINVAL;
-	*clock_id = CLOCK_REALTIME;
+	*clock_id = attr->clock_id;
+	return 0;
+}
+
+int pthread_condattr_setpshared(pthread_condattr_t *attr, int pshared)
+{
+	if (!attr || (pshared != PTHREAD_PROCESS_PRIVATE &&
+		      pshared != PTHREAD_PROCESS_SHARED))
+		return EINVAL;
+	attr->pshared = pshared;
+	return 0;
+}
+
+int pthread_condattr_getpshared(const pthread_condattr_t *attr, int *pshared)
+{
+	if (!attr || !pshared)
+		return EINVAL;
+	*pshared = attr->pshared;
+	return 0;
+}
+
+int pthread_attr_setguardsize(pthread_attr_t *attr, size_t guardsize)
+{
+	if (!attr)
+		return EINVAL;
+	attr->guardsize = guardsize;
+	return 0;
+}
+
+int pthread_attr_getguardsize(const pthread_attr_t *attr, size_t *guardsize)
+{
+	if (!attr || !guardsize)
+		return EINVAL;
+	*guardsize = attr->guardsize;
+	return 0;
+}
+
+int pthread_attr_getscope(const pthread_attr_t *attr, int *scope)
+{
+	if (!attr || !scope)
+		return EINVAL;
+	*scope = attr->scope;
 	return 0;
 }
 

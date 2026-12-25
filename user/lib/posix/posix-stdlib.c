@@ -399,3 +399,181 @@ void srand(unsigned int seed)
 {
 	rand_state = seed;
 }
+
+static int is_space_char(int c)
+{
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' ||
+	       c == '\f' || c == '\v';
+}
+
+double strtod(const char *text, char **end)
+{
+	const char *p = text;
+	int neg = 0;
+	long double value = 0.0L;
+	int digits = 0, any = 0, exp10 = 0;
+	long double scale;
+
+	if (!p) {
+		if (end)
+			*end = 0;
+		return 0.0;
+	}
+	while (is_space_char((unsigned char)*p))
+		p++;
+	if (*p == '+' || *p == '-') {
+		neg = *p == '-';
+		p++;
+	}
+	if ((p[0] == 'i' || p[0] == 'I') &&
+	    (p[1] == 'n' || p[1] == 'N') &&
+	    (p[2] == 'f' || p[2] == 'F')) {
+		p += 3;
+		if ((p[0] == 'i' || p[0] == 'I') &&
+		    (p[1] == 'n' || p[1] == 'N') &&
+		    (p[2] == 'i' || p[2] == 'I') &&
+		    (p[3] == 't' || p[3] == 'T') &&
+		    (p[4] == 'y' || p[4] == 'Y'))
+			p += 5;
+		if (end)
+			*end = (char *)p;
+		value = 1.0L / 0.0L;
+		return neg ? -value : value;
+	}
+	if ((p[0] == 'n' || p[0] == 'N') &&
+	    (p[1] == 'a' || p[1] == 'A') &&
+	    (p[2] == 'n' || p[2] == 'N')) {
+		p += 3;
+		if (*p == '(') {
+			const char *q = p + 1;
+
+			while ((*q >= '0' && *q <= '9') ||
+			       (*q >= 'a' && *q <= 'z') ||
+			       (*q >= 'A' && *q <= 'Z') || *q == '_')
+				q++;
+			if (*q == ')')
+				p = q + 1;
+		}
+		if (end)
+			*end = (char *)p;
+		value = 0.0L / 0.0L;
+		return neg ? -value : value;
+	}
+	while (*p >= '0' && *p <= '9') {
+		any = 1;
+		if (digits < 18) {
+			value = value * 10.0L + (long double)(*p - '0');
+			digits++;
+		} else {
+			exp10++;
+		}
+		p++;
+	}
+	if (*p == '.') {
+		p++;
+		while (*p >= '0' && *p <= '9') {
+			any = 1;
+			if (digits < 18) {
+				value = value * 10.0L + (long double)(*p - '0');
+				digits++;
+				exp10--;
+			}
+			p++;
+		}
+	}
+	if (!any) {
+		if (end)
+			*end = (char *)text;
+		return 0.0;
+	}
+	if (*p == 'e' || *p == 'E') {
+		const char *save = p;
+		int eneg = 0, ev = 0, edig = 0;
+
+		p++;
+		if (*p == '+' || *p == '-') {
+			eneg = *p == '-';
+			p++;
+		}
+		while (*p >= '0' && *p <= '9') {
+			edig = 1;
+			if (ev < 100000)
+				ev = ev * 10 + (*p - '0');
+			p++;
+		}
+		if (!edig) {
+			p = save;
+		} else {
+			exp10 += eneg ? -ev : ev;
+		}
+	}
+	scale = 1.0L;
+	if (exp10 > 0) {
+		for (int i = 0; i < exp10; i++)
+			scale *= 10.0L;
+		value *= scale;
+	} else if (exp10 < 0) {
+		int e = exp10 < -5000 ? 5000 : -exp10;
+
+		for (int i = 0; i < e; i++)
+			scale *= 10.0L;
+		value /= scale;
+	}
+	if (neg)
+		value = -value;
+	if (end)
+		*end = (char *)p;
+	return (double)value;
+}
+
+float strtof(const char *text, char **end)
+{
+	return (float)strtod(text, end);
+}
+
+long double strtold(const char *text, char **end)
+{
+	return (long double)strtod(text, end);
+}
+
+long strtol_l(const char *text, char **end, int base, locale_t loc)
+{
+	(void)loc;
+	return strtol(text, end, base);
+}
+
+unsigned long strtoul_l(const char *text, char **end, int base, locale_t loc)
+{
+	(void)loc;
+	return strtoul(text, end, base);
+}
+
+long long strtoll_l(const char *text, char **end, int base, locale_t loc)
+{
+	(void)loc;
+	return strtoll(text, end, base);
+}
+
+unsigned long long strtoull_l(const char *text, char **end, int base, locale_t loc)
+{
+	(void)loc;
+	return strtoull(text, end, base);
+}
+
+double strtod_l(const char *text, char **end, locale_t loc)
+{
+	(void)loc;
+	return strtod(text, end);
+}
+
+float strtof_l(const char *text, char **end, locale_t loc)
+{
+	(void)loc;
+	return strtof(text, end);
+}
+
+long double strtold_l(const char *text, char **end, locale_t loc)
+{
+	(void)loc;
+	return strtold(text, end);
+}

@@ -18,6 +18,8 @@ int pthread_mutexattr_init(pthread_mutexattr_t *attr)
 	if (!attr)
 		return EINVAL;
 	attr->type = PTHREAD_MUTEX_NORMAL;
+	attr->pshared = PTHREAD_PROCESS_PRIVATE;
+	attr->robust = PTHREAD_MUTEX_STALLED;
 	return 0;
 }
 
@@ -30,9 +32,61 @@ int pthread_mutexattr_destroy(pthread_mutexattr_t *attr)
 int pthread_mutexattr_settype(pthread_mutexattr_t *attr, int type)
 {
 	if (!attr || (type != PTHREAD_MUTEX_NORMAL &&
-		      type != PTHREAD_MUTEX_RECURSIVE))
+		      type != PTHREAD_MUTEX_RECURSIVE &&
+		      type != PTHREAD_MUTEX_ERRORCHECK))
 		return EINVAL;
 	attr->type = type;
+	return 0;
+}
+
+int pthread_mutexattr_gettype(const pthread_mutexattr_t *attr, int *type)
+{
+	if (!attr || !type)
+		return EINVAL;
+	*type = attr->type;
+	return 0;
+}
+
+int pthread_mutexattr_setpshared(pthread_mutexattr_t *attr, int pshared)
+{
+	if (!attr || (pshared != PTHREAD_PROCESS_PRIVATE &&
+		      pshared != PTHREAD_PROCESS_SHARED))
+		return EINVAL;
+	attr->pshared = pshared;
+	return 0;
+}
+
+int pthread_mutexattr_getpshared(const pthread_mutexattr_t *attr, int *pshared)
+{
+	if (!attr || !pshared)
+		return EINVAL;
+	*pshared = attr->pshared;
+	return 0;
+}
+
+int pthread_mutexattr_setrobust(pthread_mutexattr_t *attr, int robust)
+{
+	if (!attr || (robust != PTHREAD_MUTEX_STALLED &&
+		      robust != PTHREAD_MUTEX_ROBUST))
+		return EINVAL;
+	attr->robust = robust;
+	return 0;
+}
+
+int pthread_mutexattr_getrobust(const pthread_mutexattr_t *attr, int *robust)
+{
+	if (!attr || !robust)
+		return EINVAL;
+	*robust = attr->robust;
+	return 0;
+}
+
+int pthread_mutex_consistent(pthread_mutex_t *mutex)
+{
+	if (!mutex)
+		return EINVAL;
+	if (!mutex->robust || mutex->owner != ironos_gettid())
+		return EPERM;
 	return 0;
 }
 
@@ -45,6 +99,7 @@ int pthread_mutex_init(pthread_mutex_t *mutex,
 	mutex->owner = 0;
 	mutex->count = 0;
 	mutex->type = attr ? attr->type : PTHREAD_MUTEX_NORMAL;
+	mutex->robust = attr ? (attr->robust == PTHREAD_MUTEX_ROBUST) : 0;
 	return 0;
 }
 
@@ -69,6 +124,8 @@ int pthread_mutex_trylock(pthread_mutex_t *mutex)
 		mutex->count++;
 		return 0;
 	}
+	if (mutex->type == PTHREAD_MUTEX_ERRORCHECK && mutex->owner == self)
+		return EBUSY;
 	if (__atomic_compare_exchange_n(&mutex->lock, &expected, 1, 0,
 					__ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
 		mutex->owner = self;
@@ -89,6 +146,8 @@ int pthread_mutex_lock(pthread_mutex_t *mutex)
 		mutex->count++;
 		return 0;
 	}
+	if (mutex->type == PTHREAD_MUTEX_ERRORCHECK && mutex->owner == self)
+		return EDEADLK;
 	if (pthread_mutex_trylock(mutex) == 0)
 		return 0;
 	for (;;) {
@@ -115,6 +174,8 @@ int pthread_mutex_unlock(pthread_mutex_t *mutex)
 	if (!mutex)
 		return EINVAL;
 	self = ironos_gettid();
+	if (mutex->type == PTHREAD_MUTEX_ERRORCHECK && mutex->owner != self)
+		return EPERM;
 	if (mutex->type == PTHREAD_MUTEX_RECURSIVE && mutex->owner == self &&
 	    mutex->count > 1) {
 		mutex->count--;
@@ -130,10 +191,11 @@ int pthread_mutex_unlock(pthread_mutex_t *mutex)
 int pthread_cond_init(pthread_cond_t *cond,
 		      const pthread_condattr_t *attr)
 {
-	(void)attr;
 	if (!cond)
 		return EINVAL;
 	cond->seq = 0;
+	cond->clock_id = attr ? attr->clock_id : CLOCK_REALTIME;
+	cond->pshared = attr ? attr->pshared : PTHREAD_PROCESS_PRIVATE;
 	return 0;
 }
 
@@ -190,7 +252,8 @@ int pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex,
 
 		if (__atomic_load_n(&cond->seq, __ATOMIC_ACQUIRE) != seq)
 			return pthread_mutex_lock(mutex);
-		if (clock_gettime(CLOCK_REALTIME, &now) < 0)
+		if (clock_gettime(cond->clock_id == CLOCK_MONOTONIC ?
+				  CLOCK_MONOTONIC : CLOCK_REALTIME, &now) < 0)
 			break;
 		sec = (long long)abstime->tv_sec - now.tv_sec;
 		nsec = (long long)abstime->tv_nsec - now.tv_nsec;

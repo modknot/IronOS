@@ -24,6 +24,7 @@ struct dirent {
 #define DT_SOCK 12
 
 DIR *opendir(const char *path);
+DIR *fdopendir(int fd);
 struct dirent *readdir(DIR *dir);
 int closedir(DIR *dir);
 void rewinddir(DIR *dir);

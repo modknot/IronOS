@@ -36,6 +36,11 @@
 #define _SC_SEM_VALUE_MAX 67
 #define _SC_HOST_NAME_MAX 180
 
+#define _POSIX_VERSION 200809L
+#define _POSIX_TIMERS 1
+#define _POSIX_THREADS 1
+#define _POSIX_MONOTONIC_CLOCK 1
+
 ssize_t read(int fd, void *buf, size_t count);
 ssize_t write(int fd, const void *buf, size_t count);
 int close(int fd);
@@ -78,6 +83,9 @@ char *realpath(const char *path, char *resolved);
 void _exit(int status) __attribute__((noreturn));
 void exit(int status) __attribute__((noreturn));
 ssize_t readlink(const char *path, char *buf, size_t size);
+int link(const char *oldpath, const char *newpath);
+int symlink(const char *target, const char *linkpath);
+int unlinkat(int dirfd, const char *path, int flags);
 long pathconf(const char *path, int name);
 long fpathconf(int fd, int name);
 

@@ -203,3 +203,48 @@ char *strerror(int errnum)
 	default: return "Unknown error";
 	}
 }
+
+char *strerror_r(int errnum, char *buf, size_t buflen)
+{
+	const char *msg = strerror(errnum);
+	size_t n;
+
+	if (!buf || !buflen)
+		return buf;
+	n = strlen(msg);
+	if (n >= buflen)
+		n = buflen - 1;
+	memcpy(buf, msg, n);
+	buf[n] = 0;
+	return buf;
+}
+
+int strcoll(const char *a, const char *b)
+{
+	return strcmp(a, b);
+}
+
+int strcoll_l(const char *a, const char *b, locale_t loc)
+{
+	(void)loc;
+	return strcmp(a, b);
+}
+
+size_t strxfrm(char *dst, const char *src, size_t n)
+{
+	size_t len = strlen(src);
+
+	if (n) {
+		size_t copy = len < n - 1 ? len : n - 1;
+
+		memcpy(dst, src, copy);
+		dst[copy] = 0;
+	}
+	return len;
+}
+
+size_t strxfrm_l(char *dst, const char *src, size_t n, locale_t loc)
+{
+	(void)loc;
+	return strxfrm(dst, src, n);
+}

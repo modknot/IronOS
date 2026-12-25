@@ -713,6 +713,33 @@ ssize_t readlink(const char *path, char *buf, size_t size)
 	return -1;
 }
 
+int link(const char *oldpath, const char *newpath)
+{
+	(void)oldpath;
+	(void)newpath;
+	errno = EOPNOTSUPP;
+	return -1;
+}
+
+int symlink(const char *target, const char *linkpath)
+{
+	(void)target;
+	(void)linkpath;
+	errno = EOPNOTSUPP;
+	return -1;
+}
+
+int unlinkat(int dirfd, const char *path, int flags)
+{
+	if (dirfd != -100) {
+		errno = ENOSYS;
+		return -1;
+	}
+	if (flags & 0x200)
+		return rmdir(path);
+	return unlink(path);
+}
+
 void _exit(int status)
 {
 	ironos_exit_code(status);
@@ -792,4 +819,14 @@ int fchown(int fd, uid_t owner, gid_t group)
 		return -1;
 	}
 	return 0;
+}
+
+int fchmodat(int dirfd, const char *path, mode_t mode, int flags)
+{
+	(void)flags;
+	if (dirfd != -100) {
+		errno = ENOSYS;
+		return -1;
+	}
+	return chmod(path, mode);
 }

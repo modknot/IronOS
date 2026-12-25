@@ -21,3 +21,29 @@ int isxdigit(int c)
 }
 int tolower(int c) { return isupper(c) ? c - 'A' + 'a' : c; }
 int toupper(int c) { return islower(c) ? c - 'a' + 'A' : c; }
+
+int isblank(int c)
+{
+	return c == ' ' || c == '\t';
+}
+
+int isascii(int c)
+{
+	return (unsigned int)c < 128;
+}
+
+#define CTYPE_L(name) int name##_l(int c, locale_t loc) { (void)loc; return name(c); }
+CTYPE_L(isalnum)
+CTYPE_L(isalpha)
+CTYPE_L(isblank)
+CTYPE_L(iscntrl)
+CTYPE_L(isdigit)
+CTYPE_L(isgraph)
+CTYPE_L(islower)
+CTYPE_L(isprint)
+CTYPE_L(ispunct)
+CTYPE_L(isspace)
+CTYPE_L(isupper)
+CTYPE_L(isxdigit)
+CTYPE_L(tolower)
+CTYPE_L(toupper)

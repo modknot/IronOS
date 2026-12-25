@@ -51,3 +51,67 @@ char *nl_langinfo(int item)
 	default: return "";
 	}
 }
+
+#include <stdlib.h>
+#include <string.h>
+
+struct __posix_locale {
+	int mask;
+	char name[32];
+};
+
+locale_t newlocale(int mask, const char *name, locale_t base)
+{
+	locale_t loc = base;
+
+	if (!loc) {
+		loc = calloc(1, sizeof(*loc));
+		if (!loc)
+			return 0;
+	}
+	loc->mask = mask;
+	if (name) {
+		size_t n = strlen(name);
+
+		if (n >= sizeof(loc->name))
+			n = sizeof(loc->name) - 1;
+		memcpy(loc->name, name, n);
+		loc->name[n] = 0;
+	} else {
+		loc->name[0] = 0;
+	}
+	return loc;
+}
+
+locale_t duplocale(locale_t loc)
+{
+	locale_t n;
+
+	if (!loc || loc == LC_GLOBAL_LOCALE)
+		return 0;
+	n = calloc(1, sizeof(*n));
+	if (!n)
+		return 0;
+	*n = *loc;
+	return n;
+}
+
+void freelocale(locale_t loc)
+{
+	if (loc && loc != LC_GLOBAL_LOCALE)
+		free(loc);
+}
+
+locale_t uselocale(locale_t loc)
+{
+	static locale_t current;
+
+	if (loc == 0)
+		return current;
+	{
+		locale_t old = current;
+
+		current = loc;
+		return old;
+	}
+}

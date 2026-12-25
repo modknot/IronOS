@@ -62,6 +62,7 @@
 #define EINPROGRESS 115
 #define ELOOP 40
 #define EOVERFLOW 75
+#define EILSEQ 84
 #define ENOTSOCK 88
 
 int *__errno_location(void);

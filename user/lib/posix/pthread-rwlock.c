@@ -118,3 +118,61 @@ int pthread_rwlock_unlock(pthread_rwlock_t *rwlock)
 	}
 	return pthread_mutex_unlock(&rwlock->mutex);
 }
+
+int pthread_rwlock_timedrdlock(pthread_rwlock_t *rwlock,
+			       const struct timespec *abstime)
+{
+	int ret;
+
+	if (!rwlock || !abstime)
+		return EINVAL;
+	ret = pthread_mutex_lock(&rwlock->mutex);
+	if (ret)
+		return ret;
+	while (rwlock->writer || rwlock->waiting_writers) {
+		ret = pthread_cond_timedwait(&rwlock->cond, &rwlock->mutex,
+					     abstime);
+		if (ret == ETIMEDOUT) {
+			(void)pthread_mutex_unlock(&rwlock->mutex);
+			return ETIMEDOUT;
+		}
+		if (ret) {
+			(void)pthread_mutex_unlock(&rwlock->mutex);
+			return ret;
+		}
+	}
+	rwlock->readers++;
+	return pthread_mutex_unlock(&rwlock->mutex);
+}
+
+int pthread_rwlock_timedwrlock(pthread_rwlock_t *rwlock,
+			       const struct timespec *abstime)
+{
+	int ret;
+
+	if (!rwlock || !abstime)
+		return EINVAL;
+	ret = pthread_mutex_lock(&rwlock->mutex);
+	if (ret)
+		return ret;
+	rwlock->waiting_writers++;
+	while (rwlock->writer || rwlock->readers) {
+		ret = pthread_cond_timedwait(&rwlock->cond, &rwlock->mutex,
+					     abstime);
+		if (ret == ETIMEDOUT) {
+			rwlock->waiting_writers--;
+			(void)pthread_cond_broadcast(&rwlock->cond);
+			(void)pthread_mutex_unlock(&rwlock->mutex);
+			return ETIMEDOUT;
+		}
+		if (ret) {
+			rwlock->waiting_writers--;
+			(void)pthread_cond_broadcast(&rwlock->cond);
+			(void)pthread_mutex_unlock(&rwlock->mutex);
+			return ret;
+		}
+	}
+	rwlock->waiting_writers--;
+	rwlock->writer = 1;
+	return pthread_mutex_unlock(&rwlock->mutex);
+}

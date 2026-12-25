@@ -4,6 +4,7 @@
 
 #include <sys/types.h>
 #include <stddef.h>
+#include <locale.h>
 
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
@@ -44,5 +45,7 @@ struct tm *localtime_r(const time_t *timer, struct tm *out);
 time_t mktime(struct tm *tm);
 size_t strftime(char *buf, size_t max, const char *fmt,
 		const struct tm *tm);
+size_t strftime_l(char *buf, size_t max, const char *fmt,
+		  const struct tm *tm, locale_t loc);
 
 #endif

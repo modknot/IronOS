@@ -361,3 +361,10 @@ size_t strftime(char *buf, size_t max, const char *fmt, const struct tm *tm)
 		buf[pos < max ? pos : max - 1] = '\0';
 	return pos;
 }
+
+size_t strftime_l(char *buf, size_t max, const char *fmt,
+		  const struct tm *tm, locale_t loc)
+{
+	(void)loc;
+	return strftime(buf, max, fmt, tm);
+}

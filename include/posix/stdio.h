@@ -14,6 +14,11 @@ extern FILE *stdout;
 extern FILE *stderr;
 
 #define EOF (-1)
+#ifndef SEEK_SET
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+#endif
 #define BUFSIZ 1024
 #define FILENAME_MAX 4096
 
@@ -68,5 +73,11 @@ int vfprintf(FILE *stream, const char *fmt, va_list ap);
 int vsprintf(char *buf, const char *fmt, va_list ap);
 int vsnprintf(char *buf, size_t size, const char *fmt, va_list ap);
 int dprintf(int fd, const char *fmt, ...);
+int scanf(const char *fmt, ...);
+int fscanf(FILE *stream, const char *fmt, ...);
+int sscanf(const char *str, const char *fmt, ...);
+int vscanf(const char *fmt, va_list ap);
+int vfscanf(FILE *stream, const char *fmt, va_list ap);
+int vsscanf(const char *str, const char *fmt, va_list ap);
 
 #endif

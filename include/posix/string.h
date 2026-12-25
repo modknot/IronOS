@@ -3,6 +3,7 @@
 #define _POSIX_STRING_H
 
 #include <stddef.h>
+#include <locale.h>
 
 void *memcpy(void *dst, const void *src, size_t n);
 void *memmove(void *dst, const void *src, size_t n);
@@ -28,5 +29,10 @@ char *strpbrk(const char *s, const char *accept);
 char *strtok(char *s, const char *delim);
 char *strtok_r(char *s, const char *delim, char **save);
 char *strerror(int errnum);
+char *strerror_r(int errnum, char *buf, size_t buflen);
+int strcoll(const char *a, const char *b);
+int strcoll_l(const char *a, const char *b, locale_t loc);
+size_t strxfrm(char *dst, const char *src, size_t n);
+size_t strxfrm_l(char *dst, const char *src, size_t n, locale_t loc);
 
 #endif
