@@ -2057,6 +2057,19 @@ static long sys_flock(struct task *task, u64 handle, u64 op)
 	return vfs_lock_file(file->inode, task->tgid, (int)op);
 }
 
+static long sys_file_poll(struct task *task, u64 handle)
+{
+	struct task_file *file = file_handle(task, handle);
+
+	if (!file)
+		return -EBADF;
+	if (file->pipe)
+		return pipe_poll(file->pipe);
+	if (file->inode)
+		return 3;
+	return -EBADF;
+}
+
 static long sys_net_poll(u64 fd)
 {
 	long ret;
@@ -2861,6 +2874,9 @@ static void do_syscall_inner(struct pt_regs *regs)
 		return;
 	case SYS_NET_POLL:
 		regs->rax = (u64)sys_net_poll(regs->rdi);
+		return;
+	case SYS_FILE_POLL:
+		regs->rax = (u64)sys_file_poll(task, regs->rdi);
 		return;
 	case SYS_NET_CLOSE:
 		regs->rax = (u64)sys_net_close(regs->rdi);

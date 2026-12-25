@@ -200,3 +200,20 @@ long pipe_write(struct pipe *p, const void *buf, u32 len)
 		task_sleep_ms(2);
 	}
 }
+long pipe_poll(struct pipe *p)
+{
+	unsigned long flags;
+	long ev = 0;
+
+	if (!p)
+		return 0;
+	flags = irq_save_flags();
+	if (p->count > 0 || !p->writers)
+		ev |= 1;
+	if (p->count < p->capacity || !p->readers)
+		ev |= 2;
+	if (!p->writers)
+		ev |= 4;
+	irq_restore_flags(flags);
+	return ev;
+}

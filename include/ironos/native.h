@@ -239,6 +239,7 @@ long ironos_net_recv(long fd, void *buf, size_t len,
 long ironos_net_close(long fd);
 
 long ironos_net_poll(long fd);
+long ironos_file_poll(long handle);
 
 long ironos_net_dns(const char *host, unsigned int *out_ip);
 

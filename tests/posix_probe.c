@@ -180,7 +180,29 @@ static void test_pipe_dirs(void)
 	CHECK(read(p[0], buf, 2) == 2 && memcmp(buf, "hi", 2) == 0,
 	      42, "pipe read");
 	CHECK(fstat(p[0], &st) == 0 && S_ISFIFO(st.st_mode), 43, "pipe fstat");
+	{
+		struct pollfd pfd = { p[0], POLLIN, 0 };
+
+		CHECK(poll(&pfd, 1, 0) == 0 && pfd.revents == 0, 44,
+		      "pipe poll empty");
+		CHECK(write(p[1], "x", 1) == 1, 44, "pipe poll write");
+		pfd.fd = p[0];
+		pfd.events = POLLIN;
+		CHECK(poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLIN), 44,
+		      "pipe poll readable");
+		CHECK(read(p[0], &buf[0], 1) == 1, 44, "pipe poll drain");
+	}
 	CHECK(close(p[0]) == 0 && close(p[1]) == 0, 44, "pipe close");
+	{
+		struct pollfd pfd = { -1, POLLIN, 0 };
+
+		CHECK(pipe(p) == 0, 44, "pipe hup create");
+		CHECK(close(p[1]) == 0, 44, "pipe hup close write");
+		pfd.fd = p[0];
+		CHECK(poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLHUP), 44,
+		      "pipe poll hup");
+		CHECK(close(p[0]) == 0, 44, "pipe hup close read");
+	}
 
 	(void)rmdir(SUB_DIR);
 	CHECK(mkdir(SUB_DIR, 0755) == 0, 45, "mkdir");

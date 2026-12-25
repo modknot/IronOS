@@ -111,6 +111,11 @@ long ironos_file_open(const char *path, unsigned int flags)
 	return ironos_syscall2(IRONOS_SYS_FILE_OPEN, (uintptr_t)path, flags);
 }
 
+long ironos_file_poll(long handle)
+{
+	return ironos_syscall2(IRONOS_SYS_FILE_POLL, (uintptr_t)handle, 0);
+}
+
 long ironos_file_read(long handle, void *buffer, size_t length)
 {
 	return ironos_syscall3(IRONOS_SYS_FILE_READ, (uintptr_t)handle,

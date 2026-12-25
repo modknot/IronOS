@@ -44,6 +44,19 @@ static int socket_revents(int fd, short events)
 	}
 	if (kind == POSIX_FD_EVENTFD)
 		return posix_eventfd_revents(handle, events);
+	if (kind == POSIX_FD_FILE) {
+		long ev = ironos_file_poll(handle);
+
+		if (ev < 0)
+			return POLLERR;
+		if ((events & (POLLIN | POLLRDNORM)) && (ev & 1))
+			revents |= POLLIN;
+		if ((events & (POLLOUT | POLLWRNORM)) && (ev & 2))
+			revents |= POLLOUT;
+		if (ev & 4)
+			revents |= POLLHUP;
+		return revents;
+	}
 	if (kind == POSIX_FD_EPOLL) {
 		if (events & POLLIN)
 			revents |= POLLIN;
