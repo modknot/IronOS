@@ -16,6 +16,7 @@
 #include <sched.h>
 #include <semaphore.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1971,6 +1972,34 @@ static void test_signals(void)
 	puts("posix_probe: signals ok");
 }
 
+static void test_posix_spawn(void)
+{
+	posix_spawn_file_actions_t fa;
+	posix_spawnattr_t at;
+	char *argv[3];
+	pid_t pid = 0;
+	int status = 0;
+	int rc;
+
+	argv[0] = (char *)"posixprobe";
+	argv[1] = (char *)"child";
+	argv[2] = 0;
+	CHECK(posix_spawnattr_init(&at) == 0 &&
+	      posix_spawnattr_setflags(&at, 0) == 0, 683, "spawnattr init");
+	CHECK(posix_spawn_file_actions_init(&fa) == 0, 684,
+	      "file actions init");
+	rc = posix_spawn(&pid, "/iron/work/posixprobe.mexi", &fa, &at, argv, 0);
+	CHECK(rc == 0 && pid > 0, 685, "posix_spawn");
+	CHECK(waitpid(pid, &status, 0) == pid, 686, "posix_spawn wait");
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 42, 687,
+	      "posix_spawn status");
+	CHECK(posix_spawnp(&pid, "missing-ironos-prog", 0, 0, argv, 0) == ENOENT,
+	      688, "posix_spawnp missing");
+	(void)posix_spawn_file_actions_destroy(&fa);
+	(void)posix_spawnattr_destroy(&at);
+	printf("posix_probe: posix_spawn ok\n");
+}
+
 static void test_wait(void)
 {
 	char *argv[3];
@@ -2027,6 +2056,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_dlopen();
 	test_signals();
 	test_wait();
+	test_posix_spawn();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }
