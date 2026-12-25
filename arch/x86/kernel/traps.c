@@ -2,6 +2,7 @@
 #include <asm/io.h>
 #include <asm/irq.h>
 #include <asm/ptrace.h>
+#include <ironos/signal.h>
 #include <kernel/printk.h>
 #include <kernel/lapic.h>
 #include <kernel/proc.h>
@@ -77,8 +78,16 @@ static void do_exception(struct pt_regs *regs)
 		    user_handle_page_fault(read_cr2()) == 0)
 			return;
 		sig = exception_signal(regs->vector);
-		if (task_raise_signal(regs, sig))
-			return;
+		{
+			u64 fault_addr = regs->vector == 14 ? read_cr2() : 0;
+			u32 fault_code = (regs->vector == 14 &&
+					  (regs->error & 1)) ?
+				IRONOS_SEGV_ACCERR : IRONOS_SEGV_MAPERR;
+
+			if (task_raise_signal(regs, sig, fault_addr,
+					      fault_code))
+				return;
+		}
 		if (regs->vector < 32)
 			name = exception_names[regs->vector];
 		printk("user: pid %u terminated by %s at 0x%llx\n",

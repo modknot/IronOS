@@ -107,6 +107,7 @@
 #define SYS_EXIT_GROUP 89
 #define SYS_GETTID 90
 #define SYS_TKILL 91
+#define SYS_RT_SIGACTION 92
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

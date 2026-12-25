@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <ironos/start.h>
 #include <ironos/native.h>
+#include <ironos/signal.h>
 
 #define PROBE_DIR "/iron/work/sysprobe"
 #define PROBE_FILE PROBE_DIR "/data.txt"
@@ -93,6 +94,25 @@ static void on_segv_quit(int sig)
 {
 	(void)sig;
 	ironos_exit_code(0);
+}
+
+static void segv_resume(void)
+{
+	ironos_exit_code(0);
+}
+
+static void on_segv_info(int sig, void *vinfo, void *vuc)
+{
+	struct ironos_siginfo *info = vinfo;
+	struct ironos_ucontext *uc = vuc;
+
+	if (sig != 11 || info->si_signo != 11 ||
+	    info->si_code != IRONOS_SEGV_MAPERR ||
+	    info->fields.fault.si_addr != (void *)(uintptr_t)0x12345000 ||
+	    !uc->uc_mcontext.gregs[IRONOS_REG_RIP])
+		ironos_exit_code(7);
+	uc->uc_mcontext.gregs[IRONOS_REG_RIP] =
+		(uint64_t)(uintptr_t)segv_resume;
 }
 
 static void touch_unmapped(void)
@@ -198,6 +218,13 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		if (!group_tid_ok)
 			ironos_exit_group(6);
 		ironos_exit_group(5);
+	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "segvinfo")) {
+		if (ironos_sigaction_info(11, on_segv_info,
+					  ironos_sigreturn_restorer) != 0)
+			ironos_exit_code(4);
+		touch_unmapped();
+		ironos_exit_code(9);
 	}
 	if (start->argc > 1 && texts_equal(start->argv[1], "segv")) {
 		if (ironos_sigaction(11, on_segv_quit,
@@ -770,6 +797,21 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		REQUIRE(ironos_wait(pp, &pcode) == pp, 191);
 		REQUIRE(pcode == 139, 192);
 		put_text("sysprobe: mprotect none/ro protection ok\n");
+	}
+
+	{
+		char *info_argv[3];
+		unsigned int icode = 0;
+		long ip;
+
+		info_argv[0] = start->execfn;
+		info_argv[1] = "segvinfo";
+		info_argv[2] = 0;
+		ip = ironos_spawn(start->execfn, info_argv);
+		REQUIRE(ip > 0, 193);
+		REQUIRE(ironos_wait(ip, &icode) == ip, 194);
+		REQUIRE(icode == 0, 195);
+		put_text("sysprobe: SIGSEGV siginfo/ucontext sigreturn ok\n");
 	}
 
 	put_text("sysprobe: PASS\n");

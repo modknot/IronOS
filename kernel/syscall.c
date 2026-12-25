@@ -10,6 +10,7 @@
 #include <asm/io.h>
 #include <kernel/acpi.h>
 #include <asm/ptrace.h>
+#include <ironos/signal.h>
 #include <kernel/errno.h>
 #include <kernel/fs.h>
 #include <kernel/pipe.h>
@@ -954,6 +955,15 @@ static long sys_sigaction(struct task *task, u64 sig, u64 handler,
 			  u64 restorer)
 {
 	return task_sigaction(task, (u32)sig, handler, restorer);
+}
+
+static long sys_rt_sigaction(struct task *task, u64 sig, u64 handler,
+			     u64 restorer, u64 flags)
+{
+	if (flags & ~(u64)IRONOS_SA_SIGINFO)
+		return -EINVAL;
+	return task_rt_sigaction(task, (u32)sig, handler, restorer,
+				 (u32)flags);
 }
 
 static long sys_console_read(struct task *task, u64 addr, u64 length)
@@ -2419,6 +2429,11 @@ static void do_syscall_inner(struct pt_regs *regs)
 	case SYS_SIGACTION:
 		regs->rax = (u64)sys_sigaction(task, regs->rdi, regs->rsi,
 					       regs->rdx);
+		return;
+
+	case SYS_RT_SIGACTION:
+		regs->rax = (u64)sys_rt_sigaction(task, regs->rdi, regs->rsi,
+						  regs->rdx, regs->r10);
 		return;
 
 	case SYS_SIGRETURN:

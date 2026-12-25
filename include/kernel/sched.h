@@ -57,6 +57,7 @@ enum task_state {
 
 struct task_signal {
 	u32 refs;
+	u32 flags[TASK_SIG_MAX + 1];
 	u64 handler[TASK_SIG_MAX + 1];
 	u64 restorer[TASK_SIG_MAX + 1];
 };
@@ -100,8 +101,13 @@ struct task {
 	struct task_files *file_table;
 	struct task_signal *sig;
 	u64 sig_frame[TASK_SIG_DEPTH][TASK_SIG_FRAME_WORDS];
+	u8 sig_user_frame[TASK_SIG_DEPTH];
+	u8 sig_pad[3];
 	u32 sig_pending;
 	u32 sig_depth;
+	u32 sig_fault_code;
+	u32 sig_pad2;
+	u64 sig_fault_addr;
 	u64 futex_key;
 	u8 futex_waiting;
 	u8 futex_pad[7];
@@ -137,9 +143,12 @@ long task_try_wait_child(u32 pid, u32 *code);
 int task_signal(u32 pid, u32 sig);
 int task_signal_tgid(u32 tgid, u32 sig);
 int task_sigaction(struct task *t, u32 sig, u64 handler, u64 restorer);
+int task_rt_sigaction(struct task *t, u32 sig, u64 handler, u64 restorer,
+		      u32 flags);
 int task_sigreturn(struct task *t, struct pt_regs *regs);
 void task_deliver_signal(struct pt_regs *regs);
-int task_raise_signal(struct pt_regs *regs, u32 sig);
+int task_raise_signal(struct pt_regs *regs, u32 sig, u64 fault_addr,
+		      u32 fault_code);
 int task_has_signal_handler(struct task *t, u32 sig);
 long task_futex_wait(u64 key, u32 expected, u64 timeout_ms);
 long task_futex_wake(u64 key, u32 count);

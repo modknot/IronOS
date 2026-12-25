@@ -115,6 +115,10 @@ long ironos_kill(long pid, int signal);
 long ironos_sigaction(int signal, void (*handler)(int),
 				    void (*restorer)(void));
 
+long ironos_sigaction_info(int signal,
+			   void (*handler)(int, void *, void *),
+			   void (*restorer)(void));
+
 __attribute__((naked, noreturn)) void
 ironos_sigreturn_restorer(void);
 

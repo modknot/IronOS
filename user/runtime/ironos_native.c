@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <ironos/native.h>
+#include <ironos/signal.h>
 
 long ironos_syscall0(long number)
 {
@@ -315,6 +316,15 @@ long ironos_sigaction(int signal, void (*handler)(int),
 {
 	return ironos_syscall3(IRONOS_SYS_SIGACTION, (uintptr_t)signal,
 			       (uintptr_t)handler, (uintptr_t)restorer);
+}
+
+long ironos_sigaction_info(int signal,
+				   void (*handler)(int, void *, void *),
+				   void (*restorer)(void))
+{
+	return ironos_syscall4(IRONOS_SYS_RT_SIGACTION, (uintptr_t)signal,
+			       (uintptr_t)handler, (uintptr_t)restorer,
+			       IRONOS_SA_SIGINFO);
 }
 
 __attribute__((naked, noreturn)) void
