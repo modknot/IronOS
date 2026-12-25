@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <errno.h>
 #include <ironos/native.h>
+#include <ironos/start.h>
 #include <sched.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -81,6 +82,34 @@ long syscall(long number, ...)
 static unsigned char aux_random[16];
 static int aux_random_ready;
 
+struct elf64_ehdr_aux {
+	unsigned char ident[16];
+	uint16_t type;
+	uint16_t machine;
+	uint32_t version;
+	uint64_t entry;
+	uint64_t phoff;
+	uint64_t shoff;
+	uint32_t flags;
+	uint16_t ehsize;
+	uint16_t phentsize;
+	uint16_t phnum;
+	uint16_t shentsize;
+	uint16_t shnum;
+	uint16_t shstrndx;
+};
+
+static int program_ehdr(struct elf64_ehdr_aux *out)
+{
+	uint64_t base = ironos_program_base;
+
+	if (!base)
+		return 0;
+	memcpy(out, (const void *)(uintptr_t)base, sizeof(*out));
+	return out->ident[0] == 0x7f && out->ident[1] == 'E' &&
+	       out->ident[2] == 'L' && out->ident[3] == 'F';
+}
+
 unsigned long getauxval(unsigned long type)
 {
 	switch (type) {
@@ -102,14 +131,34 @@ unsigned long getauxval(unsigned long type)
 		/* FPU, TSC, CMOV, CLFLUSH, MMX, FXSR, SSE and SSE2. */
 		return 0x0000000005806ba1UL;
 	case AT_HWCAP2:
-	case AT_PHDR:
-	case AT_PHENT:
-	case AT_PHNUM:
 	case AT_BASE:
 	case AT_FLAGS:
-	case AT_ENTRY:
 	case AT_EXECFN:
 		return 0;
+	case AT_PHDR: {
+		struct elf64_ehdr_aux eh;
+
+		if (!program_ehdr(&eh) || !eh.phoff)
+			return 0;
+		return (unsigned long)(uintptr_t)(ironos_program_base + eh.phoff);
+	}
+	case AT_PHENT: {
+		struct elf64_ehdr_aux eh;
+
+		return program_ehdr(&eh) ? eh.phentsize : 0;
+	}
+	case AT_PHNUM: {
+		struct elf64_ehdr_aux eh;
+
+		return program_ehdr(&eh) ? eh.phnum : 0;
+	}
+	case AT_ENTRY: {
+		struct elf64_ehdr_aux eh;
+
+		if (!program_ehdr(&eh) || !eh.entry)
+			return 0;
+		return (unsigned long)(uintptr_t)(ironos_program_base + eh.entry);
+	}
 	case AT_RANDOM:
 		if (!aux_random_ready) {
 			(void)getrandom(aux_random, sizeof(aux_random), 0);

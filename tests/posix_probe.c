@@ -2050,6 +2050,20 @@ static void test_lock_query(void)
 	printf("posix_probe: lock query ok\n");
 }
 
+static void test_auxv_phdr(void)
+{
+	unsigned long phdr = getauxval(AT_PHDR);
+	unsigned long entry = getauxval(AT_ENTRY);
+
+	CHECK(phdr != 0 && entry != 0 && entry >= phdr, 697, "auxv phdr entry");
+	CHECK(getauxval(AT_PHENT) == 56 && getauxval(AT_PHNUM) > 0 &&
+	      getauxval(AT_PHNUM) < 64, 698, "auxv phdr count");
+	CHECK(phdr >= ironos_program_base &&
+	      phdr < ironos_program_base + 1024 * 1024, 699,
+	      "auxv phdr in image");
+	printf("posix_probe: auxv phdr ok\n");
+}
+
 static void test_wait(void)
 {
 	char *argv[3];
@@ -2126,6 +2140,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_wait();
 	test_posix_spawn();
 	test_lock_query();
+	test_auxv_phdr();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }
