@@ -22,6 +22,7 @@ UEFI_C_SRCS := \
 	kernel/panic.c \
 	kernel/time/timer.c \
 	kernel/time/boottime.c \
+	kernel/time/random.c \
 	kernel/sched/sched.c \
 	kernel/sched/sched-demo.c \
 	kernel/pipe.c \

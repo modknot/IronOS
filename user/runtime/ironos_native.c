@@ -250,6 +250,12 @@ long ironos_clock_gettime(int clock, struct ironos_timespec *ts)
 			       (uintptr_t)ts);
 }
 
+long ironos_getrandom(void *buf, size_t len, unsigned int flags)
+{
+	return ironos_syscall3(IRONOS_SYS_GETRANDOM, (uintptr_t)buf, len,
+			       flags);
+}
+
 long ironos_rt_sigaction(int signal, void (*handler)(int, void *, void *),
 			 void (*restorer)(void), uint32_t flags)
 {

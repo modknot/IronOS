@@ -23,6 +23,7 @@
 #include <kernel/locks.h>
 #include <kernel/net_svc.h>
 #include <kernel/printk.h>
+#include <kernel/random.h>
 #include <kernel/proc.h>
 #include <kernel/rtc.h>
 #include <kernel/sched.h>
@@ -302,6 +303,31 @@ static long sys_clock_gettime(struct task *task, u64 clock, u64 addr)
 		return -EFAULT;
 	memcpy((void *)(uintptr_t)addr, &ts, sizeof(ts));
 	return 0;
+}
+
+static long sys_getrandom(struct task *task, u64 addr, u64 len, u64 flags)
+{
+	u8 buf[256];
+	u64 cr3 = read_cr3();
+	u64 done = 0;
+
+	(void)task;
+	if (flags)
+		return -EINVAL;
+	if (len > (1ULL << 20))
+		len = 1ULL << 20;
+	while (done < len) {
+		size_t chunk = (size_t)(len - done);
+
+		if (chunk > sizeof(buf))
+			chunk = sizeof(buf);
+		if (!user_range_writable(cr3, addr + done, chunk))
+			return done ? (long)done : -EFAULT;
+		random_bytes(buf, chunk);
+		memcpy((void *)(uintptr_t)(addr + done), buf, chunk);
+		done += chunk;
+	}
+	return (long)done;
 }
 
 static struct task_file *file_handle(struct task *task, u64 handle)
@@ -2683,6 +2709,11 @@ static void do_syscall_inner(struct pt_regs *regs)
 
 	case SYS_CLOCK_GETTIME:
 		regs->rax = (u64)sys_clock_gettime(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_GETRANDOM:
+		regs->rax = (u64)sys_getrandom(task, regs->rdi, regs->rsi,
+					       regs->rdx);
 		return;
 
 	case SYS_TTY_SET_FG:

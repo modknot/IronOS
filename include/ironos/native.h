@@ -92,6 +92,8 @@ long ironos_rt_sigaction(int signal, void (*handler)(int, void *, void *),
 
 long ironos_clock_gettime(int clock, struct ironos_timespec *ts);
 
+long ironos_getrandom(void *buf, size_t len, unsigned int flags);
+
 void *ironos_mmap(void *addr, size_t length, int prot, int flags);
 
 long ironos_mprotect(void *addr, size_t length, int prot);

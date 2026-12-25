@@ -958,6 +958,30 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	}
 
 	{
+		unsigned char r1[32], r2[32];
+		size_t i;
+		int diff = 0;
+
+		for (i = 0; i < sizeof(r1); i++) {
+			r1[i] = 0;
+			r2[i] = 0;
+		}
+		REQUIRE(ironos_getrandom(r1, sizeof(r1), 0) ==
+			(long)sizeof(r1), 222);
+		REQUIRE(ironos_getrandom(r2, sizeof(r2), 0) ==
+			(long)sizeof(r2), 223);
+		for (i = 0; i < sizeof(r1); i++) {
+			if (r1[i])
+				diff = 1;
+			if (r1[i] != r2[i])
+				diff |= 2;
+		}
+		REQUIRE(diff == 3, 224);
+		REQUIRE(ironos_getrandom(r1, sizeof(r1), 1) < 0, 225);
+		put_text("sysprobe: getrandom ok\n");
+	}
+
+	{
 		char *alt_argv[3];
 		unsigned int acode = 0;
 		long ap;
