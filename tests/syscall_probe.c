@@ -108,7 +108,8 @@ static void on_segv_info(int sig, void *vinfo, void *vuc)
 
 	if (sig != 11 || info->si_signo != 11 ||
 	    info->si_code != IRONOS_SEGV_MAPERR ||
-	    info->fields.fault.si_addr != (void *)(uintptr_t)0x12345000 ||
+	    info->fields.fault.si_addr !=
+		(void *)(uintptr_t)0x8020000000ULL ||
 	    !uc->uc_mcontext.gregs[IRONOS_REG_RIP])
 		ironos_exit_code(7);
 	uc->uc_mcontext.gregs[IRONOS_REG_RIP] =
@@ -117,7 +118,7 @@ static void on_segv_info(int sig, void *vinfo, void *vuc)
 
 static void touch_unmapped(void)
 {
-	volatile int *p = (volatile int *)(uintptr_t)0x12345000;
+	volatile int *p = (volatile int *)(uintptr_t)0x8020000000ULL;
 
 	*p = 1;
 }
