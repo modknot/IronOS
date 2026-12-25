@@ -2,6 +2,10 @@
 #ifndef _IRONOS_USER_SYSCALL_H
 #define _IRONOS_USER_SYSCALL_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 
@@ -109,6 +113,7 @@
 #define IRONOS_SYS_FTRUNCATE 101
 #define IRONOS_SYS_NET_POLL 102
 #define IRONOS_SYS_FILE_POLL 103
+#define IRONOS_SYS_NET_SHUTDOWN 104
 
 #define IRONOS_SPAWN_OUT_APPEND 1
 #define IRONOS_ABI_VERSION 2
@@ -336,5 +341,9 @@ struct ironos_time {
 	uint8_t second;
 	uint8_t reserved[2];
 };
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_USER_SYSCALL_H */

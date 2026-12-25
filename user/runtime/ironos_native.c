@@ -679,6 +679,12 @@ long ironos_net_close(long fd)
 	return ironos_syscall2(IRONOS_SYS_NET_CLOSE, (uintptr_t)fd, 0);
 }
 
+long ironos_net_shutdown(long fd, int how)
+{
+	return ironos_syscall2(IRONOS_SYS_NET_SHUTDOWN, (uintptr_t)fd,
+			       (uintptr_t)how);
+}
+
 long ironos_net_listen(unsigned int port)
 {
 	return ironos_syscall2(IRONOS_SYS_NET_LISTEN, port, 0);

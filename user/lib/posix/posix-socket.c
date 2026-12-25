@@ -519,14 +519,23 @@ ssize_t recvmsg(int fd, struct msghdr *msg, int flags)
 int shutdown(int fd, int how)
 {
 	struct posix_socket *s = sock_get(fd);
+	long ret;
 
-	(void)how;
 	if (!s) {
 		errno = EBADF;
 		return -1;
 	}
+	if (how != SHUT_RD && how != SHUT_WR && how != SHUT_RDWR) {
+		errno = EINVAL;
+		return -1;
+	}
 	if (s->native_fd < 0) {
 		errno = ENOTCONN;
+		return -1;
+	}
+	ret = ironos_net_shutdown(s->native_fd, how);
+	if (ret < 0) {
+		errno = (int)(-ret);
 		return -1;
 	}
 	return 0;

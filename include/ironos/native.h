@@ -2,6 +2,10 @@
 #ifndef _IRONOS_NATIVE_H
 #define _IRONOS_NATIVE_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <stddef.h>
 #include <stdint.h>
 #include <ironos/syscall.h>
@@ -237,6 +241,7 @@ long ironos_net_recv(long fd, void *buf, size_t len,
 				   unsigned int timeout_ms);
 
 long ironos_net_close(long fd);
+long ironos_net_shutdown(long fd, int how);
 
 long ironos_net_poll(long fd);
 long ironos_file_poll(long handle);
@@ -253,5 +258,9 @@ long ironos_desktop_cmd(unsigned int cmd, const void *in,
 				      void *out, size_t outlen);
 
 long ironos_tty_set_login(const char *name);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_NATIVE_H */

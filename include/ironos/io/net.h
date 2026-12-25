@@ -2,6 +2,10 @@
 #ifndef _IRONOS_IO_NET_H
 #define _IRONOS_IO_NET_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #include <ironos/io/types.h>
 
 #define ETH_ALEN		6
@@ -193,6 +197,7 @@ int net_tcp_open(u32 ip, u16 port, u32 timeout_ms);
 int net_tcp_send(int id, const void *data, u32 len);
 int net_tcp_poll(int id);
 int net_tcp_recv(int id, void *buf, u32 max, u32 timeout_ms);
+int net_tcp_shutdown(int id, int how);
 void net_tcp_close(int id);
 
 /* DNS over UDP (net/dns.c). */
@@ -232,5 +237,9 @@ long io_net_recv(long fd, void *buf, size_t len, unsigned int timeout_ms);
 long io_net_close(long fd);
 long io_net_dns(const char *host, unsigned int *out_ip);
 long io_net_dns6(const char *host, unsigned char out_ip6[16]);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* _IRONOS_IO_NET_H */

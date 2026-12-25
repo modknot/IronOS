@@ -196,6 +196,7 @@ int net_tcp_accept(int id, u32 timeout_ms);
 int net_tcp_poll(int id);
 int net_tcp_send(int id, const void *data, u32 len);
 int net_tcp_recv(int id, void *buf, u32 max, u32 timeout_ms);
+int net_tcp_shutdown(int id, int how);
 void net_tcp_close(int id);
 
 /* DNS over UDP (net/dns.c). */

@@ -48,7 +48,40 @@ __attribute__((naked, noreturn)) void _longjmp(jmp_buf env, int val)
 	__asm__ volatile("jmp longjmp\n\t");
 }
 
-__attribute__((naked, noreturn)) void siglongjmp(sigjmp_buf env, int val)
+__attribute__((naked)) int __sigsetjmp(sigjmp_buf *env, int savemask)
 {
-	__asm__ volatile("jmp longjmp\n\t");
+	__asm__ volatile(
+		"mov %rbx, 0(%rdi)\n\t"
+		"mov %rbp, 8(%rdi)\n\t"
+		"mov %r12, 16(%rdi)\n\t"
+		"mov %r13, 24(%rdi)\n\t"
+		"mov %r14, 32(%rdi)\n\t"
+		"mov %r15, 40(%rdi)\n\t"
+		"mov (%rsp), %rax\n\t"
+		"mov %rax, 56(%rdi)\n\t"
+		"lea 8(%rsp), %rax\n\t"
+		"mov %rax, 48(%rdi)\n\t"
+		"movl $0, 192(%rdi)\n\t"
+		"test %esi, %esi\n\t"
+		"jz 1f\n\t"
+		"push %rdi\n\t"
+		"lea 64(%rdi), %rdx\n\t"
+		"xor %edi, %edi\n\t"
+		"xor %esi, %esi\n\t"
+		"call sigprocmask@PLT\n\t"
+		"pop %rdi\n\t"
+		"test %eax, %eax\n\t"
+		"js 2f\n\t"
+		"movl $1, 192(%rdi)\n\t"
+		"2:\n\t"
+		"1:\n\t"
+		"xor %eax, %eax\n\t"
+		"ret\n\t");
+}
+
+void siglongjmp(sigjmp_buf env, int val)
+{
+	if (env.__saved)
+		(void)sigprocmask(SIG_SETMASK, &env.__mask, 0);
+	longjmp(env.__env, val);
 }

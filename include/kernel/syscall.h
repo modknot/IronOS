@@ -119,6 +119,7 @@
 #define SYS_FTRUNCATE 101
 #define SYS_NET_POLL 102
 #define SYS_FILE_POLL 103
+#define SYS_NET_SHUTDOWN 104
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

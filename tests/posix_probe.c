@@ -445,6 +445,13 @@ static void test_sockets(void)
 		      "recv echo");
 	}
 	CHECK(write(fd, "", 0) == 0, 340, "zero write");
+	CHECK(shutdown(fd, SHUT_WR) == 0, 343, "shutdown wr");
+	CHECK(send(fd, "x", 1, 0) == -1 && errno == EPIPE, 344,
+	      "send after shutdown");
+	CHECK(shutdown(fd, SHUT_RD) == 0 && recv(fd, buf, 1, 0) == 0, 345,
+	      "shutdown rd");
+	CHECK(shutdown(fd, 99) == -1 && errno == EINVAL, 346,
+	      "shutdown bad how");
 	CHECK(close(fd) == 0, 341, "close client");
 	CHECK(getsockname(9999, (struct sockaddr *)&named, &len) == -1 &&
 	      errno == EBADF, 342, "getsockname bad");
@@ -1551,6 +1558,28 @@ static void *dl_tls_worker(void *arg)
 	return 0;
 }
 
+static void test_sigsetjmp(void)
+{
+	sigjmp_buf jb;
+	sigset_t set, old, cur;
+	int r;
+
+	sigemptyset(&set);
+	sigaddset(&set, SIGUSR2);
+	CHECK(sigprocmask(SIG_BLOCK, &set, &old) == 0, 630, "sigsetjmp block");
+	r = sigsetjmp(jb, 1);
+	if (r == 0) {
+		sigprocmask(SIG_UNBLOCK, &set, 0);
+		siglongjmp(jb, 7);
+	}
+	sigprocmask(SIG_BLOCK, 0, &cur);
+	CHECK(r == 7 && sigismember(&cur, SIGUSR2) == 1, 631,
+	      "siglongjmp restores mask");
+	CHECK(sigprocmask(SIG_SETMASK, &old, 0) == 0, 632,
+	      "sigsetjmp restore old");
+	printf("posix_probe: sigsetjmp ok\n");
+}
+
 static void test_wchar(void)
 {
 	wchar_t buf[64];
@@ -1781,6 +1810,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_setjmp_glob();
 	test_regex();
 	test_wchar();
+	test_sigsetjmp();
 	test_dlopen();
 	test_signals();
 	test_wait();

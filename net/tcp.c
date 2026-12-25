@@ -81,6 +81,8 @@ static struct tcp_conn {
 	u32 unacked_head;
 	u32 unacked_count;
 	struct tcp_seg unacked[TCP_MAX_UNACK];
+	u8 shut_rd;
+	u8 shut_wr;
 } tcp_conns[TCP_MAX_CONNS];
 static struct tcp_conn *cur;
 
@@ -771,7 +773,7 @@ int net_tcp_send(int id, const void *data, u32 len)
 	if (id < 0 || id >= TCP_MAX_CONNS)
 		return -1;
 	cur = &tcp_conns[id];
-	if (cur->state != TCP_STATE_ESTABLISHED)
+	if (cur->state != TCP_STATE_ESTABLISHED || cur->shut_wr)
 		return -1;
 	target = cur->snd_nxt + len;
 	deadline = get_jiffies() + 8000;
@@ -831,6 +833,8 @@ int net_tcp_recv(int id, void *buf, u32 max, u32 timeout_ms)
 	if (id < 0 || id >= TCP_MAX_CONNS)
 		return -1;
 	cur = &tcp_conns[id];
+	if (cur->shut_rd)
+		return 0;
 	if (cur->rxlen == 0 && !cur->got_fin && !cur->failed && !cur->rst) {
 		deadline = get_jiffies() + timeout_ms;
 		(void)tcp_wait(deadline, data_arrived);
@@ -924,6 +928,30 @@ int net_tcp_accept(int id, u32 timeout_ms)
 	}
 }
 
+int net_tcp_shutdown(int id, int how)
+{
+	struct tcp_conn *c;
+
+	if (id < 0 || id >= TCP_MAX_CONNS || how < 0 || how > 2)
+		return -1;
+	c = &tcp_conns[id];
+	if (c->state != TCP_STATE_ESTABLISHED)
+		return -1;
+	if (how == 0 || how == 2) {
+		c->shut_rd = 1;
+		c->rxlen = 0;
+	}
+	if ((how == 1 || how == 2) && !c->shut_wr) {
+		if (!c->got_fin && !c->rst && !c->failed) {
+			tcp_send_seg(c->rip, c->rport, c->lport, c->snd_nxt,
+				     c->rcv_nxt, TCP_FIN | TCP_ACK, NULL, 0);
+			c->snd_nxt++;
+		}
+		c->shut_wr = 1;
+	}
+	return 0;
+}
+
 void net_tcp_close(int id)
 {
 	u64 deadline;
@@ -932,7 +960,7 @@ void net_tcp_close(int id)
 		return;
 	cur = &tcp_conns[id];
 	if (cur->state == TCP_STATE_ESTABLISHED && !cur->rst &&
-	    !cur->failed) {
+	    !cur->failed && !cur->shut_wr) {
 		tcp_send_seg(cur->rip, cur->rport, cur->lport, cur->snd_nxt,
 			     cur->rcv_nxt, TCP_FIN | TCP_ACK, NULL, 0);
 		cur->snd_nxt++;

@@ -2081,6 +2081,18 @@ static long sys_net_poll(u64 fd)
 	return ret;
 }
 
+static long sys_net_shutdown(u64 fd, u64 how)
+{
+	long ret;
+
+	if (how > 2)
+		return -EINVAL;
+	net_wait_irq_on();
+	ret = net_tcp_shutdown((int)fd, (int)how);
+	net_wait_irq_off();
+	return ret < 0 ? -ENOTCONN : 0;
+}
+
 static long sys_net_close(u64 fd)
 {
 	u64 cr3 = read_cr3();
@@ -2880,6 +2892,9 @@ static void do_syscall_inner(struct pt_regs *regs)
 		return;
 	case SYS_NET_CLOSE:
 		regs->rax = (u64)sys_net_close(regs->rdi);
+		return;
+	case SYS_NET_SHUTDOWN:
+		regs->rax = (u64)sys_net_shutdown(regs->rdi, regs->rsi);
 		return;
 
 	case SYS_NET_LISTEN:

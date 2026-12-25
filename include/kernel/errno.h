@@ -40,3 +40,6 @@
 const char *strerror(int err);
 
 #endif /* _IRONOS_ERRNO_H */
+#ifndef ENOTCONN
+#define ENOTCONN	107
+#endif
