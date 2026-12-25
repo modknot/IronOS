@@ -1039,6 +1039,25 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	}
 
 	{
+		struct ironos_stat st;
+		char byte = 0;
+		long fd = ironos_file_open("/sp-trunc.txt",
+					   IRONOS_OPEN_READ | IRONOS_OPEN_WRITE |
+					   IRONOS_OPEN_CREATE | IRONOS_OPEN_TRUNC);
+
+		REQUIRE(fd >= 0, 232);
+		REQUIRE(ironos_file_write(fd, "abcdef", 6) == 6, 233);
+		REQUIRE(ironos_ftruncate(fd, 3) == 0, 234);
+		REQUIRE(ironos_fstat(fd, &st) == 0 && st.size == 3, 235);
+		REQUIRE(ironos_file_seek(fd, 0, IRONOS_SEEK_END) == 3, 236);
+		REQUIRE(ironos_file_read(fd, &byte, 1) == 0, 237);
+		REQUIRE(ironos_ftruncate(9999, 1) < 0, 238);
+		REQUIRE(ironos_file_close(fd) == 0, 239);
+		REQUIRE(ironos_unlink("/sp-trunc.txt") == 0, 240);
+		put_text("sysprobe: ftruncate ok\n");
+	}
+
+	{
 		char *alt_argv[3];
 		unsigned int acode = 0;
 		long ap;

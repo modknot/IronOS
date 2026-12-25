@@ -115,6 +115,12 @@ long ironos_file_seek(long handle, long offset, int whence)
 			       (uintptr_t)offset, (uintptr_t)whence);
 }
 
+long ironos_ftruncate(long handle, unsigned long length)
+{
+	return ironos_syscall2(IRONOS_SYS_FTRUNCATE, (uintptr_t)handle,
+			       (uintptr_t)length);
+}
+
 long ironos_unlink(const char *path)
 {
 	return ironos_syscall2(IRONOS_SYS_UNLINK, (uintptr_t)path, 0);

@@ -39,6 +39,8 @@ long ironos_file_close(long handle);
 
 long ironos_file_seek(long handle, long offset, int whence);
 
+long ironos_ftruncate(long handle, unsigned long length);
+
 long ironos_unlink(const char *path);
 
 long ironos_mkdir(const char *path);

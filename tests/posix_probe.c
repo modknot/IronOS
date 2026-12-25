@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
+#include <semaphore.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +15,7 @@
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -124,6 +126,25 @@ static void test_files(void)
 		CHECK(close(d) == 0, 37, "close dup");
 	}
 	CHECK(close(fd) == 0, 38, "close fd");
+	fd = open(FILE_DIR, O_RDWR | O_CREAT | O_TRUNC, 0644);
+	CHECK(fd >= 0, 260, "open truncate");
+	CHECK(write(fd, "abcdef", 6) == 6, 261, "write 6");
+	CHECK(ftruncate(fd, 3) == 0, 262, "ftruncate");
+	CHECK(fstat(fd, &st) == 0 && st.st_size == 3, 263, "ftruncate size");
+	CHECK(lseek(fd, 0, SEEK_SET) == 0, 264, "seek after truncate");
+	{
+		char a[2], b[1];
+		struct iovec rv[2] = { { a, 2 }, { b, 1 } };
+		struct iovec wv[2] = { { (void *)"de", 2 }, { (void *)"f", 1 } };
+
+		CHECK(readv(fd, rv, 2) == 3 && memcmp(a, "ab", 2) == 0 && b[0] == 'c',
+		      265, "readv");
+		CHECK(writev(fd, wv, 2) == 3, 266, "writev");
+	}
+	CHECK(close(fd) == 0, 267, "close truncated");
+	CHECK(stat(FILE_DIR, &st) == 0 && st.st_size == 6, 268, "writev size");
+	CHECK(truncate(FILE_DIR, 2) == 0, 269, "truncate");
+	CHECK(stat(FILE_DIR, &st) == 0 && st.st_size == 2, 270, "truncate size");
 	put_text("posix_probe: files ok\n");
 }
 
@@ -324,6 +345,44 @@ static void test_threads(void)
 	CHECK(pthread_mutex_unlock(&rlock) == 0, 108, "rmutex unlock 2");
 	CHECK(pthread_mutex_destroy(&rlock) == 0, 109, "rmutex destroy");
 	(void)req;
+	{
+		pthread_rwlock_t rw = PTHREAD_RWLOCK_INITIALIZER;
+		sem_t sem;
+		struct timespec past, now;
+		int sv = 0;
+
+		CHECK(pthread_rwlock_rdlock(&rw) == 0, 110, "rw rdlock 1");
+		CHECK(pthread_rwlock_rdlock(&rw) == 0, 111, "rw rdlock 2");
+		CHECK(pthread_rwlock_trywrlock(&rw) == EBUSY, 112,
+		      "rw trywr busy");
+		CHECK(pthread_rwlock_unlock(&rw) == 0, 113, "rw unlock 1");
+		CHECK(pthread_rwlock_unlock(&rw) == 0, 131, "rw unlock 2");
+		CHECK(pthread_rwlock_wrlock(&rw) == 0, 114, "rw wrlock");
+		CHECK(pthread_rwlock_tryrdlock(&rw) == EBUSY, 115,
+		      "rw tryrd busy");
+		CHECK(pthread_rwlock_unlock(&rw) == 0, 116, "rw unlock w");
+		CHECK(pthread_rwlock_destroy(&rw) == 0, 117, "rw destroy");
+
+		CHECK(sem_init(&sem, 0, 1) == 0, 118, "sem init");
+		CHECK(sem_wait(&sem) == 0, 119, "sem wait");
+		CHECK(sem_trywait(&sem) == EAGAIN, 120, "sem trywait");
+		CHECK(sem_post(&sem) == 0 && sem_post(&sem) == 0, 121,
+		      "sem post");
+		CHECK(sem_getvalue(&sem, &sv) == 0 && sv == 2, 122, "sem value");
+		CHECK(clock_gettime(CLOCK_REALTIME, &now) == 0, 123, "now");
+		past = now;
+		past.tv_sec--;
+		CHECK(sem_timedwait(&sem, &past) == 0, 124, "sem timedwait av");
+		CHECK(sem_wait(&sem) == 0, 125, "sem wait 2");
+		CHECK(sem_timedwait(&sem, &past) == ETIMEDOUT, 126,
+		      "sem timedwait timeout");
+		CHECK(sem_destroy(&sem) == 0, 127, "sem destroy");
+
+		CHECK(pthread_mutex_lock(&lock) == 0, 128, "cw lock");
+		CHECK(pthread_cond_timedwait(&cond, &lock, &past) == ETIMEDOUT,
+		      129, "cond timedwait timeout");
+		CHECK(pthread_mutex_unlock(&lock) == 0, 130, "cw unlock");
+	}
 	put_text("posix_probe: threads ok\n");
 }
 

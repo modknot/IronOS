@@ -1921,6 +1921,23 @@ static long sys_sysctl(struct task *task, u64 op, u64 in_addr, u64 out_addr,
 	return -EINVAL;
 }
 
+static long sys_ftruncate(struct task *task, u64 handle, u64 length)
+{
+	struct task_file *file = file_handle(task, handle);
+	long ret;
+
+	if (!file || file->pipe || !file->inode)
+		return -EBADF;
+	if (!(file->flags & OPEN_WRITE))
+		return -EBADF;
+	ret = vfs_truncate(file->inode, length);
+	if (ret < 0)
+		return ret;
+	if (task_file_pos_get(file) > length)
+		task_file_pos_set(file, length);
+	return 0;
+}
+
 static long sys_net_connect(u64 ip, u64 port, u64 timeout)
 {
 	u64 cr3 = read_cr3();
@@ -2816,6 +2833,9 @@ static void do_syscall_inner(struct pt_regs *regs)
 	case SYS_SYSCTL:
 		regs->rax = (u64)sys_sysctl(task, regs->rdi, regs->rsi,
 					    regs->rdx, regs->r10);
+		return;
+	case SYS_FTRUNCATE:
+		regs->rax = (u64)sys_ftruncate(task, regs->rdi, regs->rsi);
 		return;
 	case SYS_NET_CONNECT:
 		regs->rax = (u64)sys_net_connect(regs->rdi, regs->rsi, regs->rdx);

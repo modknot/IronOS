@@ -174,6 +174,45 @@ int pthread_cond_broadcast(pthread_cond_t *cond)
 	return 0;
 }
 
+int pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex,
+			   const struct timespec *abstime)
+{
+	struct timespec now;
+	int seq;
+	int ret;
+
+	if (!cond || !mutex || !abstime)
+		return EINVAL;
+	seq = __atomic_load_n(&cond->seq, __ATOMIC_ACQUIRE);
+	(void)pthread_mutex_unlock(mutex);
+	for (;;) {
+		long long sec, nsec, ms;
+
+		if (__atomic_load_n(&cond->seq, __ATOMIC_ACQUIRE) != seq)
+			return pthread_mutex_lock(mutex);
+		if (clock_gettime(CLOCK_REALTIME, &now) < 0)
+			break;
+		sec = (long long)abstime->tv_sec - now.tv_sec;
+		nsec = (long long)abstime->tv_nsec - now.tv_nsec;
+		if (nsec < 0) {
+			sec--;
+			nsec += 1000000000LL;
+		}
+		if (sec < 0 || (sec == 0 && nsec <= 0)) {
+			(void)pthread_mutex_lock(mutex);
+			return ETIMEDOUT;
+		}
+		ms = sec * 1000 + (nsec + 999999) / 1000000;
+		if (ms > 0x7fffffffLL)
+			ms = 0x7fffffffLL;
+		(void)ironos_futex(&cond->seq, IRONOS_FUTEX_WAIT |
+				   IRONOS_FUTEX_PRIVATE, (unsigned int)seq,
+				   (unsigned int)ms);
+	}
+	ret = pthread_mutex_lock(mutex);
+	return ret ? ret : ETIMEDOUT;
+}
+
 int pthread_once(pthread_once_t *once, void (*init)(void))
 {
 	int expected = 0;

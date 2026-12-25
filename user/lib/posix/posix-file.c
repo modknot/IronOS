@@ -198,9 +198,51 @@ int fsync(int fd)
 	long handle = 0;
 	int kind = posix_fd_kind(fd, &handle);
 
+	if (kind == POSIX_FD_NONE) {
+		errno = EBADF;
+		return -1;
+	}
 	if (kind == POSIX_FD_FILE)
 		return (int)posix_ret(ironos_fsync(handle));
-	return kind == POSIX_FD_NONE ? -1 : 0;
+	return 0;
+}
+
+int ftruncate(int fd, off_t length)
+{
+	long handle = 0;
+	int kind = posix_fd_kind(fd, &handle);
+
+	if (kind != POSIX_FD_FILE) {
+		errno = kind == POSIX_FD_NONE ? EBADF : EINVAL;
+		return -1;
+	}
+	if (length < 0) {
+		errno = EINVAL;
+		return -1;
+	}
+	return (int)posix_ret(ironos_ftruncate(handle, (unsigned long)length));
+}
+
+int truncate(const char *path, off_t length)
+{
+	int fd;
+	int ret;
+
+	if (length < 0) {
+		errno = EINVAL;
+		return -1;
+	}
+	fd = open(path, O_WRONLY);
+	if (fd < 0)
+		return -1;
+	ret = ftruncate(fd, length);
+	{
+		int saved = errno;
+
+		(void)close(fd);
+		errno = saved;
+	}
+	return ret;
 }
 
 int unlink(const char *path)

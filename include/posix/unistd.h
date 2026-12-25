@@ -20,6 +20,8 @@ ssize_t write(int fd, const void *buf, size_t count);
 int close(int fd);
 off_t lseek(int fd, off_t offset, int whence);
 int fsync(int fd);
+int ftruncate(int fd, off_t length);
+int truncate(const char *path, off_t length);
 int unlink(const char *path);
 int rmdir(const char *path);
 int mkdir(const char *path, mode_t mode);
