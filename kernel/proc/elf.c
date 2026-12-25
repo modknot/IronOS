@@ -1588,11 +1588,7 @@ long user_thread_create(u64 entry, u64 stack, u64 arg, u64 fs_base)
 	    stack <= USER_CODE_BASE || stack > USER_REGION_END ||
 	    (stack & 7))
 		return -EINVAL;
-	if (!rust_vmm_translate(image->space, entry & PAGE_MASK) ||
-	    !rust_vmm_translate(image->space, (stack - 8) & PAGE_MASK))
-		return -EFAULT;
-	if (fs_base && (fs_base < USER_CODE_BASE || fs_base >= USER_REGION_END ||
-			!rust_vmm_translate(image->space, fs_base & PAGE_MASK)))
+	if (fs_base && (fs_base < USER_CODE_BASE || fs_base >= USER_REGION_END))
 		return -EINVAL;
 
 	image->refs++;
