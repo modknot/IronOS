@@ -2557,6 +2557,17 @@ static void do_syscall_inner(struct pt_regs *regs)
 		regs->rax = (u64)sys_futex(task, regs->rdi, regs->rsi,
 					  regs->rdx, regs->r10);
 		return;
+	case SYS_SET_FS_BASE:
+		if (regs->rdi &&
+		    (regs->rdi < USER_CODE_BASE || regs->rdi >= USER_REGION_END ||
+		     !user_range_mapped(task->cr3, regs->rdi, 1)))
+			regs->rax = (u64)-EINVAL;
+		else
+			regs->rax = (u64)task_set_fs_base(regs->rdi);
+		return;
+	case SYS_GET_FS_BASE:
+		regs->rax = task_get_fs_base();
+		return;
 
 	default:
 		regs->rax = (u64)-1;

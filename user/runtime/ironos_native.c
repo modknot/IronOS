@@ -245,6 +245,18 @@ long ironos_futex(void *addr, int op, unsigned int value,
 			       (uintptr_t)op, value, timeout_ms);
 }
 
+long ironos_set_fs_base(void *base)
+{
+	return ironos_syscall2(IRONOS_SYS_SET_FS_BASE, (uintptr_t)base, 0);
+}
+
+void *ironos_get_fs_base(void)
+{
+	long result = ironos_syscall0(IRONOS_SYS_GET_FS_BASE);
+
+	return (void *)(uintptr_t)result;
+}
+
 long ironos_console_read(char *buffer, size_t length)
 {
 	return ironos_syscall2(IRONOS_SYS_CONSOLE_READ, (uintptr_t)buffer,

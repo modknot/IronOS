@@ -13,14 +13,8 @@
 #include <kernel/timer.h>
 
 #define STACK_SIZE 65536
-#define TASK_STACKS 8
+#define STACK_PAGES (STACK_SIZE / 4096)
 #define TASK_IO_MAX 4096
-
-static u8 task_stack_pool[TASK_STACKS][STACK_SIZE]
-	__attribute__((aligned(16)));
-static char task_io_buf[TASK_STACKS][TASK_IO_MAX];
-static struct task task_pool[TASK_STACKS];
-static u8 task_slot_used[TASK_STACKS];
 
 void switch_to(u64 *save_rsp, u64 new_rsp);
 void fpu_enable(void);
@@ -36,6 +30,7 @@ void user_enter_task(u64 cr3, u64 entry, u64 stack, u64 arg)
 
 extern u64 kernel_cr3_save;
 
+#define MSR_FS_BASE		0xc0000100u
 #define MSR_GS_BASE		0xc0000101u
 #define MSR_KERNEL_GS_BASE	0xc0000102u
 #define AP_IDLE_STACK_SIZE	16384
@@ -71,6 +66,15 @@ static void wrmsr_cpu(u32 msr, u64 value)
 	u32 hi = (u32)(value >> 32);
 
 	__asm__ volatile("wrmsr" : : "a"(lo), "d"(hi), "c"(msr) : "memory");
+}
+
+static u64 rdmsr_cpu(u32 msr)
+{
+	u32 lo;
+	u32 hi;
+
+	__asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
+	return ((u64)hi << 32) | lo;
 }
 
 static struct task main_task;
@@ -275,34 +279,33 @@ static void task_start(void)
 
 static struct task *task_alloc(const char *name)
 {
-	struct task *t = 0;
+	struct task *t;
+	char *io_buf;
 	u64 stack;
 	u64 *sp;
 	unsigned long flags;
-	int i;
 
-	flags = irq_save();
-	spin_lock(&sched_lock);
-
-	for (i = 0; i < TASK_STACKS; i++) {
-		if (!task_slot_used[i]) {
-			task_slot_used[i] = 1;
-			t = &task_pool[i];
-			break;
-		}
-	}
-	if (i == TASK_STACKS) {
-		spin_unlock(&sched_lock);
-		irq_restore(flags);
-		printk("sched: no free task slot\n");
+	t = kzalloc(sizeof(*t));
+	io_buf = kmalloc(TASK_IO_MAX);
+	stack = alloc_pages(STACK_PAGES);
+	if (!t || !io_buf || !stack) {
+		if (stack)
+			free_pages(stack, STACK_PAGES);
+		if (io_buf)
+			kfree(io_buf);
+		if (t)
+			kfree(t);
+		printk("sched: out of memory for task\n");
 		return 0;
 	}
 
+	flags = irq_save();
+	spin_lock(&sched_lock);
 	memset(t, 0, sizeof(*t));
 	memcpy(&t->fpu, &default_fpu, sizeof(t->fpu));
-	t->stack_slot = i;
-	t->io_buf = task_io_buf[i];
-	stack = (u64)(uintptr_t)task_stack_pool[i];
+	t->stack_slot = -1;
+	t->io_buf = io_buf;
+	t->stack_base = stack;
 
 	t->pid = next_pid++;
 	t->state = TASK_READY;
@@ -311,7 +314,6 @@ static struct task *task_alloc(const char *name)
 	t->vruntime = min_vruntime;
 	t->umask = current ? current->umask : 0022;
 	t->parent_pid = TASK_PARENT_NONE;
-	t->stack_base = stack;
 	t->kstack_top = stack + STACK_SIZE;
 	if (current) {
 		t->cred = current->cred;
@@ -382,8 +384,11 @@ static void task_reap(struct task *keep)
 				all_head = next;
 			if (t->release)
 				t->release(t);
-			if (t->stack_slot >= 0 && t->stack_slot < TASK_STACKS)
-				task_slot_used[t->stack_slot] = 0;
+			if (t->stack_base)
+				free_pages(t->stack_base, STACK_PAGES);
+			if (t->io_buf)
+				kfree(t->io_buf);
+			kfree(t);
 		} else {
 			prev = t;
 		}
@@ -397,7 +402,6 @@ void sched_init(void)
 	sched_percpu[0].self = &sched_percpu[0];
 	wrmsr_cpu(MSR_GS_BASE, (u64)(uintptr_t)&sched_percpu[0]);
 	wrmsr_cpu(MSR_KERNEL_GS_BASE, 0);
-	memset(task_slot_used, 0, sizeof(task_slot_used));
 	fpu_enable();
 	fpu_default_init(&default_fpu);
 	memset(&main_task, 0, sizeof(main_task));
@@ -646,6 +650,8 @@ void schedule(void)
 	sc->resched = 0;
 
 	spin_unlock(&sched_lock);
+	prev->fs_base = rdmsr_cpu(MSR_FS_BASE);
+	wrmsr_cpu(MSR_FS_BASE, next->fs_base);
 	fpu_save(&prev->fpu);
 	fpu_restore(&next->fpu);
 	switch_to(&prev->kernel_rsp, next->kernel_rsp);
@@ -944,6 +950,21 @@ int task_signal(u32 pid, u32 sig)
 struct task *task_current(void)
 {
 	return current;
+}
+
+long task_set_fs_base(u64 base)
+{
+	unsigned long flags = irq_save();
+
+	current->fs_base = base;
+	wrmsr_cpu(MSR_FS_BASE, base);
+	irq_restore(flags);
+	return 0;
+}
+
+u64 task_get_fs_base(void)
+{
+	return current->fs_base;
 }
 
 struct task *task_first(void)

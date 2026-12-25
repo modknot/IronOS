@@ -93,6 +93,7 @@ struct task {
 	u64 futex_key;
 	u8 futex_waiting;
 	u8 futex_pad[7];
+	u64 fs_base;
 	struct task_fpu fpu;
 };
 
@@ -124,6 +125,8 @@ void task_deliver_signal(struct pt_regs *regs);
 int task_has_signal_handler(struct task *t, u32 sig);
 long task_futex_wait(u64 key, u32 expected, u64 timeout_ms);
 long task_futex_wake(u64 key, u32 count);
+long task_set_fs_base(u64 base);
+u64 task_get_fs_base(void);
 
 struct task *task_current(void);
 struct task *task_first(void);

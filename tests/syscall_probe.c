@@ -497,6 +497,47 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		put_text("sysprobe: signal handler ok\n");
 	}
 
+	{
+		unsigned long tls[4];
+		unsigned long got = 0;
+
+		tls[0] = 0x1234abcdUL;
+		tls[1] = 0x5678UL;
+		REQUIRE(ironos_set_fs_base(tls) == 0, 152);
+		__asm__ volatile("movq %%fs:0, %0" : "=r"(got));
+		REQUIRE(got == tls[0], 153);
+		REQUIRE(ironos_get_fs_base() == tls, 154);
+		REQUIRE(ironos_set_fs_base((void *)0x1000) < 0, 155);
+		REQUIRE(ironos_set_fs_base(0) == 0, 156);
+		REQUIRE(ironos_get_fs_base() == 0, 157);
+		put_text("sysprobe: tls fs base ok\n");
+	}
+
+	{
+		long pids[12];
+		char *task_argv[3];
+		unsigned int code = 0;
+		int i;
+		int ok = 1;
+
+		task_argv[0] = start->execfn;
+		task_argv[1] = "sleeper";
+		task_argv[2] = 0;
+		for (i = 0; i < 12; i++) {
+			pids[i] = ironos_spawn(start->execfn, task_argv);
+			if (pids[i] <= 0) {
+				ok = 0;
+				break;
+			}
+		}
+		REQUIRE(ok, 158);
+		for (i = 0; i < 12; i++)
+			REQUIRE(ironos_kill(pids[i], 2) == 0, 159);
+		for (i = 0; i < 12; i++)
+			REQUIRE(ironos_wait(pids[i], &code) == pids[i], 160);
+		put_text("sysprobe: 12 concurrent tasks ok\n");
+	}
+
 	put_text("sysprobe: PASS\n");
 	ironos_exit();
 }

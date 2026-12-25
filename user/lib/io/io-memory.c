@@ -111,6 +111,16 @@ long io_futex(void *addr, int op, unsigned int value,
 	return ironos_futex(addr, op, value, timeout_ms);
 }
 
+long io_set_fs_base(void *base)
+{
+	return ironos_set_fs_base(base);
+}
+
+void *io_get_fs_base(void)
+{
+	return ironos_get_fs_base();
+}
+
 long io_shm_open(unsigned int key, size_t pages)
 {
 	return ironos_shm_open(key, pages);

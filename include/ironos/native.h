@@ -87,6 +87,10 @@ long ironos_munmap(void *addr, size_t length);
 long ironos_futex(void *addr, int op, unsigned int value,
 		  unsigned long timeout_ms);
 
+long ironos_set_fs_base(void *base);
+
+void *ironos_get_fs_base(void);
+
 long ironos_console_read(char *buffer, size_t length);
 
 void *ironos_mmap_file(long handle, size_t length, int prot);

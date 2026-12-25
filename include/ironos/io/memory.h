@@ -37,6 +37,8 @@ long io_mprotect(void *addr, size_t length, int prot);
 long io_munmap(void *addr, size_t length);
 long io_futex(void *addr, int op, unsigned int value,
 	      unsigned long timeout_ms);
+long io_set_fs_base(void *base);
+void *io_get_fs_base(void);
 long io_shm_open(unsigned int key, size_t pages);
 void *io_shm_map(long id, int prot);
 
