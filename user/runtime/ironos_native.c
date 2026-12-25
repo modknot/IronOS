@@ -644,6 +644,11 @@ long ironos_net_recv(long fd, void *buf, size_t len,
 			       (uintptr_t)buf, len, timeout_ms);
 }
 
+long ironos_net_poll(long fd)
+{
+	return ironos_syscall2(IRONOS_SYS_NET_POLL, (uintptr_t)fd, 0);
+}
+
 long ironos_net_close(long fd)
 {
 	return ironos_syscall2(IRONOS_SYS_NET_CLOSE, (uintptr_t)fd, 0);

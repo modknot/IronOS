@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "posix-internal.h"
 #include <time.h>
+#include <sys/time.h>
 #include <sched.h>
 
 int clock_gettime(int clock_id, struct timespec *tp)
@@ -72,5 +73,21 @@ time_t time(time_t *out)
 int sched_yield(void)
 {
 	ironos_sleep(0);
+	return 0;
+}
+
+int gettimeofday(struct timeval *tv, void *tz)
+{
+	struct timespec ts;
+
+	(void)tz;
+	if (!tv) {
+		errno = EFAULT;
+		return -1;
+	}
+	if (clock_gettime(CLOCK_REALTIME, &ts) < 0)
+		return -1;
+	tv->tv_sec = ts.tv_sec;
+	tv->tv_usec = ts.tv_nsec / 1000;
 	return 0;
 }

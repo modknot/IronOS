@@ -14,6 +14,7 @@ enum posix_fd_kind {
 	POSIX_FD_CONSOLE_IN,
 	POSIX_FD_CONSOLE_OUT,
 	POSIX_FD_FILE,
+	POSIX_FD_SOCKET,
 };
 
 void posix_fds_init(void);
@@ -21,6 +22,12 @@ int posix_fd_kind(int fd, long *handle);
 int posix_fd_install(int start, int kind, long handle);
 int posix_fd_assign(int fd, int kind, long handle);
 void posix_fd_clear(int fd);
+
+int posix_socket_release(long handle);
+int posix_socket_addref(long handle);
+int posix_socket_getflags(long handle);
+int posix_socket_setflags(long handle, int flags);
+long posix_socket_native(long handle);
 
 struct posix_thread;
 

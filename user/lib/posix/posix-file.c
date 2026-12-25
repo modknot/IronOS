@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "posix-internal.h"
 #include <fcntl.h>
+#include <stdarg.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
 #include <string.h>
 #include <ironos/version.h>
 #include <sys/utsname.h>
@@ -84,25 +86,49 @@ int openat(int dirfd, const char *path, int flags, ...)
 
 int fcntl(int fd, int cmd, ...)
 {
-	long handle;
+	va_list ap;
+	long handle = 0;
+	int kind;
+	int arg = 0;
+	int ret = -1;
 
+	kind = posix_fd_kind(fd, &handle);
 	switch (cmd) {
 	case F_GETFD:
-		return posix_fd_kind(fd, 0) == POSIX_FD_NONE ? -1 : 0;
+		return kind == POSIX_FD_NONE ? -1 : 0;
 	case F_SETFD:
-		return posix_fd_kind(fd, 0) == POSIX_FD_NONE ? -1 : 0;
+		return kind == POSIX_FD_NONE ? -1 : 0;
 	case F_DUPFD:
+		va_start(ap, cmd);
+		arg = va_arg(ap, int);
+		va_end(ap);
+		(void)arg;
 		return dup(fd);
 	case F_GETFL:
-		handle = 0;
-		if (posix_fd_kind(fd, &handle) == POSIX_FD_NONE)
+		if (kind == POSIX_FD_NONE) {
+			errno = EBADF;
 			return -1;
+		}
+		if (kind == POSIX_FD_SOCKET)
+			return O_RDWR | posix_socket_getflags(handle);
 		return O_RDWR;
+	case F_SETFL:
+		va_start(ap, cmd);
+		arg = va_arg(ap, int);
+		va_end(ap);
+		if (kind == POSIX_FD_NONE) {
+			errno = EBADF;
+			return -1;
+		}
+		if (kind == POSIX_FD_SOCKET && posix_socket_setflags(handle, arg) == 0)
+			ret = 0;
+		else if (kind != POSIX_FD_SOCKET)
+			ret = 0;
+		return ret;
 	default:
 		errno = EINVAL;
 		return -1;
 	}
-	(void)handle;
 }
 
 ssize_t read(int fd, void *buf, size_t count)
@@ -117,6 +143,8 @@ ssize_t read(int fd, void *buf, size_t count)
 	}
 	if (kind == POSIX_FD_FILE)
 		return (ssize_t)posix_ret(ironos_file_read(handle, buf, count));
+	if (kind == POSIX_FD_SOCKET)
+		return recv(fd, buf, count, 0);
 	if (kind == POSIX_FD_CONSOLE_IN) {
 		size_t chunk = count > 248 ? 248 : count;
 
@@ -143,6 +171,8 @@ ssize_t write(int fd, const void *buf, size_t count)
 	}
 	if (kind == POSIX_FD_FILE)
 		return (ssize_t)posix_ret(ironos_file_write(handle, buf, count));
+	if (kind == POSIX_FD_SOCKET)
+		return send(fd, buf, count, 0);
 	if (kind == POSIX_FD_CONSOLE_OUT) {
 		ret = ironos_write(buf, count);
 		if (ret < 0) {
@@ -167,6 +197,8 @@ int close(int fd)
 	posix_fd_clear(fd);
 	if (kind == POSIX_FD_FILE)
 		return (int)posix_ret(ironos_file_close(handle));
+	if (kind == POSIX_FD_SOCKET)
+		return posix_socket_release(handle);
 	return 0;
 }
 
@@ -299,11 +331,19 @@ int dup(int oldfd)
 			errno = (int)(-newh);
 			return -1;
 		}
+	} else if (kind == POSIX_FD_SOCKET) {
+		newh = handle;
+		if (posix_socket_addref(handle) < 0) {
+			errno = EBADF;
+			return -1;
+		}
 	}
 	pfd = posix_fd_install(3, kind, newh);
 	if (pfd < 0) {
 		if (kind == POSIX_FD_FILE)
 			(void)ironos_file_close(newh);
+		else if (kind == POSIX_FD_SOCKET)
+			(void)posix_socket_release(newh);
 		errno = EMFILE;
 		return -1;
 	}
@@ -330,8 +370,23 @@ int dup2(int oldfd, int newfd)
 	}
 	if (oldfd == newfd)
 		return newfd;
+	if (oldkind == POSIX_FD_SOCKET) {
+		if (posix_socket_addref(oldhandle) < 0) {
+			errno = EBADF;
+			return -1;
+		}
+		if (kind == POSIX_FD_SOCKET)
+			(void)posix_socket_release(handle);
+		else if (kind == POSIX_FD_FILE)
+			(void)ironos_file_close(handle);
+		posix_fd_clear(newfd);
+		posix_fd_assign(newfd, POSIX_FD_SOCKET, oldhandle);
+		return newfd;
+	}
 	if (kind == POSIX_FD_FILE)
 		(void)ironos_file_close(handle);
+	else if (kind == POSIX_FD_SOCKET)
+		(void)posix_socket_release(handle);
 	posix_fd_clear(newfd);
 	if (oldkind == POSIX_FD_FILE) {
 		newh = ironos_dup(oldhandle);

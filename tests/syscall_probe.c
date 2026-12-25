@@ -1023,6 +1023,8 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		lfd = ironos_net_listen(18080);
 		REQUIRE(lfd >= 0, 226);
 		REQUIRE(ironos_net_listen(18080) < 0, 227);
+		REQUIRE(ironos_net_poll(lfd) == 0, 241);
+		REQUIRE(ironos_net_poll(9999) < 0, 242);
 		probe_argv[0] = start->execfn;
 		probe_argv[1] = "netserver";
 		probe_argv[2] = 0;

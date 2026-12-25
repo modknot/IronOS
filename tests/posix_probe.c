@@ -2,8 +2,12 @@
 #include <ironos/start.h>
 #include <ironos/native.h>
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <poll.h>
 #include <pthread.h>
 #include <sched.h>
 #include <semaphore.h>
@@ -13,7 +17,10 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/mman.h>
+#include <sys/select.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <sys/uio.h>
@@ -172,6 +179,150 @@ static void test_pipe_dirs(void)
 	CHECK(chdir("/") == 0, 49, "chdir root");
 	CHECK(rmdir(SUB_DIR) == 0, 50, "rmdir");
 	put_text("posix_probe: pipe dirs ok\n");
+}
+
+static void test_sockets(void)
+{
+	struct sockaddr_in in;
+	struct sockaddr_in peer;
+	struct sockaddr_in named;
+	socklen_t len;
+	struct in_addr a4;
+	unsigned char a6[16];
+	char text[64];
+	struct pollfd pfd;
+	fd_set rfds;
+	struct timeval tv;
+	struct addrinfo hints;
+	struct addrinfo *res = 0;
+	struct timeval rto = { 5, 0 };
+	struct hostent *he;
+	int fd;
+	int lfd;
+	int dfd;
+	int flags;
+	int sotype = 0;
+	socklen_t slen = sizeof(sotype);
+	char buf[256];
+
+	CHECK(htons(0x1234) == 0x3412 && ntohs(0x3412) == 0x1234,
+	      300, "htons");
+	CHECK(htonl(0x01020304U) == 0x04030201U &&
+	      ntohl(0x04030201U) == 0x01020304U, 301, "htonl");
+	CHECK(inet_pton(AF_INET, "127.0.0.1", &a4) == 1 &&
+	      a4.s_addr == 0x0100007fU, 302, "inet_pton v4");
+	CHECK(inet_pton(AF_INET, "300.1.1.1", &a4) == 0, 303, "inet_pton bad");
+	CHECK(inet_pton(AF_INET6, "::1", a6) == 1 && a6[0] == 0 &&
+	      a6[15] == 1, 304, "inet_pton v6");
+	CHECK(strcmp(inet_ntop(AF_INET, &a4, text, sizeof(text)),
+		     "127.0.0.1") == 0, 305, "inet_ntop v4");
+	CHECK(strcmp(inet_ntop(AF_INET6, a6, text, sizeof(text)), "::1") == 0,
+	      306, "inet_ntop v6");
+	CHECK(inet_addr("10.0.2.2") == 0x0202000aU, 307, "inet_addr");
+	CHECK(strcmp(inet_ntoa(a4), "127.0.0.1") == 0, 308, "inet_ntoa");
+
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = AF_INET;
+	hints.ai_socktype = SOCK_STREAM;
+	CHECK(getaddrinfo("10.0.2.2", "8010", &hints, &res) == 0 && res != 0,
+	      309, "getaddrinfo");
+	if (res) {
+		struct sockaddr_in *sin = (struct sockaddr_in *)res->ai_addr;
+
+		CHECK(sin->sin_family == AF_INET &&
+		      sin->sin_addr.s_addr == inet_addr("10.0.2.2") &&
+		      ntohs(sin->sin_port) == 8010 &&
+		      res->ai_socktype == SOCK_STREAM, 310, "getaddrinfo addr");
+		freeaddrinfo(res);
+	}
+	CHECK(getaddrinfo("10.0.2.2", "http", &hints, &res) == EAI_SERVICE,
+	      311, "getaddrinfo service");
+	CHECK(gai_strerror(EAI_NONAME) != 0, 312, "gai_strerror");
+	he = gethostbyname("127.0.0.1");
+	CHECK(he && he->h_length == 4 &&
+	      memcmp(he->h_addr, &a4, 4) == 0, 313, "gethostbyname");
+
+	fd = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(fd >= 3, 314, "socket");
+	CHECK(getsockopt(fd, SOL_SOCKET, SO_TYPE, &sotype, &slen) == 0 &&
+	      sotype == SOCK_STREAM, 315, "getsockopt type");
+	CHECK(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rto, sizeof(rto)) == 0,
+	      316, "setsockopt timeout");
+	CHECK(fcntl(fd, F_GETFL) >= 0, 317, "fcntl getfl");
+	dfd = dup(fd);
+	CHECK(dfd >= 3 && dfd != fd, 318, "dup socket");
+	CHECK(close(dfd) == 0, 319, "close dup socket");
+	CHECK(close(fd) == 0, 320, "close socket");
+	CHECK(socket(AF_UNIX, SOCK_STREAM, 0) == -1 && errno == EAFNOSUPPORT,
+	      321, "socket unix");
+
+	lfd = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(lfd >= 3, 322, "listen socket");
+	memset(&in, 0, sizeof(in));
+	in.sin_family = AF_INET;
+	in.sin_addr.s_addr = htonl(INADDR_ANY);
+	in.sin_port = 0;
+	CHECK(bind(lfd, (struct sockaddr *)&in, sizeof(in)) == 0, 323, "bind");
+	CHECK(listen(lfd, 4) == 0, 324, "listen");
+	memset(&named, 0, sizeof(named));
+	len = sizeof(named);
+	CHECK(getsockname(lfd, (struct sockaddr *)&named, &len) == 0 &&
+	      named.sin_family == AF_INET && ntohs(named.sin_port) != 0,
+	      325, "getsockname");
+	pfd.fd = lfd;
+	pfd.events = POLLIN;
+	CHECK(poll(&pfd, 1, 20) == 0 && pfd.revents == 0, 326, "poll idle");
+	pfd.fd = 9999;
+	pfd.events = POLLIN;
+	CHECK(poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLNVAL), 327,
+	      "poll nval");
+	FD_ZERO(&rfds);
+	FD_SET(lfd, &rfds);
+	tv.tv_sec = 0;
+	tv.tv_usec = 0;
+	CHECK(select(lfd + 1, &rfds, 0, 0, &tv) == 0, 328, "select idle");
+	flags = fcntl(lfd, F_GETFL);
+	CHECK(flags >= 0 && fcntl(lfd, F_SETFL, flags | O_NONBLOCK) == 0,
+	      329, "set nonblock");
+	CHECK(accept(lfd, 0, 0) == -1 && errno == EAGAIN, 330, "accept eagain");
+	CHECK(close(lfd) == 0, 331, "close listener");
+
+	fd = socket(AF_INET, SOCK_STREAM, 0);
+	CHECK(fd >= 3, 332, "client socket");
+	memset(&in, 0, sizeof(in));
+	in.sin_family = AF_INET;
+	in.sin_addr.s_addr = inet_addr("10.0.2.2");
+	in.sin_port = htons(8020);
+	CHECK(connect(fd, (struct sockaddr *)&in, sizeof(in)) == 0, 333,
+	      "connect host echo");
+	CHECK(setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &rto, sizeof(rto)) == 0,
+	      334, "client timeout");
+	memset(&peer, 0, sizeof(peer));
+	len = sizeof(peer);
+	CHECK(getpeername(fd, (struct sockaddr *)&peer, &len) == 0 &&
+	      peer.sin_addr.s_addr == inet_addr("10.0.2.2") &&
+	      ntohs(peer.sin_port) == 8020, 335, "getpeername");
+	{
+		const char *req = "socket-ping";
+
+		CHECK(send(fd, req, strlen(req), 0) == (ssize_t)strlen(req),
+		      336, "send echo");
+	}
+	pfd.fd = fd;
+	pfd.events = POLLIN;
+	CHECK(poll(&pfd, 1, 5000) > 0 && (pfd.revents & POLLIN), 337,
+	      "poll readable");
+	{
+		ssize_t n = recv(fd, buf, sizeof(buf) - 1, 0);
+
+		CHECK(n == 11 && memcmp(buf, "socket-ping", 11) == 0, 338,
+		      "recv echo");
+	}
+	CHECK(write(fd, "", 0) == 0, 340, "zero write");
+	CHECK(close(fd) == 0, 341, "close client");
+	CHECK(getsockname(9999, (struct sockaddr *)&named, &len) == -1 &&
+	      errno == EBADF, 342, "getsockname bad");
+	puts("posix_probe: sockets ok");
 }
 
 static void test_memory(void)
@@ -662,6 +813,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_uname_errno();
 	test_files();
 	test_pipe_dirs();
+	test_sockets();
 	test_memory();
 	test_time();
 	test_threads();

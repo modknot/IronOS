@@ -193,6 +193,7 @@ void tcp_input(const u8 *pkt, u32 len, u32 src, u32 dst);
 int net_tcp_open(u32 ip, u16 port, u32 timeout_ms);
 int net_tcp_listen(u16 port);
 int net_tcp_accept(int id, u32 timeout_ms);
+int net_tcp_poll(int id);
 int net_tcp_send(int id, const void *data, u32 len);
 int net_tcp_recv(int id, void *buf, u32 max, u32 timeout_ms);
 void net_tcp_close(int id);

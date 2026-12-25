@@ -941,3 +941,31 @@ void net_tcp_close(int id)
 	}
 	cur->state = TCP_STATE_IDLE;
 }
+
+int net_tcp_poll(int id)
+{
+	struct tcp_conn *c;
+	int events = 0;
+
+	if (id < 0 || id >= TCP_MAX_CONNS)
+		return -1;
+	c = &tcp_conns[id];
+	if (c->state == TCP_STATE_LISTEN) {
+		for (int i = 0; i < TCP_MAX_CONNS; i++) {
+			struct tcp_conn *a = &tcp_conns[i];
+
+			if (a->state == TCP_STATE_ESTABLISHED && a->passive &&
+			    !a->accepted && !a->synack &&
+			    a->lport == c->lport)
+				return 1;
+		}
+		return 0;
+	}
+	if (c->state == TCP_STATE_ESTABLISHED)
+		events |= 2;
+	if (c->rxlen > 0 || c->got_fin || c->rst || c->failed)
+		events |= 1;
+	if (c->rst || c->failed)
+		events |= 4;
+	return events;
+}
