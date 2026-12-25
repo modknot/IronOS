@@ -346,7 +346,13 @@ ssize_t ext2_write(struct inode *inode, const void *buffer,
 		return -EINVAL;
 	if (S_ISDIR(inode->mode))
 		return -EISDIR;
-	return ext2_write_node(node, buffer, count, position);
+	{
+		ssize_t ret = ext2_write_node(node, buffer, count, position);
+
+		if (ret > 0)
+			inode->size = node->size;
+		return ret;
+	}
 }
 
 int ext2_setattr(struct inode *inode, u16 mode, u32 uid, u32 gid)
