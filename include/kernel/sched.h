@@ -126,6 +126,7 @@ void sched_wake_input(void);
 int task_set_nice(u32 pid, int nice);
 void task_exit(void);
 void task_exit_code(u32 code);
+void task_exit_group(u32 code) __attribute__((noreturn));
 long task_wait_child(u32 pid, u32 *code);
 long task_try_wait_child(u32 pid, u32 *code);
 int task_signal(u32 pid, u32 sig);

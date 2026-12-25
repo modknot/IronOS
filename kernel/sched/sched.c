@@ -581,12 +581,12 @@ struct task *task_create_thread(u64 entry, u64 stack, u64 arg, u64 fs_base,
 	return t;
 }
 
-static void orphan_children(u32 pid)
+static void orphan_children(u32 tgid)
 {
 	struct task *t;
 
 	for (t = all_head; t; t = t->all_next) {
-		if (t->parent_pid == pid && (t->flags & TASK_FLAG_WAITABLE)) {
+		if (t->parent_pid == tgid && (t->flags & TASK_FLAG_WAITABLE)) {
 			t->flags &= ~TASK_FLAG_WAITABLE;
 			t->parent_pid = TASK_PARENT_NONE;
 		}
@@ -595,7 +595,8 @@ static void orphan_children(u32 pid)
 
 static void mark_dead(struct task *t, u32 code)
 {
-	orphan_children(t->pid);
+	if (t->pid == t->tgid)
+		orphan_children(t->tgid);
 	task_files_close(t);
 	t->exit_code = code;
 	t->state = TASK_DEAD;
@@ -606,7 +607,7 @@ static int take_dead_child(u32 pid, u32 *code)
 	struct task *t;
 
 	for (t = all_head; t; t = t->all_next) {
-		if (t->parent_pid != current->pid ||
+		if (t->parent_pid != current->tgid ||
 		    !(t->flags & TASK_FLAG_WAITABLE))
 			continue;
 		if (pid != 0 && pid != 0xffffffffu && t->pid != pid)
@@ -629,7 +630,7 @@ static int has_child(u32 pid)
 	struct task *t;
 
 	for (t = all_head; t; t = t->all_next) {
-		if (t->parent_pid == current->pid &&
+		if (t->parent_pid == current->tgid &&
 		    (t->flags & TASK_FLAG_WAITABLE) &&
 		    (pid == 0 || pid == 0xffffffffu || t->pid == pid))
 			return 1;
@@ -905,6 +906,30 @@ void task_exit_code(u32 code)
 	schedule();
 
 	/* A dead task is never picked again; park it if it somehow returns. */
+	for (;;)
+		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
+}
+
+void task_exit_group(u32 code)
+{
+	unsigned long flags = irq_save();
+	struct task *t;
+
+	spin_lock(&sched_lock);
+	for (t = all_head; t; t = t->all_next) {
+		if (t == current || t->tgid != current->tgid ||
+		    t->state == TASK_DEAD)
+			continue;
+		t->flags |= TASK_FLAG_SIGNALED;
+		t->exit_code = code;
+		if (t->state == TASK_SLEEPING)
+			task_wake(t);
+	}
+	mark_dead(current, code);
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
+	schedule();
+
 	for (;;)
 		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
 }

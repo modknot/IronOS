@@ -335,6 +335,13 @@ __attribute__((noreturn)) void ironos_exit(void)
 	ironos_exit_code(0);
 }
 
+__attribute__((noreturn)) void ironos_exit_group(int code)
+{
+	(void)ironos_syscall2(IRONOS_SYS_EXIT_GROUP, (uintptr_t)code, 0);
+	for (;;)
+		__asm__ volatile("hlt");
+}
+
 long ironos_tty_set_fg(uint32_t pid)
 {
 	return ironos_syscall2(IRONOS_SYS_TTY_SET_FG, pid, 0);

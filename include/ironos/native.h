@@ -93,6 +93,7 @@ void *ironos_get_fs_base(void);
 
 long ironos_thread_create(void (*entry)(void *), void *stack_top,
 			  void *arg, void *fs_base);
+void ironos_exit_group(int code) __attribute__((noreturn));
 
 long ironos_console_read(char *buffer, size_t length);
 

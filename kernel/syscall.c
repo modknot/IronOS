@@ -971,10 +971,10 @@ static long sys_console_read(struct task *task, u64 addr, u64 length)
 				return -EINTR;
 			fg = tty_get_fg();
 			if (!fg) {
-				tty_set_fg(task->pid);
-				fg = task->pid;
+				tty_set_fg(task->tgid);
+				fg = task->tgid;
 			}
-			if (fg != task->pid)
+			if (fg != task->tgid)
 				return -EPERM;
 			n = tty_poll_raw(kbuf, (size_t)length);
 			if (n > 0)
@@ -2012,7 +2012,7 @@ static long sys_spawn(struct task *task, u64 path_addr, u64 argv_addr)
 			      args, argv, &argc);
 	if (ret < 0)
 		return ret;
-	return user_exec_waited(path, argc, argv, task->pid);
+	return user_exec_waited(path, argc, argv, task->tgid);
 }
 
 static long sys_spawn_io(struct task *task, u64 path_addr, u64 argv_addr,
@@ -2138,7 +2138,7 @@ static long sys_spawn_io(struct task *task, u64 path_addr, u64 argv_addr,
 		pipe_dup(stdio.stdin_pipe, 0);
 	if (stdio.stdout_pipe)
 		pipe_dup(stdio.stdout_pipe, 1);
-	ret = user_exec_stdio(path, argc, argv, task->pid, &stdio);
+	ret = user_exec_stdio(path, argc, argv, task->tgid, &stdio);
 	if (ret < 0) {
 		if (stdio.stdin_pipe)
 			pipe_close(stdio.stdin_pipe, 0);
@@ -2163,6 +2163,9 @@ static void do_syscall_inner(struct pt_regs *regs)
 	switch (regs->rax) {
 	case SYS_EXIT:
 		task_exit_code((u32)regs->rdi);
+		return;
+	case SYS_EXIT_GROUP:
+		task_exit_group((u32)regs->rdi);
 		return;
 
 	case SYS_WRITE: {
@@ -2240,7 +2243,7 @@ static void do_syscall_inner(struct pt_regs *regs)
 	}
 
 	case SYS_GETPID:
-		regs->rax = task->pid;
+		regs->rax = task->tgid;
 		return;
 
 	case SYS_SLEEP:

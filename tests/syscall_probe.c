@@ -66,6 +66,19 @@ static void thread_worker(void *arg)
 	ironos_exit();
 }
 
+static void group_thread(void *arg)
+{
+	const char *path = arg;
+	long handle;
+
+	ironos_sleep(150);
+	handle = ironos_file_open(path, IRONOS_OPEN_WRITE |
+				  IRONOS_OPEN_CREATE | IRONOS_OPEN_TRUNC);
+	if (handle >= 0)
+		ironos_file_close(handle);
+	ironos_exit();
+}
+
 static void on_sig(int sig)
 {
 	sig_arg = sig;
@@ -146,6 +159,22 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		if (res == 0 && shared[0] == 2)
 			ironos_exit_code(0);
 		ironos_exit_code(4);
+	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "group")) {
+		void *stack = ironos_mmap(0, 65536, IRONOS_PROT_READ |
+					  IRONOS_PROT_WRITE,
+					  IRONOS_MAP_ANONYMOUS |
+					  IRONOS_MAP_PRIVATE);
+		void *top;
+
+		if (!stack)
+			ironos_exit_code(1);
+		top = (void *)((((uintptr_t)stack + 65536) & ~15UL) - 8);
+		if (ironos_thread_create(group_thread, top,
+					 (void *)(PROBE_DIR "/group-marker"),
+					 0) <= 0)
+			ironos_exit_code(2);
+		ironos_exit_group(5);
 	}
 	if (start->argc > 1 && texts_equal(start->argv[1], "sigsleep")) {
 		int i;
@@ -606,6 +635,25 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		REQUIRE(big[big_len - 1] == 'z', 170);
 		REQUIRE(ironos_munmap(big, big_len) == 0, 171);
 		put_text("sysprobe: lazy 128MB mmap ok\n");
+	}
+
+	{
+		char *group_argv[3];
+		unsigned int gcode = 0;
+		struct ironos_stat st;
+		long gp;
+
+		group_argv[0] = start->execfn;
+		group_argv[1] = "group";
+		group_argv[2] = 0;
+		(void)ironos_unlink(PROBE_DIR "/group-marker");
+		gp = ironos_spawn(start->execfn, group_argv);
+		REQUIRE(gp > 0, 172);
+		REQUIRE(ironos_wait(gp, &gcode) == gp, 173);
+		REQUIRE(gcode == 5, 174);
+		ironos_sleep(300);
+		REQUIRE(ironos_stat(PROBE_DIR "/group-marker", &st) < 0, 175);
+		put_text("sysprobe: exit_group ok\n");
 	}
 
 	put_text("sysprobe: PASS\n");
