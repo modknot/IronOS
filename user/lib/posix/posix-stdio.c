@@ -331,6 +331,19 @@ int rename(const char *oldpath, const char *newpath)
 	return (int)posix_ret(ironos_rename(oldpath, newpath));
 }
 
+int renameat(int olddirfd, const char *oldpath, int newdirfd,
+	     const char *newpath)
+{
+	char oldres[1024];
+	char newres[1024];
+
+	if (posix_at_path(olddirfd, oldpath, oldres, sizeof(oldres)) < 0)
+		return -1;
+	if (posix_at_path(newdirfd, newpath, newres, sizeof(newres)) < 0)
+		return -1;
+	return rename(oldres, newres);
+}
+
 void perror(const char *prefix)
 {
 	char buf[64];

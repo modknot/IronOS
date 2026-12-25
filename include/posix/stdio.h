@@ -66,6 +66,7 @@ int getc_unlocked(FILE *stream);
 int putc_unlocked(int c, FILE *stream);
 int remove(const char *path);
 int rename(const char *oldpath, const char *newpath);
+int renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath);
 void perror(const char *prefix);
 
 int printf(const char *fmt, ...);

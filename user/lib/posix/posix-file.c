@@ -48,6 +48,34 @@ int open(const char *path, int flags, ...)
 		nflags |= IRONOS_OPEN_CREATE;
 	if (flags & O_TRUNC)
 		nflags |= IRONOS_OPEN_TRUNC;
+	if (flags & O_DIRECTORY) {
+		struct ironos_stat st;
+		long ret = ironos_stat(path, &st);
+		int idx;
+
+		if (ret < 0) {
+			errno = (int)(-ret);
+			return -1;
+		}
+		if ((st.mode & S_IFMT) != S_IFDIR) {
+			errno = ENOTDIR;
+			return -1;
+		}
+		if (acc != O_RDONLY || (flags & (O_CREAT | O_TRUNC))) {
+			errno = EISDIR;
+			return -1;
+		}
+		idx = posix_dir_alloc(path);
+		if (idx < 0)
+			return -1;
+		pfd = posix_fd_install(3, POSIX_FD_DIR, idx);
+		if (pfd < 0) {
+			(void)posix_dir_release(idx);
+			errno = EMFILE;
+			return -1;
+		}
+		return pfd;
+	}
 	if (flags & O_EXCL) {
 		struct ironos_stat st;
 
@@ -58,6 +86,22 @@ int open(const char *path, int flags, ...)
 	}
 	fd = ironos_file_open(path, nflags);
 	if (fd < 0) {
+		if (fd == -EISDIR && acc == O_RDONLY &&
+		    !(flags & (O_CREAT | O_TRUNC)) && !(flags & O_WRONLY) &&
+		    !(flags & O_RDWR)) {
+			int idx = posix_dir_alloc(path);
+
+			if (idx >= 0) {
+				pfd = posix_fd_install(3, POSIX_FD_DIR, idx);
+
+				if (pfd < 0) {
+					(void)posix_dir_release(idx);
+					errno = EMFILE;
+					return -1;
+				}
+				return pfd;
+			}
+		}
 		errno = (int)(-fd);
 		return -1;
 	}
@@ -74,14 +118,11 @@ int open(const char *path, int flags, ...)
 
 int openat(int dirfd, const char *path, int flags, ...)
 {
-	if (!path) {
-		errno = EFAULT;
+	char resolved[1024];
+
+	if (posix_at_path(dirfd, path, resolved, sizeof(resolved)) < 0)
 		return -1;
-	}
-	if (path[0] == '/' || dirfd == AT_FDCWD)
-		return open(path, flags);
-	errno = ENOSYS;
-	return -1;
+	return open(resolved, flags);
 }
 
 int fcntl(int fd, int cmd, ...)
@@ -113,6 +154,8 @@ int fcntl(int fd, int cmd, ...)
 			return O_RDWR | posix_socket_getflags(handle);
 		if (kind == POSIX_FD_EVENTFD)
 			return O_RDWR | posix_eventfd_getflags(handle);
+		if (kind == POSIX_FD_DIR)
+			return O_RDONLY | O_DIRECTORY;
 		return O_RDWR;
 	case F_SETFL:
 		va_start(ap, cmd);
@@ -268,6 +311,8 @@ int close(int fd)
 		return posix_epoll_release(handle);
 	if (kind == POSIX_FD_EVENTFD)
 		return posix_eventfd_release(handle);
+	if (kind == POSIX_FD_DIR)
+		return posix_dir_release(handle);
 	return 0;
 }
 
@@ -418,6 +463,12 @@ int dup(int oldfd)
 			errno = EBADF;
 			return -1;
 		}
+	} else if (kind == POSIX_FD_DIR) {
+		newh = handle;
+		if (posix_dir_addref(handle) < 0) {
+			errno = EBADF;
+			return -1;
+		}
 	}
 	pfd = posix_fd_install(3, kind, newh);
 	if (pfd < 0) {
@@ -429,6 +480,8 @@ int dup(int oldfd)
 			(void)posix_epoll_release(newh);
 		else if (kind == POSIX_FD_EVENTFD)
 			(void)posix_eventfd_release(newh);
+		else if (kind == POSIX_FD_DIR)
+			(void)posix_dir_release(newh);
 		errno = EMFILE;
 		return -1;
 	}
@@ -456,10 +509,11 @@ int dup2(int oldfd, int newfd)
 	if (oldfd == newfd)
 		return newfd;
 	if (oldkind == POSIX_FD_SOCKET || oldkind == POSIX_FD_EPOLL ||
-	    oldkind == POSIX_FD_EVENTFD) {
+	    oldkind == POSIX_FD_EVENTFD || oldkind == POSIX_FD_DIR) {
 		int ar = oldkind == POSIX_FD_SOCKET ?
 			posix_socket_addref(oldhandle) :
 			oldkind == POSIX_FD_EPOLL ? posix_epoll_addref(oldhandle) :
+			oldkind == POSIX_FD_DIR ? posix_dir_addref(oldhandle) :
 			posix_eventfd_addref(oldhandle);
 
 		if (ar < 0) {
@@ -474,6 +528,8 @@ int dup2(int oldfd, int newfd)
 			(void)posix_epoll_release(handle);
 		else if (kind == POSIX_FD_EVENTFD)
 			(void)posix_eventfd_release(handle);
+		else if (kind == POSIX_FD_DIR)
+			(void)posix_dir_release(handle);
 		posix_fd_clear(newfd);
 		posix_fd_assign(newfd, oldkind, oldhandle);
 		return newfd;
@@ -486,6 +542,8 @@ int dup2(int oldfd, int newfd)
 		(void)posix_epoll_release(handle);
 	else if (kind == POSIX_FD_EVENTFD)
 		(void)posix_eventfd_release(handle);
+	else if (kind == POSIX_FD_DIR)
+		(void)posix_dir_release(handle);
 	posix_fd_clear(newfd);
 	if (oldkind == POSIX_FD_FILE) {
 		newh = ironos_dup(oldhandle);
@@ -570,6 +628,21 @@ int fstat(int fd, struct stat *out)
 		errno = EBADF;
 		return -1;
 	}
+	if (kind == POSIX_FD_DIR) {
+		const char *path = posix_dir_path(handle);
+
+		if (!path) {
+			errno = EBADF;
+			return -1;
+		}
+		ret = ironos_stat(path, &kst);
+		if (ret < 0) {
+			errno = (int)(-ret);
+			return -1;
+		}
+		fill_stat(out, &kst, 0);
+		return 0;
+	}
 	if (kind != POSIX_FD_FILE) {
 		memset(out, 0, sizeof(*out));
 		out->st_mode = S_IFCHR | 0620;
@@ -589,6 +662,25 @@ int fstat(int fd, struct stat *out)
 int chmod(const char *path, mode_t mode)
 {
 	return (int)posix_ret(ironos_chmod(path, mode));
+}
+
+int fstatat(int dirfd, const char *path, struct stat *out, int flags)
+{
+	char resolved[1024];
+
+	(void)flags;
+	if (posix_at_path(dirfd, path, resolved, sizeof(resolved)) < 0)
+		return -1;
+	return stat(resolved, out);
+}
+
+int mkdirat(int dirfd, const char *path, mode_t mode)
+{
+	char resolved[1024];
+
+	if (posix_at_path(dirfd, path, resolved, sizeof(resolved)) < 0)
+		return -1;
+	return mkdir(resolved, mode);
 }
 
 mode_t umask(mode_t mask)
@@ -731,13 +823,13 @@ int symlink(const char *target, const char *linkpath)
 
 int unlinkat(int dirfd, const char *path, int flags)
 {
-	if (dirfd != -100) {
-		errno = ENOSYS;
+	char resolved[1024];
+
+	if (posix_at_path(dirfd, path, resolved, sizeof(resolved)) < 0)
 		return -1;
-	}
 	if (flags & 0x200)
-		return rmdir(path);
-	return unlink(path);
+		return rmdir(resolved);
+	return unlink(resolved);
 }
 
 void _exit(int status)
@@ -823,10 +915,27 @@ int fchown(int fd, uid_t owner, gid_t group)
 
 int fchmodat(int dirfd, const char *path, mode_t mode, int flags)
 {
+	char resolved[1024];
+
 	(void)flags;
-	if (dirfd != -100) {
-		errno = ENOSYS;
+	if (posix_at_path(dirfd, path, resolved, sizeof(resolved)) < 0)
+		return -1;
+	return chmod(resolved, mode);
+}
+
+int fchdir(int fd)
+{
+	long handle = 0;
+	const char *path;
+
+	if (posix_fd_kind(fd, &handle) != POSIX_FD_DIR) {
+		errno = ENOTDIR;
 		return -1;
 	}
-	return chmod(path, mode);
+	path = posix_dir_path(handle);
+	if (!path) {
+		errno = EBADF;
+		return -1;
+	}
+	return (int)posix_ret(ironos_chdir(path));
 }

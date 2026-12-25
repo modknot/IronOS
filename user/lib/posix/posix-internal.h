@@ -17,6 +17,7 @@ enum posix_fd_kind {
 	POSIX_FD_SOCKET,
 	POSIX_FD_EPOLL,
 	POSIX_FD_EVENTFD,
+	POSIX_FD_DIR,
 };
 
 void posix_fds_init(void);
@@ -37,6 +38,11 @@ int posix_eventfd_release(long handle);
 int posix_eventfd_addref(long handle);
 int posix_eventfd_getflags(long handle);
 int posix_eventfd_setflags(long handle, int flags);
+int posix_dir_alloc(const char *path);
+int posix_dir_addref(long handle);
+int posix_dir_release(long handle);
+const char *posix_dir_path(long handle);
+int posix_at_path(int dirfd, const char *path, char *out, size_t outsz);
 int posix_eventfd_revents(long handle, int events);
 ssize_t posix_eventfd_read(long handle, void *buf, size_t count);
 ssize_t posix_eventfd_write(long handle, const void *buf, size_t count);

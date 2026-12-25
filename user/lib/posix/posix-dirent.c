@@ -2,6 +2,7 @@
 #include "posix-internal.h"
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -10,22 +11,46 @@
 struct posix_dir {
 	char *path;
 	unsigned long index;
+	int fd;
 	struct dirent ent;
 };
 
 DIR *opendir(const char *path)
 {
-	struct stat st;
+	int fd;
 	DIR *dir;
+	int saved;
 
 	if (!path) {
 		errno = EFAULT;
 		return 0;
 	}
-	if (stat(path, &st) < 0)
+	fd = open(path, O_RDONLY | O_DIRECTORY);
+	if (fd < 0)
 		return 0;
-	if (!S_ISDIR(st.st_mode)) {
-		errno = ENOTDIR;
+	dir = fdopendir(fd);
+	if (!dir) {
+		saved = errno;
+		(void)close(fd);
+		errno = saved;
+		return 0;
+	}
+	return dir;
+}
+
+DIR *fdopendir(int fd)
+{
+	long handle = 0;
+	const char *path;
+	DIR *dir;
+
+	if (posix_fd_kind(fd, &handle) != POSIX_FD_DIR) {
+		errno = EBADF;
+		return 0;
+	}
+	path = posix_dir_path(handle);
+	if (!path) {
+		errno = EBADF;
 		return 0;
 	}
 	dir = calloc(1, sizeof(*dir));
@@ -39,14 +64,8 @@ DIR *opendir(const char *path)
 		errno = ENOMEM;
 		return 0;
 	}
+	dir->fd = fd;
 	return dir;
-}
-
-DIR *fdopendir(int fd)
-{
-	(void)fd;
-	errno = ENOSYS;
-	return 0;
 }
 
 struct dirent *readdir(DIR *dir)
@@ -80,6 +99,12 @@ int closedir(DIR *dir)
 		errno = EBADF;
 		return -1;
 	}
+	if (dir->fd >= 0) {
+		int fd = dir->fd;
+
+		dir->fd = -1;
+		(void)close(fd);
+	}
 	free(dir->path);
 	free(dir);
 	return 0;
@@ -93,9 +118,11 @@ void rewinddir(DIR *dir)
 
 int dirfd(DIR *dir)
 {
-	(void)dir;
-	errno = ENOSYS;
-	return -1;
+	if (!dir || dir->fd < 0) {
+		errno = EINVAL;
+		return -1;
+	}
+	return dir->fd;
 }
 
 int alphasort(const struct dirent **a, const struct dirent **b)

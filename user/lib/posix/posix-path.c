@@ -40,6 +40,16 @@ int access(const char *path, int mode)
 	return 0;
 }
 
+int faccessat(int dirfd, const char *path, int mode, int flags)
+{
+	char resolved[1024];
+
+	(void)flags;
+	if (posix_at_path(dirfd, path, resolved, sizeof(resolved)) < 0)
+		return -1;
+	return access(resolved, mode);
+}
+
 int chown(const char *path, uid_t owner, gid_t group)
 {
 	long ret;

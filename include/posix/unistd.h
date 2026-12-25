@@ -56,6 +56,7 @@ int unlink(const char *path);
 int rmdir(const char *path);
 int mkdir(const char *path, mode_t mode);
 int chdir(const char *path);
+int fchdir(int fd);
 char *getcwd(char *buf, size_t size);
 int dup(int oldfd);
 int dup2(int oldfd, int newfd);
@@ -90,6 +91,7 @@ ssize_t readlink(const char *path, char *buf, size_t size);
 int link(const char *oldpath, const char *newpath);
 int symlink(const char *target, const char *linkpath);
 int unlinkat(int dirfd, const char *path, int flags);
+int faccessat(int dirfd, const char *path, int mode, int flags);
 long pathconf(const char *path, int name);
 long fpathconf(int fd, int name);
 

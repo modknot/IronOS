@@ -65,6 +65,8 @@ int fchown(int fd, uid_t owner, gid_t group);
 int utimensat(int dirfd, const char *path, const struct timespec times[2],
 	      int flags);
 int fchmodat(int dirfd, const char *path, mode_t mode, int flags);
+int fstatat(int dirfd, const char *path, struct stat *out, int flags);
+int mkdirat(int dirfd, const char *path, mode_t mode);
 int futimens(int fd, const struct timespec times[2]);
 int utime(const char *path, const void *times);
 int utimes(const char *path, const void *times);

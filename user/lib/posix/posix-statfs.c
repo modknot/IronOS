@@ -113,18 +113,13 @@ int flock(int fd, int operation)
 int utimensat(int dirfd, const char *path, const struct timespec times[2],
 	      int flags)
 {
+	char resolved[1024];
 	struct stat st;
 
 	(void)flags;
-	if (dirfd != AT_FDCWD && path && path[0] != '/') {
-		errno = ENOSYS;
+	if (posix_at_path(dirfd, path, resolved, sizeof(resolved)) < 0)
 		return -1;
-	}
-	if (!path) {
-		errno = EFAULT;
-		return -1;
-	}
-	if (stat(path, &st) < 0)
+	if (stat(resolved, &st) < 0)
 		return -1;
 	(void)times;
 	return 0;

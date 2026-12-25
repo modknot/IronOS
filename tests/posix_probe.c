@@ -1558,6 +1558,73 @@ static void *dl_tls_worker(void *arg)
 	return 0;
 }
 
+static void test_dirfd_at(void)
+{
+	struct stat st;
+	struct dirent *de;
+	char cwd[256];
+	char buf[16];
+	int d, fd, dfd, n;
+	DIR *dir;
+
+	(void)mkdir("/iron/work/dtest", 0755);
+	(void)mkdir("/iron/work/dtest/sub", 0755);
+	d = open("/iron/work/dtest", O_RDONLY | O_DIRECTORY);
+	CHECK(d >= 0, 642, "open O_DIRECTORY");
+	CHECK(fstat(d, &st) == 0 && S_ISDIR(st.st_mode), 643, "fstat dir fd");
+	fd = openat(d, "child.txt", O_CREAT | O_WRONLY | O_TRUNC);
+	CHECK(fd >= 0 && write(fd, "relative", 8) == 8, 644, "openat create");
+	close(fd);
+	CHECK(fchmodat(d, "child.txt", 0640, 0) == 0, 645, "fchmodat dirfd");
+	CHECK(utimensat(d, "child.txt", 0, 0) == 0, 646, "utimensat dirfd");
+	fd = openat(d, "sub/../child.txt", O_RDONLY);
+	n = fd >= 0 ? (int)read(fd, buf, sizeof(buf)) : -1;
+	if (fd >= 0)
+		close(fd);
+	CHECK(n == 8 && memcmp(buf, "relative", 8) == 0, 647,
+	      "openat dotdot");
+	dfd = openat(d, "sub", O_RDONLY | O_DIRECTORY);
+	CHECK(dfd >= 0, 648, "openat subdir");
+	CHECK(fchdir(dfd) == 0 && getcwd(cwd, sizeof(cwd)) &&
+	      strcmp(cwd, "/iron/work/dtest/sub") == 0, 649, "fchdir dirfd");
+	CHECK(chdir("/iron/work") == 0, 650, "chdir back");
+	close(dfd);
+	dir = fdopendir(d);
+	CHECK(dir != 0 && dirfd(dir) == d, 651, "fdopendir dirfd");
+	n = 0;
+	if (dir) {
+		while ((de = readdir(dir)) != 0)
+			if (strcmp(de->d_name, "child.txt") == 0)
+				n = 1;
+		CHECK(n == 1, 652, "readdir child");
+		CHECK(closedir(dir) == 0, 653, "closedir");
+	}
+	CHECK(fcntl(d, F_GETFL) < 0, 654, "closedir closes fd");
+	fd = open("/iron/work/dtest", O_RDONLY);
+	CHECK(fd >= 0, 655, "open dir readonly");
+	if (fd >= 0) {
+		dfd = dirfd(fdopendir(fd));
+
+		CHECK(fstatat(dfd, "child.txt", &st, 0) == 0 && st.st_size == 8, 658,
+		      "fstatat child");
+		CHECK(mkdirat(dfd, "newdir", 0755) == 0 &&
+		      faccessat(dfd, "newdir", F_OK, 0) == 0, 659,
+		      "mkdirat faccessat");
+		CHECK(renameat(dfd, "child.txt", dfd, "newdir/moved.txt") == 0 &&
+		      fstatat(dfd, "newdir/moved.txt", &st, 0) == 0 &&
+		      st.st_size == 8, 660, "renameat");
+		CHECK(unlinkat(dfd, "newdir/moved.txt", 0) == 0, 656,
+		      "unlinkat file");
+		CHECK(unlinkat(dfd, "newdir", AT_REMOVEDIR) == 0, 661,
+		      "unlinkat newdir");
+		CHECK(unlinkat(dfd, "sub", AT_REMOVEDIR) == 0, 657,
+		      "unlinkat rmdir");
+	}
+	(void)fd;
+	(void)rmdir("/iron/work/dtest");
+	printf("posix_probe: dirfd and *at ok\n");
+}
+
 static void test_udp_socket(void)
 {
 	struct sockaddr_in dst, from, local;
@@ -1851,6 +1918,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_wchar();
 	test_sigsetjmp();
 	test_udp_socket();
+	test_dirfd_at();
 	test_dlopen();
 	test_signals();
 	test_wait();
