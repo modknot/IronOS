@@ -133,10 +133,12 @@ int task_sigreturn(struct task *t, struct pt_regs *regs)
 		if (cr3 != t->cr3)
 			write_cr3(cr3);
 		restore_ucontext(regs, &uc);
+		t->sig_blocked = (u32)uc.uc_sigmask[0] & 0xfffffffdU;
 		return 0;
 	}
 	memcpy(saved, t->sig_frame[depth], sizeof(saved));
 	memcpy(regs, saved, sizeof(saved));
+	t->sig_blocked = t->sig_saved_mask[depth];
 	return 0;
 }
 
@@ -152,6 +154,8 @@ int task_raise_signal(struct pt_regs *regs, u32 sig, u64 fault_addr,
 	if (!sig || sig > TASK_SIG_MAX || !t->sig->handler[sig])
 		return 0;
 	bit = 1u << sig;
+	if (t->sig_blocked & bit)
+		return 0;
 	depth = t->sig_depth;
 	t->sig_fault_addr = fault_addr;
 	t->sig_fault_code = fault_code;
@@ -193,6 +197,7 @@ static int deliver_frame_signal(struct task *t, struct pt_regs *regs,
 
 	memset(&frame, 0, sizeof(frame));
 	fill_ucontext(&frame.uc, regs, fcode ? faddr : 0);
+	frame.uc.uc_sigmask[0] = t->sig_blocked;
 	frame.info.si_signo = (int32_t)sig;
 	frame.info.si_errno = 0;
 	if (fcode) {
@@ -215,6 +220,7 @@ static int deliver_frame_signal(struct task *t, struct pt_regs *regs,
 	t->sig_user_frame[t->sig_depth] = 1;
 	t->sig_depth++;
 	t->sig_pending &= ~(1u << sig);
+	t->sig_blocked |= 1u << sig;
 	t->sig_fault_code = 0;
 	t->sig_fault_addr = 0;
 
@@ -243,12 +249,12 @@ void task_deliver_signal(struct pt_regs *regs)
 
 	if (!t || !regs || !(t->flags & TASK_FLAG_USER) || !t->sig)
 		return;
-	if ((regs->cs & 3) != 3 || !t->sig_pending)
+	if ((regs->cs & 3) != 3)
 		return;
-	if (t->sig_depth >= TASK_SIG_DEPTH)
+	pending = t->sig_pending & ~t->sig_blocked;
+	if (!pending || t->sig_depth >= TASK_SIG_DEPTH)
 		return;
 
-	pending = t->sig_pending;
 	for (sig = 1; sig <= TASK_SIG_MAX; sig++) {
 		if (!(pending & (1u << sig)))
 			continue;
@@ -271,8 +277,10 @@ void task_deliver_signal(struct pt_regs *regs)
 
 		memcpy(t->sig_frame[t->sig_depth], regs, sizeof(*regs));
 		t->sig_user_frame[t->sig_depth] = 0;
+		t->sig_saved_mask[t->sig_depth] = t->sig_blocked;
 		t->sig_depth++;
 		t->sig_pending &= ~(1u << sig);
+		t->sig_blocked |= 1u << sig;
 
 		cr3 = read_cr3();
 		if (cr3 != t->cr3)

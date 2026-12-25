@@ -269,6 +269,33 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 			ironos_exit_code(3);
 		ironos_exit_code(4);
 	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "sigblock")) {
+		uint32_t block = 1u << 10;
+		uint32_t clear = 0;
+		uint32_t old = 0;
+		uint32_t now = 0;
+
+		if (ironos_sigaction(10, on_sig,
+				     ironos_sigreturn_restorer) != 0)
+			ironos_exit_code(4);
+		if (ironos_sigprocmask(IRONOS_SIG_BLOCK, &block, &old) != 0 ||
+		    old != 0)
+			ironos_exit_code(5);
+		if (ironos_kill(ironos_getpid(), 10) != 0)
+			ironos_exit_code(6);
+		ironos_sleep(20);
+		if (sig_seen)
+			ironos_exit_code(7);
+		if (ironos_sigprocmask(IRONOS_SIG_SETMASK, &clear, &now) != 0 ||
+		    now != block)
+			ironos_exit_code(8);
+		if (!sig_seen || sig_arg != 10)
+			ironos_exit_code(9);
+		if (ironos_sigprocmask(IRONOS_SIG_SETMASK, 0, &now) != 0 ||
+		    now != 0)
+			ironos_exit_code(10);
+		ironos_exit_code(0);
+	}
 	if (start->argc > 1 && texts_equal(start->argv[1], "sigsleep")) {
 		int i;
 
@@ -840,6 +867,21 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		REQUIRE(ironos_file_close(ddup) == 0, 208);
 		REQUIRE(ironos_unlink("/sp-dupstat.txt") == 0, 209);
 		put_text("sysprobe: dup/fstat ok\n");
+	}
+
+	{
+		char *mask_argv[3];
+		unsigned int mcode = 0;
+		long mp;
+
+		mask_argv[0] = start->execfn;
+		mask_argv[1] = "sigblock";
+		mask_argv[2] = 0;
+		mp = ironos_spawn(start->execfn, mask_argv);
+		REQUIRE(mp > 0, 210);
+		REQUIRE(ironos_wait(mp, &mcode) == mp, 211);
+		REQUIRE(mcode == 0, 212);
+		put_text("sysprobe: sigprocmask defer/unblock ok\n");
 	}
 
 	put_text("sysprobe: PASS\n");

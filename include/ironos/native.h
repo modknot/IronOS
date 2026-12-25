@@ -81,6 +81,8 @@ long ironos_dup(long oldfd);
 
 long ironos_fstat(long handle, struct ironos_stat *out);
 
+long ironos_sigprocmask(int how, const uint32_t *set, uint32_t *oldset);
+
 void *ironos_mmap(void *addr, size_t length, int prot, int flags);
 
 long ironos_mprotect(void *addr, size_t length, int prot);

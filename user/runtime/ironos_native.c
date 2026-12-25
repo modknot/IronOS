@@ -231,6 +231,12 @@ long ironos_fstat(long handle, struct ironos_stat *out)
 			       (uintptr_t)out);
 }
 
+long ironos_sigprocmask(int how, const uint32_t *set, uint32_t *oldset)
+{
+	return ironos_syscall3(IRONOS_SYS_SIGPROCMASK, (uintptr_t)how,
+			       (uintptr_t)set, (uintptr_t)oldset);
+}
+
 void *ironos_mmap(void *addr, size_t length, int prot, int flags)
 {
 	long result = ironos_syscall4(IRONOS_SYS_MMAP, (uintptr_t)addr, length,

@@ -104,9 +104,10 @@ struct task {
 	u8 sig_user_frame[TASK_SIG_DEPTH];
 	u8 sig_pad[3];
 	u32 sig_pending;
+	u32 sig_blocked;
 	u32 sig_depth;
 	u32 sig_fault_code;
-	u32 sig_pad2;
+	u32 sig_saved_mask[TASK_SIG_DEPTH];
 	u64 sig_fault_addr;
 	u64 futex_key;
 	u8 futex_waiting;

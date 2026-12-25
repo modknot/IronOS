@@ -839,7 +839,7 @@ long task_futex_wait(u64 key, u32 expected, u64 timeout_ms)
 			irq_restore(flags);
 			return 0;
 		}
-		if (current->sig_pending) {
+		if (current->sig_pending & ~current->sig_blocked) {
 			ret = -4;	/* EINTR */
 		} else if (deadline && get_jiffies() >= deadline) {
 			ret = -110;	/* ETIMEDOUT */

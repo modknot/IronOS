@@ -1015,6 +1015,41 @@ static long sys_rt_sigaction(struct task *task, u64 sig, u64 handler,
 				 (u32)flags);
 }
 
+static long sys_sigprocmask(struct task *task, u64 how, u64 set_addr,
+			    u64 old_addr)
+{
+	u64 cr3 = read_cr3();
+	u32 old = task->sig_blocked;
+	u32 set = 0;
+	u32 mask;
+	u32 next;
+
+	if (how != IRONOS_SIG_BLOCK && how != IRONOS_SIG_UNBLOCK &&
+	    how != IRONOS_SIG_SETMASK)
+		return -EINVAL;
+	if (set_addr) {
+		if (!user_range_mapped(cr3, set_addr, sizeof(set)))
+			return -EFAULT;
+		memcpy(&set, (const void *)(uintptr_t)set_addr, sizeof(set));
+	}
+	if (old_addr) {
+		if (!user_range_writable(cr3, old_addr, sizeof(old)))
+			return -EFAULT;
+		memcpy((void *)(uintptr_t)old_addr, &old, sizeof(old));
+	}
+	if (!set_addr)
+		return 0;
+	mask = set & 0x7ffffffeU & ~(1U << IRONOS_SIGKILL);
+	if (how == IRONOS_SIG_BLOCK)
+		next = old | mask;
+	else if (how == IRONOS_SIG_UNBLOCK)
+		next = old & ~mask;
+	else
+		next = mask;
+	task->sig_blocked = next;
+	return 0;
+}
+
 static long sys_console_read(struct task *task, u64 addr, u64 length)
 {
 	char kbuf[248];
@@ -2496,6 +2531,11 @@ static void do_syscall_inner(struct pt_regs *regs)
 	case SYS_SIGRETURN:
 		if (task_sigreturn(task, regs) < 0)
 			regs->rax = (u64)-EINVAL;
+		return;
+
+	case SYS_SIGPROCMASK:
+		regs->rax = (u64)sys_sigprocmask(task, regs->rdi, regs->rsi,
+						  regs->rdx);
 		return;
 
 	case SYS_TTY_SET_FG:
