@@ -46,13 +46,38 @@ static const char *exception_names[32] = {
 	"reserved",
 };
 
+static u32 exception_signal(u64 vector)
+{
+	switch (vector) {
+	case 0:
+	case 16:
+	case 19:
+		return 8;	/* SIGFPE */
+	case 1:
+	case 3:
+		return 5;	/* SIGTRAP */
+	case 6:
+		return 4;	/* SIGILL */
+	case 11:
+	case 12:
+	case 17:
+		return 7;	/* SIGBUS */
+	default:
+		return 11;	/* SIGSEGV */
+	}
+}
+
 static void do_exception(struct pt_regs *regs)
 {
 	const char *name = "unknown";
+	u32 sig;
 
 	if ((regs->cs & 3) == 3) {
 		if (regs->vector == 14 && !(regs->error & 1) &&
 		    user_handle_page_fault(read_cr2()) == 0)
+			return;
+		sig = exception_signal(regs->vector);
+		if (task_raise_signal(regs, sig))
 			return;
 		if (regs->vector < 32)
 			name = exception_names[regs->vector];
@@ -63,7 +88,7 @@ static void do_exception(struct pt_regs *regs)
 			printk("user: cr2=0x%llx error=0x%llx\n",
 			       (unsigned long long)read_cr2(),
 			       (unsigned long long)regs->error);
-		task_exit();
+		task_exit_group(128 + sig);
 		return;
 	}
 

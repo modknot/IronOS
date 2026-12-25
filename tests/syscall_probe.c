@@ -89,6 +89,19 @@ static void on_sig(int sig)
 	sig_seen = 1;
 }
 
+static void on_segv_quit(int sig)
+{
+	(void)sig;
+	ironos_exit_code(0);
+}
+
+static void touch_unmapped(void)
+{
+	volatile int *p = (volatile int *)(uintptr_t)0x12345000;
+
+	*p = 1;
+}
+
 static int texts_equal(const char *left, const char *right)
 {
 	while (*left && *left == *right) {
@@ -185,6 +198,17 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		if (!group_tid_ok)
 			ironos_exit_group(6);
 		ironos_exit_group(5);
+	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "segv")) {
+		if (ironos_sigaction(11, on_segv_quit,
+				     ironos_sigreturn_restorer) != 0)
+			ironos_exit_code(4);
+		touch_unmapped();
+		ironos_exit_code(9);
+	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "segvbare")) {
+		touch_unmapped();
+		ironos_exit_code(8);
 	}
 	if (start->argc > 1 && texts_equal(start->argv[1], "sigsleep")) {
 		int i;
@@ -664,6 +688,26 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		ironos_sleep(300);
 		REQUIRE(ironos_stat(PROBE_DIR "/group-marker", &st) < 0, 175);
 		put_text("sysprobe: exit_group ok\n");
+	}
+
+	{
+		char *segv_argv[3];
+		unsigned int scode = 0;
+		long sp;
+
+		segv_argv[0] = start->execfn;
+		segv_argv[1] = "segv";
+		segv_argv[2] = 0;
+		sp = ironos_spawn(start->execfn, segv_argv);
+		REQUIRE(sp > 0, 176);
+		REQUIRE(ironos_wait(sp, &scode) == sp, 177);
+		REQUIRE(scode == 0, 178);
+		segv_argv[1] = "segvbare";
+		sp = ironos_spawn(start->execfn, segv_argv);
+		REQUIRE(sp > 0, 179);
+		REQUIRE(ironos_wait(sp, &scode) == sp, 180);
+		REQUIRE(scode == 139, 181);
+		put_text("sysprobe: fault signal dispatch ok\n");
 	}
 
 	put_text("sysprobe: PASS\n");

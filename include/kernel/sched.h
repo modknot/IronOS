@@ -139,6 +139,7 @@ int task_signal_tgid(u32 tgid, u32 sig);
 int task_sigaction(struct task *t, u32 sig, u64 handler, u64 restorer);
 int task_sigreturn(struct task *t, struct pt_regs *regs);
 void task_deliver_signal(struct pt_regs *regs);
+int task_raise_signal(struct pt_regs *regs, u32 sig);
 int task_has_signal_handler(struct task *t, u32 sig);
 long task_futex_wait(u64 key, u32 expected, u64 timeout_ms);
 long task_futex_wake(u64 key, u32 count);

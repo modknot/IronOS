@@ -39,6 +39,26 @@ int task_sigreturn(struct task *t, struct pt_regs *regs)
 	return 0;
 }
 
+int task_raise_signal(struct pt_regs *regs, u32 sig)
+{
+	struct task *t = task_current();
+	u32 depth;
+	u32 bit;
+
+	if (!t || !t->sig || !regs || !(t->flags & TASK_FLAG_USER))
+		return 0;
+	if (!sig || sig > TASK_SIG_MAX || !t->sig->handler[sig])
+		return 0;
+	bit = 1u << sig;
+	depth = t->sig_depth;
+	t->sig_pending |= bit;
+	task_deliver_signal(regs);
+	if (t->sig_depth != depth)
+		return 1;
+	t->sig_pending &= ~bit;
+	return 0;
+}
+
 void task_deliver_signal(struct pt_regs *regs)
 {
 	struct task *t = task_current();
