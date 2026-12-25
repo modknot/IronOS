@@ -59,6 +59,39 @@ int nanosleep(const struct timespec *req, struct timespec *rem)
 	return 0;
 }
 
+int clock_nanosleep(clockid_t clock_id, int flags,
+		    const struct timespec *req, struct timespec *rem)
+{
+	if (clock_id != CLOCK_REALTIME && clock_id != CLOCK_MONOTONIC)
+		return EINVAL;
+	if (!req || req->tv_sec < 0 || req->tv_nsec < 0 ||
+	    req->tv_nsec >= 1000000000L || (flags & ~TIMER_ABSTIME))
+		return EINVAL;
+	if (!(flags & TIMER_ABSTIME)) {
+		if (nanosleep(req, rem) < 0)
+			return errno;
+		return 0;
+	}
+	for (;;) {
+		struct timespec now, left;
+
+		if (clock_gettime(clock_id, &now) < 0)
+			return errno;
+		if (req->tv_sec < now.tv_sec ||
+		    (req->tv_sec == now.tv_sec &&
+		     req->tv_nsec <= now.tv_nsec))
+			return 0;
+		left.tv_sec = req->tv_sec - now.tv_sec;
+		left.tv_nsec = req->tv_nsec - now.tv_nsec;
+		if (left.tv_nsec < 0) {
+			left.tv_sec--;
+			left.tv_nsec += 1000000000L;
+		}
+		if (nanosleep(&left, 0) < 0)
+			return errno;
+	}
+}
+
 time_t time(time_t *out)
 {
 	struct timespec ts;

@@ -154,6 +154,8 @@ int fcntl(int fd, int cmd, ...)
 			return O_RDWR | posix_socket_getflags(handle);
 		if (kind == POSIX_FD_EVENTFD)
 			return O_RDWR | posix_eventfd_getflags(handle);
+		if (kind == POSIX_FD_TIMERFD)
+			return O_RDONLY | posix_timerfd_getflags(handle);
 		if (kind == POSIX_FD_DIR)
 			return O_RDONLY | O_DIRECTORY;
 		return O_RDWR;
@@ -170,7 +172,11 @@ int fcntl(int fd, int cmd, ...)
 		else if (kind == POSIX_FD_EVENTFD &&
 			 posix_eventfd_setflags(handle, arg) == 0)
 			ret = 0;
-		else if (kind != POSIX_FD_SOCKET && kind != POSIX_FD_EVENTFD)
+		else if (kind == POSIX_FD_TIMERFD &&
+			 posix_timerfd_setflags(handle, arg) == 0)
+			ret = 0;
+		else if (kind != POSIX_FD_SOCKET && kind != POSIX_FD_EVENTFD &&
+			 kind != POSIX_FD_TIMERFD)
 			ret = 0;
 		return ret;
 	case F_DUPFD_CLOEXEC:
@@ -251,6 +257,8 @@ ssize_t read(int fd, void *buf, size_t count)
 		return recv(fd, buf, count, 0);
 	if (kind == POSIX_FD_EVENTFD)
 		return posix_eventfd_read(handle, buf, count);
+	if (kind == POSIX_FD_TIMERFD)
+		return posix_timerfd_read(handle, buf, count);
 	if (kind == POSIX_FD_CONSOLE_IN) {
 		size_t chunk = count > 248 ? 248 : count;
 
@@ -313,6 +321,8 @@ int close(int fd)
 		return posix_eventfd_release(handle);
 	if (kind == POSIX_FD_DIR)
 		return posix_dir_release(handle);
+	if (kind == POSIX_FD_TIMERFD)
+		return posix_timerfd_release(handle);
 	return 0;
 }
 
@@ -469,6 +479,12 @@ int dup(int oldfd)
 			errno = EBADF;
 			return -1;
 		}
+	} else if (kind == POSIX_FD_TIMERFD) {
+		newh = handle;
+		if (posix_timerfd_addref(handle) < 0) {
+			errno = EBADF;
+			return -1;
+		}
 	}
 	pfd = posix_fd_install(3, kind, newh);
 	if (pfd < 0) {
@@ -482,6 +498,8 @@ int dup(int oldfd)
 			(void)posix_eventfd_release(newh);
 		else if (kind == POSIX_FD_DIR)
 			(void)posix_dir_release(newh);
+		else if (kind == POSIX_FD_TIMERFD)
+			(void)posix_timerfd_release(newh);
 		errno = EMFILE;
 		return -1;
 	}
@@ -509,11 +527,14 @@ int dup2(int oldfd, int newfd)
 	if (oldfd == newfd)
 		return newfd;
 	if (oldkind == POSIX_FD_SOCKET || oldkind == POSIX_FD_EPOLL ||
-	    oldkind == POSIX_FD_EVENTFD || oldkind == POSIX_FD_DIR) {
+	    oldkind == POSIX_FD_EVENTFD || oldkind == POSIX_FD_DIR ||
+	    oldkind == POSIX_FD_TIMERFD) {
 		int ar = oldkind == POSIX_FD_SOCKET ?
 			posix_socket_addref(oldhandle) :
 			oldkind == POSIX_FD_EPOLL ? posix_epoll_addref(oldhandle) :
 			oldkind == POSIX_FD_DIR ? posix_dir_addref(oldhandle) :
+			oldkind == POSIX_FD_TIMERFD ?
+			posix_timerfd_addref(oldhandle) :
 			posix_eventfd_addref(oldhandle);
 
 		if (ar < 0) {
@@ -530,6 +551,8 @@ int dup2(int oldfd, int newfd)
 			(void)posix_eventfd_release(handle);
 		else if (kind == POSIX_FD_DIR)
 			(void)posix_dir_release(handle);
+		else if (kind == POSIX_FD_TIMERFD)
+			(void)posix_timerfd_release(handle);
 		posix_fd_clear(newfd);
 		posix_fd_assign(newfd, oldkind, oldhandle);
 		return newfd;
@@ -544,6 +567,8 @@ int dup2(int oldfd, int newfd)
 		(void)posix_eventfd_release(handle);
 	else if (kind == POSIX_FD_DIR)
 		(void)posix_dir_release(handle);
+	else if (kind == POSIX_FD_TIMERFD)
+		(void)posix_timerfd_release(handle);
 	posix_fd_clear(newfd);
 	if (oldkind == POSIX_FD_FILE) {
 		newh = ironos_dup(oldhandle);

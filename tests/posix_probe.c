@@ -43,6 +43,7 @@
 #include <regex.h>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/timerfd.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/utsname.h>
@@ -1625,6 +1626,73 @@ static void test_dirfd_at(void)
 	printf("posix_probe: dirfd and *at ok\n");
 }
 
+static void test_timerfd(void)
+{
+	struct itimerspec its, cur;
+	struct pollfd pfd;
+	uint64_t exp = 0;
+	struct timespec req = { 0, 20000000L };
+	int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC);
+	int nbfd;
+
+	CHECK(tfd >= 0, 671, "timerfd create");
+	memset(&its, 0, sizeof(its));
+	its.it_value.tv_nsec = 30000000L;
+	CHECK(timerfd_settime(tfd, 0, &its, 0) == 0, 672, "timerfd settime");
+	pfd.fd = tfd;
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	CHECK(poll(&pfd, 1, 0) == 0, 673, "timerfd poll early");
+	pfd.revents = 0;
+	CHECK(poll(&pfd, 1, 2000) == 1 && (pfd.revents & POLLIN), 674,
+	      "timerfd poll ready");
+	CHECK(read(tfd, &exp, sizeof(exp)) == 8 && exp >= 1, 675,
+	      "timerfd read expiry");
+	pfd.revents = 0;
+	CHECK(poll(&pfd, 1, 0) == 0, 676, "timerfd poll drained");
+	memset(&its, 0, sizeof(its));
+	its.it_value.tv_nsec = 5000000L;
+	its.it_interval.tv_nsec = 5000000L;
+	CHECK(timerfd_settime(tfd, 0, &its, 0) == 0, 677,
+	      "timerfd periodic arm");
+	(void)nanosleep(&req, 0);
+	exp = 0;
+	CHECK(read(tfd, &exp, sizeof(exp)) == 8 && exp >= 1, 678,
+	      "timerfd periodic read");
+	CHECK(timerfd_gettime(tfd, &cur) == 0 &&
+	      cur.it_interval.tv_nsec == 5000000L, 679, "timerfd gettime");
+	nbfd = timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK);
+	CHECK(nbfd >= 0, 680, "timerfd nonblock");
+	exp = 0;
+	CHECK(read(nbfd, &exp, sizeof(exp)) < 0 && errno == EAGAIN, 681,
+	      "timerfd nonblock empty");
+	close(nbfd);
+	close(tfd);
+	CHECK(read(tfd, &exp, sizeof(exp)) < 0 && errno == EBADF, 682,
+	      "timerfd closed");
+	printf("posix_probe: timerfd ok\n");
+}
+
+static void test_clock_nanosleep(void)
+{
+	struct timespec req = { 0, 4000000L };
+	struct timespec abs;
+
+	CHECK(clock_nanosleep(CLOCK_MONOTONIC, 0, &req, 0) == 0, 668,
+	      "clock_nanosleep relative");
+	(void)clock_gettime(CLOCK_MONOTONIC, &abs);
+	abs.tv_nsec += 4000000L;
+	if (abs.tv_nsec >= 1000000000L) {
+		abs.tv_sec++;
+		abs.tv_nsec -= 1000000000L;
+	}
+	CHECK(clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &abs, 0) == 0,
+	      669, "clock_nanosleep absolute");
+	CHECK(clock_nanosleep(99, 0, &req, 0) == EINVAL, 670,
+	      "clock_nanosleep clock");
+	printf("posix_probe: clock_nanosleep ok\n");
+}
+
 static __thread int tls_probe_val = 11;
 static __thread int tls_probe_zero;
 
@@ -1954,6 +2022,8 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_udp_socket();
 	test_dirfd_at();
 	test_tls_main();
+	test_clock_nanosleep();
+	test_timerfd();
 	test_dlopen();
 	test_signals();
 	test_wait();

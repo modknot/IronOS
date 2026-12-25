@@ -10,6 +10,8 @@ extern "C" {
 #include <stddef.h>
 #include <locale.h>
 
+typedef int clockid_t;
+
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
 #define CLOCK_PROCESS_CPUTIME_ID 2
@@ -37,7 +39,10 @@ struct tm {
 #define CLOCKS_PER_SEC 1000000L
 
 int clock_gettime(int clock_id, struct timespec *tp);
+#define TIMER_ABSTIME 1
 int nanosleep(const struct timespec *req, struct timespec *rem);
+int clock_nanosleep(clockid_t clock_id, int flags,
+		    const struct timespec *req, struct timespec *rem);
 time_t time(time_t *out);
 clock_t clock(void);
 double difftime(time_t end, time_t start);

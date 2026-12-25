@@ -18,6 +18,7 @@ enum posix_fd_kind {
 	POSIX_FD_EPOLL,
 	POSIX_FD_EVENTFD,
 	POSIX_FD_DIR,
+	POSIX_FD_TIMERFD,
 };
 
 void posix_fds_init(void);
@@ -43,6 +44,13 @@ int posix_dir_addref(long handle);
 int posix_dir_release(long handle);
 const char *posix_dir_path(long handle);
 int posix_at_path(int dirfd, const char *path, char *out, size_t outsz);
+long posix_timerfd_create(int clockid, int flags);
+int posix_timerfd_addref(long handle);
+int posix_timerfd_release(long handle);
+int posix_timerfd_getflags(long handle);
+int posix_timerfd_setflags(long handle, int flags);
+int posix_timerfd_poll(long handle);
+ssize_t posix_timerfd_read(long handle, void *buf, size_t count);
 int posix_eventfd_revents(long handle, int events);
 ssize_t posix_eventfd_read(long handle, void *buf, size_t count);
 ssize_t posix_eventfd_write(long handle, const void *buf, size_t count);
