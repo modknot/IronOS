@@ -33,6 +33,7 @@ UEFI_C_SRCS := \
 	kernel/initramfs.c \
 	kernel/syscall.c \
 	kernel/proc/elf.c \
+	kernel/proc/uvma.c \
 	kernel/proc/shm.c \
 	kernel/proc/signal.c \
 	kernel/persist/log.c \

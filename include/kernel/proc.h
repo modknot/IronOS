@@ -12,11 +12,25 @@
 #define USER_STACK_PAGES 16
 #define USER_STACK_TOP  (USER_STACK_BASE + USER_STACK_PAGES * 0x1000ULL)
 #define USER_HEAP_BASE  USER_STACK_TOP
-#define USER_HEAP_PAGES 16384
+#define USER_HEAP_PAGES 65536
 #define USER_HEAP_END   (USER_HEAP_BASE + USER_HEAP_PAGES * 0x1000ULL)
-#define USER_REGION_END (USER_HEAP_END)
+#define USER_MMAP_BASE  USER_HEAP_END
+#define USER_MMAP_PAGES 1048576
+#define USER_REGION_END (USER_MMAP_BASE + USER_MMAP_PAGES * 0x1000ULL)
 
 struct task_stdio;
+struct user_vma_table;
+
+struct user_vma_table *user_vma_create(void);
+void user_vma_destroy(struct user_vma_table *table);
+u64 user_vma_alloc(struct user_vma_table *table, u64 base, u64 limit,
+		   u64 length, u32 flags);
+int user_vma_place(struct user_vma_table *table, u64 start, u64 end,
+		   u32 flags);
+int user_vma_lookup(struct user_vma_table *table, u64 page, u32 *flags);
+void user_vma_remove(struct user_vma_table *table, u64 start, u64 end);
+int user_vma_protect(struct user_vma_table *table, u64 start, u64 end,
+		     u32 flags);
 
 int user_spawn(void);
 int user_exec(const char *path, int argc, char **argv);

@@ -94,6 +94,12 @@ static int user_range_mapped_limit(u64 space, u64 addr, u64 len, u64 max)
 
 	end = addr + len - 1;
 	for (page = addr & ~0xfffULL; page <= end; page += 0x1000) {
+		if (!rust_vmm_translate(space, page)) {
+			struct task *task = task_current();
+
+			if (task && task->cr3 == space)
+				(void)user_handle_page_fault(page);
+		}
 		if (!rust_vmm_translate(space, page))
 			return 0;
 	}

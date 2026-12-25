@@ -280,19 +280,19 @@ static void task_start(void)
 static struct task *task_alloc(const char *name)
 {
 	struct task *t;
+	struct task_files *file_table;
 	char *io_buf;
 	u64 stack;
 	u64 *sp;
 	unsigned long flags;
 
 	t = kzalloc(sizeof(*t));
+	file_table = kzalloc(sizeof(*file_table));
 	io_buf = kmalloc(TASK_IO_MAX);
 	stack = alloc_pages(STACK_PAGES);
-	if (t)
-		t->file_table = kzalloc(sizeof(*t->file_table));
-	if (!t || !io_buf || !stack || !t->file_table) {
-		if (t && t->file_table)
-			kfree(t->file_table);
+	if (!t || !io_buf || !stack || !file_table) {
+		if (file_table)
+			kfree(file_table);
 		if (stack)
 			free_pages(stack, STACK_PAGES);
 		if (io_buf)
@@ -302,11 +302,12 @@ static struct task *task_alloc(const char *name)
 		printk("sched: out of memory for task\n");
 		return 0;
 	}
-	t->file_table->refs = 1;
+	file_table->refs = 1;
 
 	flags = irq_save();
 	spin_lock(&sched_lock);
 	memset(t, 0, sizeof(*t));
+	t->file_table = file_table;
 	memcpy(&t->fpu, &default_fpu, sizeof(t->fpu));
 	t->stack_slot = -1;
 	t->io_buf = io_buf;

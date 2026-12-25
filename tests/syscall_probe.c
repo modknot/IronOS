@@ -593,6 +593,21 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		put_text("sysprobe: thread shared address space ok\n");
 	}
 
+	{
+		size_t big_len = 128UL * 1024 * 1024;
+		char *big;
+
+		big = ironos_mmap(0, big_len, IRONOS_PROT_READ |
+				  IRONOS_PROT_WRITE,
+				  IRONOS_MAP_ANONYMOUS | IRONOS_MAP_PRIVATE);
+		REQUIRE(big != 0, 168);
+		REQUIRE(big[0] == 0, 169);
+		big[big_len - 1] = 'z';
+		REQUIRE(big[big_len - 1] == 'z', 170);
+		REQUIRE(ironos_munmap(big, big_len) == 0, 171);
+		put_text("sysprobe: lazy 128MB mmap ok\n");
+	}
+
 	put_text("sysprobe: PASS\n");
 	ironos_exit();
 }
