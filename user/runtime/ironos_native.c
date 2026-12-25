@@ -220,6 +220,17 @@ long ironos_dup2(long oldfd, long newfd)
 			       (uintptr_t)newfd);
 }
 
+long ironos_dup(long oldfd)
+{
+	return ironos_syscall2(IRONOS_SYS_DUP, (uintptr_t)oldfd, 0);
+}
+
+long ironos_fstat(long handle, struct ironos_stat *out)
+{
+	return ironos_syscall2(IRONOS_SYS_FSTAT, (uintptr_t)handle,
+			       (uintptr_t)out);
+}
+
 void *ironos_mmap(void *addr, size_t length, int prot, int flags)
 {
 	long result = ironos_syscall4(IRONOS_SYS_MMAP, (uintptr_t)addr, length,

@@ -108,6 +108,8 @@
 #define SYS_GETTID 90
 #define SYS_TKILL 91
 #define SYS_RT_SIGACTION 92
+#define SYS_DUP 93
+#define SYS_FSTAT 94
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

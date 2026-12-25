@@ -815,6 +815,33 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		put_text("sysprobe: SIGSEGV siginfo/ucontext sigreturn ok\n");
 	}
 
+	{
+		char dbuf[8];
+		struct ironos_stat st;
+		long dfd, ddup;
+
+		(void)ironos_unlink("/sp-dupstat.txt");
+		dfd = ironos_file_open("/sp-dupstat.txt",
+				       IRONOS_OPEN_READ | IRONOS_OPEN_WRITE |
+				       IRONOS_OPEN_CREATE | IRONOS_OPEN_TRUNC);
+		REQUIRE(dfd >= 0, 196);
+		REQUIRE(ironos_file_write(dfd, "dupstat", 7) == 7, 197);
+		ddup = ironos_dup(dfd);
+		REQUIRE(ddup >= 0 && ddup != dfd, 198);
+		REQUIRE(ironos_fstat(ddup, &st) == 0, 199);
+		REQUIRE(st.size == 7 && (st.mode & 0170000) == 0100000, 200);
+		REQUIRE(ironos_file_seek(ddup, 0, IRONOS_SEEK_SET) == 0, 201);
+		REQUIRE(ironos_file_read(ddup, dbuf, 7) == 7, 202);
+		REQUIRE(dbuf[0] == 'd' && dbuf[6] == 't', 203);
+		REQUIRE(ironos_dup(1000) < 0, 204);
+		REQUIRE(ironos_fstat(1000, &st) < 0, 205);
+		REQUIRE(ironos_file_close(dfd) == 0, 206);
+		REQUIRE(ironos_file_read(ddup, dbuf, 1) == 0, 207);
+		REQUIRE(ironos_file_close(ddup) == 0, 208);
+		REQUIRE(ironos_unlink("/sp-dupstat.txt") == 0, 209);
+		put_text("sysprobe: dup/fstat ok\n");
+	}
+
 	put_text("sysprobe: PASS\n");
 	ironos_exit();
 }

@@ -785,6 +785,55 @@ static long sys_dup2(struct task *task, u64 oldfd, u64 newfd)
 	return (long)newfd;
 }
 
+static long sys_fstat(struct task *task, u64 handle, u64 out_addr)
+{
+	struct user_stat_block block;
+	struct task_file *file;
+	struct inode *inode;
+	u64 cr3 = read_cr3();
+
+	file = file_handle(task, handle);
+	if (!file)
+		return -EBADF;
+	if (!user_range_mapped(cr3, out_addr, sizeof(block)))
+		return -EFAULT;
+	memset(&block, 0, sizeof(block));
+	inode = file->inode;
+	if (inode) {
+		block.size = inode->size;
+		block.mode = inode->mode;
+		block.uid = inode->uid;
+		block.gid = inode->gid;
+		block.ino = inode->ino;
+		strncpy(block.label, inode->label, sizeof(block.label) - 1);
+	} else {
+		block.mode = 0010000;
+	}
+	memcpy((void *)(uintptr_t)out_addr, &block, sizeof(block));
+	return 0;
+}
+
+static long sys_dup(struct task *task, u64 oldfd)
+{
+	struct task_file *oldf;
+	int i;
+
+	oldf = file_handle(task, oldfd);
+	if (!oldf)
+		return -EBADF;
+	for (i = 0; i < TASK_FILE_MAX; i++) {
+		struct task_file *slot = &task->file_table->files[i];
+
+		if (slot->inode || slot->pipe)
+			continue;
+		*slot = *oldf;
+		if (slot->pipe)
+			pipe_dup(slot->pipe, slot->pipe_write);
+		return i;
+	}
+	return -ENOSPC;
+}
+
 static s64 sys_mmap(u64 addr, u64 length, u64 prot, u64 flags)
 {
 	u64 result;
@@ -2385,6 +2434,14 @@ static void do_syscall_inner(struct pt_regs *regs)
 
 	case SYS_DUP2:
 		regs->rax = (u64)sys_dup2(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_DUP:
+		regs->rax = (u64)sys_dup(task, regs->rdi);
+		return;
+
+	case SYS_FSTAT:
+		regs->rax = (u64)sys_fstat(task, regs->rdi, regs->rsi);
 		return;
 
 	case SYS_MMAP:

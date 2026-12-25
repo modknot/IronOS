@@ -77,6 +77,9 @@ long ironos_rmdir(const char *path);
 long ironos_pipe(int fds[2]);
 
 long ironos_dup2(long oldfd, long newfd);
+long ironos_dup(long oldfd);
+
+long ironos_fstat(long handle, struct ironos_stat *out);
 
 void *ironos_mmap(void *addr, size_t length, int prot, int flags);
 
