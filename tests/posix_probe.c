@@ -2064,6 +2064,28 @@ static void test_auxv_phdr(void)
 	printf("posix_probe: auxv phdr ok\n");
 }
 
+static void test_madvise(void)
+{
+	unsigned char *p;
+	size_t len = 8192;
+	int i;
+
+	p = mmap(0, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
+		 -1, 0);
+	CHECK(p != MAP_FAILED, 700, "madvise mmap");
+	CHECK(madvise(p, len, MADV_WILLNEED) == 0, 701, "madvise willneed");
+	for (i = 0; i < (int)len; i++)
+		p[i] = (unsigned char)(i * 7 + 1);
+	CHECK(p[0] == 1 && p[4097] == (unsigned char)((4097 * 7 + 1) & 0xff),
+	      702, "madvise touch");
+	CHECK(madvise(p, len, MADV_DONTNEED) == 0, 703, "madvise dontneed");
+	CHECK(p[0] == 0 && p[4097] == 0, 704, "madvise zero refill");
+	CHECK(madvise(p, len, 99) == -1 && errno == EINVAL, 705,
+	      "madvise bad advice");
+	CHECK(munmap(p, len) == 0, 706, "madvise munmap");
+	printf("posix_probe: madvise ok\n");
+}
+
 static void test_wait(void)
 {
 	char *argv[3];
@@ -2141,6 +2163,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_posix_spawn();
 	test_lock_query();
 	test_auxv_phdr();
+	test_madvise();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }

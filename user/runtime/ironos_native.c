@@ -735,6 +735,12 @@ long ironos_net_udp_local_port(int id)
 	return ironos_syscall2(IRONOS_SYS_NET_UDP_LOCAL_PORT, (uintptr_t)id, 0);
 }
 
+long ironos_madvise(void *addr, size_t length, int advice)
+{
+	return ironos_syscall3(IRONOS_SYS_MADVISE, (uintptr_t)addr,
+			       (uintptr_t)length, (uintptr_t)advice);
+}
+
 long ironos_file_lock_query(long handle, int type)
 {
 	return ironos_syscall2(IRONOS_SYS_FILE_LOCK_QUERY, (uintptr_t)handle,

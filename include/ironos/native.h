@@ -263,6 +263,7 @@ long ironos_net_dns6(const char *host, unsigned char out_ip6[16]);
 
 long ironos_flock(long handle, int op);
 long ironos_file_lock_query(long handle, int type);
+long ironos_madvise(void *addr, size_t length, int advice);
 
 long ironos_audit(int op, char *buf, size_t cap);
 

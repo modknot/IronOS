@@ -53,8 +53,5 @@ int mprotect(void *addr, size_t length, int prot)
 
 int madvise(void *addr, size_t length, int advice)
 {
-	(void)addr;
-	(void)length;
-	(void)advice;
-	return 0;
+	return (int)posix_ret(ironos_madvise(addr, length, advice));
 }

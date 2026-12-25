@@ -44,6 +44,8 @@ u64 user_mem_map_phys(const u64 *phys, u32 page_count, u32 prot);
 u64 user_mem_map_at(u64 addr, u64 length, u32 prot);
 long user_mem_protect(u64 addr, u64 length, u32 prot);
 long user_mem_unmap(u64 addr, u64 length);
+long user_mem_advise(u64 addr, u64 length, int advice);
+int user_vma_covered(struct user_vma_table *table, u64 start, u64 end);
 long user_thread_create(u64 entry, u64 stack, u64 arg, u64 fs_base);
 int user_handle_page_fault(u64 addr);
 int shm_open(u32 key, u32 pages);

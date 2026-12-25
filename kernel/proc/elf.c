@@ -1635,6 +1635,43 @@ long user_mem_protect(u64 addr, u64 length, u32 prot)
 	return 0;
 }
 
+long user_mem_advise(u64 addr, u64 length, int advice)
+{
+	struct task *task = task_current();
+	struct exec_image *image;
+	u64 end;
+	u64 page;
+
+	if (!task || task->release != exec_image_release)
+		return -ENOSYS;
+	image = task->user_data;
+	if (!image)
+		return -ENOSYS;
+	if (!length || (addr & (PAGE_SIZE - 1)) || advice < 0 || advice > 4)
+		return -EINVAL;
+	if (addr < USER_CODE_BASE || addr >= USER_REGION_END ||
+	    length > USER_REGION_END - addr)
+		return -EINVAL;
+	end = (addr + length + PAGE_SIZE - 1) & PAGE_MASK;
+	if (end < addr || end > USER_REGION_END)
+		return -EINVAL;
+	if (!user_vma_covered(image->vmas, addr, end))
+		return -ENOMEM;
+	if (advice != 4)
+		return 0;
+	for (page = addr; page < end; page += PAGE_SIZE) {
+		u32 flags;
+
+		if (image_page_index(image, page) < 0)
+			continue;
+		if (!user_vma_lookup(image->vmas, page, &flags) ||
+		    !(flags & VMM_WRITE))
+			continue;
+		image_unmap_owned(image, page);
+	}
+	return 0;
+}
+
 long user_mem_unmap(u64 addr, u64 length)
 {
 	struct task *task = task_current();

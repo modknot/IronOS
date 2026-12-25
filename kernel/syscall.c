@@ -3057,6 +3057,11 @@ static void do_syscall_inner(struct pt_regs *regs)
 						     regs->rsi);
 		return;
 
+	case SYS_MADVISE:
+		regs->rax = (u64)user_mem_advise(regs->rdi, regs->rsi,
+						 (int)regs->rdx);
+		return;
+
 	case SYS_NET_LISTEN:
 		regs->rax = (u64)sys_net_listen(regs->rdi);
 		return;

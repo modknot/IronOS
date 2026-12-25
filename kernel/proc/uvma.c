@@ -181,6 +181,32 @@ void user_vma_remove(struct user_vma_table *table, u64 start, u64 end)
 	}
 }
 
+int user_vma_covered(struct user_vma_table *table, u64 start, u64 end)
+{
+	u64 cursor;
+
+	if (!table || start >= end)
+		return 0;
+	cursor = start;
+	while (cursor < end) {
+		u32 i;
+		int found = 0;
+
+		for (i = 0; i < table->count; i++) {
+			if (table->items[i].start <= cursor &&
+			    table->items[i].end > cursor) {
+				found = 1;
+				cursor = table->items[i].end < end ?
+					 table->items[i].end : end;
+				break;
+			}
+		}
+		if (!found)
+			return 0;
+	}
+	return 1;
+}
+
 int user_vma_protect(struct user_vma_table *table, u64 start, u64 end,
 		     u32 flags)
 {
