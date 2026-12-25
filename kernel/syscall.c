@@ -782,16 +782,54 @@ static s64 sys_mmap(u64 addr, u64 length, u64 prot, u64 flags)
 {
 	u64 result;
 
-	if (addr)
-		return -ENOTSUP;
-	if (prot & ~(u64)7)
+	if (!length || (prot & ~(u64)7))
 		return -EINVAL;
 	if (!(flags & 1))
 		return -ENOTSUP;
-	if (flags & ~(u64)3)
+	if (flags & ~(u64)7)
 		return -EINVAL;
+	if (flags & 4) {
+		if (!addr)
+			return -EINVAL;
+		result = user_mem_map_at(addr, length, (u32)prot);
+		return (s64)result;
+	}
+	if (addr)
+		return -ENOTSUP;
 	result = user_mem_map(length, (u32)prot);
 	return (s64)result;
+}
+
+static long sys_mprotect(u64 addr, u64 length, u64 prot)
+{
+	if (prot & ~(u64)7)
+		return -EINVAL;
+	return user_mem_protect(addr, length, (u32)prot);
+}
+
+static long sys_munmap(u64 addr, u64 length)
+{
+	return user_mem_unmap(addr, length);
+}
+
+static long sys_futex(struct task *task, u64 uaddr, u64 op, u64 val,
+		      u64 timeout_ms)
+{
+	u64 key;
+	u32 kind = (u32)op & 0x7f;
+
+	if (uaddr & 3)
+		return -EINVAL;
+	if (!user_range_mapped(task->cr3, uaddr, sizeof(u32)))
+		return -EFAULT;
+	key = rust_vmm_translate(task->cr3, uaddr);
+	if (!key)
+		return -EFAULT;
+	if (kind == 0)
+		return task_futex_wait(key, (u32)val, timeout_ms);
+	if (kind == 1)
+		return task_futex_wake(key, (u32)val);
+	return -ENOSYS;
 }
 
 static u64 sys_mmap_file(struct task *task, u64 fd, u64 length, u64 prot,
@@ -2507,6 +2545,17 @@ static void do_syscall_inner(struct pt_regs *regs)
 		return;
 	case SYS_SETTIME:
 		regs->rax = (u64)sys_settime(task, regs->rdi);
+		return;
+	case SYS_MPROTECT:
+		regs->rax = (u64)sys_mprotect(regs->rdi, regs->rsi,
+					     regs->rdx);
+		return;
+	case SYS_MUNMAP:
+		regs->rax = (u64)sys_munmap(regs->rdi, regs->rsi);
+		return;
+	case SYS_FUTEX:
+		regs->rax = (u64)sys_futex(task, regs->rdi, regs->rsi,
+					  regs->rdx, regs->r10);
 		return;
 
 	default:

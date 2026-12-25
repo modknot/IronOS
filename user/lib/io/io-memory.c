@@ -95,6 +95,22 @@ long io_msync_file(long handle, const void *addr, size_t length,
 	return ironos_msync_file(handle, addr, length, offset);
 }
 
+long io_mprotect(void *addr, size_t length, int prot)
+{
+	return ironos_mprotect(addr, length, prot);
+}
+
+long io_munmap(void *addr, size_t length)
+{
+	return ironos_munmap(addr, length);
+}
+
+long io_futex(void *addr, int op, unsigned int value,
+	      unsigned long timeout_ms)
+{
+	return ironos_futex(addr, op, value, timeout_ms);
+}
+
 long io_shm_open(unsigned int key, size_t pages)
 {
 	return ironos_shm_open(key, pages);

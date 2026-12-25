@@ -27,6 +27,9 @@ int user_exec_stdio(const char *path, int argc, char **argv,
 u64 user_mem_alloc(u64 size);
 u64 user_mem_map(u64 length, u32 prot);
 u64 user_mem_map_phys(const u64 *phys, u32 page_count, u32 prot);
+u64 user_mem_map_at(u64 addr, u64 length, u32 prot);
+long user_mem_protect(u64 addr, u64 length, u32 prot);
+long user_mem_unmap(u64 addr, u64 length);
 int user_handle_page_fault(u64 addr);
 int shm_open(u32 key, u32 pages);
 u64 shm_map(int id, u32 prot);

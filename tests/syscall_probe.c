@@ -108,6 +108,25 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		shared[4095] = 'Q';
 		ironos_exit_code(0);
 	}
+	if (start->argc > 1 && texts_equal(start->argv[1], "futxchild")) {
+		long id = ironos_shm_open(0x51a8, 1);
+		unsigned int *shared;
+		long res;
+
+		if (id < 0)
+			ironos_exit_code(1);
+		shared = ironos_shm_map(id, IRONOS_PROT_READ |
+					IRONOS_PROT_WRITE);
+		if (!shared)
+			ironos_exit_code(2);
+		if (shared[0] != 1)
+			ironos_exit_code(3);
+		res = ironos_futex(shared, IRONOS_FUTEX_WAIT |
+				   IRONOS_FUTEX_PRIVATE, 1, 2000);
+		if (res == 0 && shared[0] == 2)
+			ironos_exit_code(0);
+		ironos_exit_code(4);
+	}
 	if (start->argc > 1 && texts_equal(start->argv[1], "sigsleep")) {
 		int i;
 
@@ -388,6 +407,74 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 			}
 		}
 		REQUIRE(found, 110);
+	}
+
+	{
+		char *mem;
+		char *again;
+		long id;
+		unsigned int *shared;
+		char *fut_argv[3];
+		unsigned int code = 0;
+		long child;
+		long woken;
+
+		mem = ironos_mmap(0, 8192, IRONOS_PROT_READ |
+				  IRONOS_PROT_WRITE,
+				  IRONOS_MAP_ANONYMOUS | IRONOS_MAP_PRIVATE);
+		REQUIRE(mem != 0, 132);
+		mem[0] = 'x';
+		REQUIRE(ironos_mprotect(mem, 8192, IRONOS_PROT_READ) == 0, 133);
+		REQUIRE(ironos_mprotect(mem, 8192, IRONOS_PROT_READ |
+					IRONOS_PROT_WRITE) == 0, 134);
+		REQUIRE(mem[0] == 'x', 135);
+		REQUIRE(ironos_mprotect(mem + 1, 4096, IRONOS_PROT_READ) < 0,
+			136);
+		REQUIRE(ironos_munmap(mem, 8192) == 0, 137);
+		again = ironos_mmap(mem, 4096, IRONOS_PROT_READ |
+				    IRONOS_PROT_WRITE,
+				    IRONOS_MAP_ANONYMOUS | IRONOS_MAP_PRIVATE |
+				    IRONOS_MAP_FIXED);
+		REQUIRE(again == mem, 138);
+		REQUIRE(again[0] == 0, 139);
+		REQUIRE(ironos_munmap(again, 4096) == 0, 140);
+
+		{
+			unsigned int *word = ironos_mmap(0, 4096,
+					IRONOS_PROT_READ | IRONOS_PROT_WRITE,
+					IRONOS_MAP_ANONYMOUS |
+					IRONOS_MAP_PRIVATE);
+
+			REQUIRE(word != 0, 141);
+			*word = 5;
+			REQUIRE(ironos_futex(word, IRONOS_FUTEX_WAIT, 9, 0) < 0,
+				142);
+			REQUIRE(ironos_futex(word, IRONOS_FUTEX_WAIT, 5, 10) < 0,
+				143);
+			REQUIRE(ironos_futex(word, IRONOS_FUTEX_WAKE, 1, 0) == 0,
+				144);
+			REQUIRE(ironos_munmap(word, 4096) == 0, 145);
+		}
+
+		id = ironos_shm_open(0x51a8, 1);
+		REQUIRE(id >= 0, 146);
+		shared = ironos_shm_map(id, IRONOS_PROT_READ |
+					IRONOS_PROT_WRITE);
+		REQUIRE(shared != 0, 147);
+		shared[0] = 1;
+		fut_argv[0] = start->execfn;
+		fut_argv[1] = "futxchild";
+		fut_argv[2] = 0;
+		child = ironos_spawn(start->execfn, fut_argv);
+		REQUIRE(child > 0, 148);
+		ironos_sleep(50);
+		shared[0] = 2;
+		woken = ironos_futex(shared, IRONOS_FUTEX_WAKE |
+				     IRONOS_FUTEX_PRIVATE, 1, 0);
+		REQUIRE(woken >= 1, 149);
+		REQUIRE(ironos_wait(child, &code) == child, 150);
+		REQUIRE(code == 0, 151);
+		put_text("sysprobe: mmap/mprotect/futex ok\n");
 	}
 
 	{

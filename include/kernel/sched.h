@@ -90,6 +90,9 @@ struct task {
 	u64 sig_frame[TASK_SIG_DEPTH][TASK_SIG_FRAME_WORDS];
 	u32 sig_pending;
 	u32 sig_depth;
+	u64 futex_key;
+	u8 futex_waiting;
+	u8 futex_pad[7];
 	struct task_fpu fpu;
 };
 
@@ -119,6 +122,8 @@ int task_sigaction(struct task *t, u32 sig, u64 handler, u64 restorer);
 int task_sigreturn(struct task *t, struct pt_regs *regs);
 void task_deliver_signal(struct pt_regs *regs);
 int task_has_signal_handler(struct task *t, u32 sig);
+long task_futex_wait(u64 key, u32 expected, u64 timeout_ms);
+long task_futex_wake(u64 key, u32 count);
 
 struct task *task_current(void);
 struct task *task_first(void);

@@ -98,6 +98,9 @@
 #define SYS_AUDIT 80
 #define SYS_SPAWN_IO 81
 #define SYS_SETTIME 82
+#define SYS_MPROTECT 83
+#define SYS_MUNMAP 84
+#define SYS_FUTEX 85
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

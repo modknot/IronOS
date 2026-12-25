@@ -1408,6 +1408,28 @@ u64 user_mem_alloc(u64 size)
 	return start;
 }
 
+static u32 user_prot_flags(u32 prot)
+{
+	u32 flags = 0;
+
+	if (prot & 2)
+		flags |= VMM_WRITE;
+	if (prot & 4)
+		flags |= VMM_EXEC;
+	return flags;
+}
+
+static void image_unmap_owned(struct exec_image *image, u64 page)
+{
+	int idx = image_page_index(image, page);
+
+	if (idx < 0)
+		return;
+	rust_vmm_unmap(image->space, page);
+	free_pages(image->pages[idx].phys, 1);
+	image->pages[idx] = image->pages[--image->page_count];
+}
+
 u64 user_mem_map(u64 length, u32 prot)
 {
 	struct task *task = task_current();
@@ -1415,13 +1437,15 @@ u64 user_mem_map(u64 length, u32 prot)
 	u64 start;
 	u64 end;
 	u64 page;
-	u32 flags = 0;
+	u32 flags;
 
 	if (!task || task->release != exec_image_release)
 		return (u64)-ENOSYS;
 	image = task->user_data;
 	if (!image)
 		return (u64)-ENOSYS;
+	if (prot & ~(u32)7)
+		return (u64)-EINVAL;
 	if (!length || length > (u64)USER_HEAP_PAGES * 0x1000ULL)
 		return (u64)-EINVAL;
 
@@ -1434,18 +1458,113 @@ u64 user_mem_map(u64 length, u32 prot)
 	end = (start + length + PAGE_SIZE - 1) & PAGE_MASK;
 	if (end < start || end > USER_HEAP_END)
 		return (u64)-ENOMEM;
-	if (prot & 2)
-		flags |= VMM_WRITE;
-	if (prot & 4)
-		flags |= VMM_EXEC;
+	flags = user_prot_flags(prot);
 	for (page = start; page < end; page += PAGE_SIZE) {
 		if (rust_vmm_translate(image->space, page))
 			continue;
 		if (image_map_page(image, page, flags) < 0)
 			return (u64)-ENOMEM;
+		if (rust_vmm_protect(image->space, page,
+				     flags | VMM_USER) < 0)
+			return (u64)-ENOMEM;
 	}
 	image->heap_end = end;
 	return start;
+}
+
+u64 user_mem_map_at(u64 addr, u64 length, u32 prot)
+{
+	struct task *task = task_current();
+	struct exec_image *image;
+	u64 end;
+	u64 page;
+	u32 flags;
+
+	if (!task || task->release != exec_image_release)
+		return (u64)-ENOSYS;
+	image = task->user_data;
+	if (!image)
+		return (u64)-ENOSYS;
+	if ((prot & ~(u32)7) || !length || (addr & (PAGE_SIZE - 1)) ||
+	    addr < USER_HEAP_BASE || addr >= USER_HEAP_END)
+		return (u64)-EINVAL;
+	if (length > USER_HEAP_END - addr)
+		return (u64)-ENOMEM;
+	end = (addr + length + PAGE_SIZE - 1) & PAGE_MASK;
+	if (end < addr || end > USER_HEAP_END)
+		return (u64)-ENOMEM;
+	(void)user_mem_unmap(addr, end - addr);
+	flags = user_prot_flags(prot);
+	for (page = addr; page < end; page += PAGE_SIZE) {
+		if (image_map_page(image, page, flags) < 0)
+			return (u64)-ENOMEM;
+		if (rust_vmm_protect(image->space, page,
+				     flags | VMM_USER) < 0)
+			return (u64)-ENOMEM;
+	}
+	return addr;
+}
+
+long user_mem_protect(u64 addr, u64 length, u32 prot)
+{
+	struct task *task = task_current();
+	struct exec_image *image;
+	u64 end;
+	u64 page;
+	u32 flags;
+
+	if (!task || task->release != exec_image_release)
+		return -ENOSYS;
+	image = task->user_data;
+	if (!image)
+		return -ENOSYS;
+	if ((prot & ~(u32)7) || !length || (addr & (PAGE_SIZE - 1)))
+		return -EINVAL;
+	if (addr < USER_CODE_BASE || addr >= USER_HEAP_END ||
+	    length > USER_HEAP_END - addr)
+		return -ENOMEM;
+	end = (addr + length + PAGE_SIZE - 1) & PAGE_MASK;
+	if (end < addr || end > USER_HEAP_END)
+		return -ENOMEM;
+	flags = user_prot_flags(prot);
+	for (page = addr; page < end; page += PAGE_SIZE) {
+		if (!rust_vmm_translate(image->space, page))
+			return -ENOMEM;
+		if (rust_vmm_protect(image->space, page,
+				     flags | VMM_USER) < 0)
+			return -ENOMEM;
+	}
+	return 0;
+}
+
+long user_mem_unmap(u64 addr, u64 length)
+{
+	struct task *task = task_current();
+	struct exec_image *image;
+	u64 end;
+	u64 page;
+
+	if (!task || task->release != exec_image_release)
+		return -ENOSYS;
+	image = task->user_data;
+	if (!image)
+		return -ENOSYS;
+	if (!length || (addr & (PAGE_SIZE - 1)))
+		return -EINVAL;
+	if (addr < USER_CODE_BASE || addr >= USER_HEAP_END ||
+	    length > USER_HEAP_END - addr)
+		return -EINVAL;
+	end = (addr + length + PAGE_SIZE - 1) & PAGE_MASK;
+	if (end < addr || end > USER_HEAP_END)
+		return -EINVAL;
+	for (page = addr; page < end; page += PAGE_SIZE) {
+		if (image_page_index(image, page) >= 0) {
+			image_unmap_owned(image, page);
+		} else if (rust_vmm_translate(image->space, page)) {
+			rust_vmm_unmap(image->space, page);
+		}
+	}
+	return 0;
 }
 
 u64 user_mem_map_phys(const u64 *phys, u32 page_count, u32 prot)

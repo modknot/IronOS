@@ -227,6 +227,24 @@ void *ironos_mmap(void *addr, size_t length, int prot, int flags)
 	return result < 0 ? (void *)0 : (void *)(uintptr_t)result;
 }
 
+long ironos_mprotect(void *addr, size_t length, int prot)
+{
+	return ironos_syscall3(IRONOS_SYS_MPROTECT, (uintptr_t)addr, length,
+			       (uintptr_t)prot);
+}
+
+long ironos_munmap(void *addr, size_t length)
+{
+	return ironos_syscall2(IRONOS_SYS_MUNMAP, (uintptr_t)addr, length);
+}
+
+long ironos_futex(void *addr, int op, unsigned int value,
+		  unsigned long timeout_ms)
+{
+	return ironos_syscall4(IRONOS_SYS_FUTEX, (uintptr_t)addr,
+			       (uintptr_t)op, value, timeout_ms);
+}
+
 long ironos_console_read(char *buffer, size_t length)
 {
 	return ironos_syscall2(IRONOS_SYS_CONSOLE_READ, (uintptr_t)buffer,

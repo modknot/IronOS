@@ -80,6 +80,13 @@ long ironos_dup2(long oldfd, long newfd);
 
 void *ironos_mmap(void *addr, size_t length, int prot, int flags);
 
+long ironos_mprotect(void *addr, size_t length, int prot);
+
+long ironos_munmap(void *addr, size_t length);
+
+long ironos_futex(void *addr, int op, unsigned int value,
+		  unsigned long timeout_ms);
+
 long ironos_console_read(char *buffer, size_t length);
 
 void *ironos_mmap_file(long handle, size_t length, int prot);

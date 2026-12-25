@@ -27,11 +27,16 @@ void io_critical_leave(unsigned long flags);
 #define IO_MAP_EXEC 4
 #define IO_MAP_ANON 1
 #define IO_MAP_PRIVATE 2
+#define IO_MAP_FIXED 4
 
 void *io_mmap(void *addr, size_t length, int prot, int flags);
 void *io_mmap_file(long handle, size_t length, int prot);
 long io_msync_file(long handle, const void *addr, size_t length,
 		   size_t offset);
+long io_mprotect(void *addr, size_t length, int prot);
+long io_munmap(void *addr, size_t length);
+long io_futex(void *addr, int op, unsigned int value,
+	      unsigned long timeout_ms);
 long io_shm_open(unsigned int key, size_t pages);
 void *io_shm_map(long id, int prot);
 

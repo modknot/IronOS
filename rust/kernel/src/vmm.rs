@@ -464,6 +464,7 @@ pub unsafe extern "C" fn rust_vmm_protect(space: u64, virt: u64, flags: u32) -> 
     if NX_ENABLED && flags & 8 == 0 {
         *leaf |= NX;
     }
+    core::arch::asm!("invlpg [{}]", in(reg) virt, options(nostack, preserves_flags));
     0
 }
 

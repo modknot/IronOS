@@ -739,6 +739,85 @@ void sched_wake_input(void)
 	irq_restore(flags);
 }
 
+long task_futex_wait(u64 key, u32 expected, u64 timeout_ms)
+{
+	unsigned long flags;
+	u64 deadline;
+	long ret;
+
+	flags = irq_save();
+	spin_lock(&sched_lock);
+	if (!key || *(volatile u32 *)(uintptr_t)key != expected) {
+		spin_unlock(&sched_lock);
+		irq_restore(flags);
+		return -11;	/* EAGAIN */
+	}
+	current->futex_key = key;
+	current->futex_waiting = 1;
+	deadline = timeout_ms ? get_jiffies() + timeout_ms : 0;
+	current->sleep_until = deadline;
+	if (deadline)
+		sleep_queue_add(current);
+	current->state = TASK_SLEEPING;
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
+
+	for (;;) {
+		schedule();
+		flags = irq_save();
+		spin_lock(&sched_lock);
+		if (!current->futex_waiting) {
+			if (current->sleep_queued)
+				sleep_queue_remove(current);
+			current->sleep_until = 0;
+			spin_unlock(&sched_lock);
+			irq_restore(flags);
+			return 0;
+		}
+		if (current->sig_pending) {
+			ret = -4;	/* EINTR */
+		} else if (deadline && get_jiffies() >= deadline) {
+			ret = -110;	/* ETIMEDOUT */
+		} else {
+			current->state = TASK_SLEEPING;
+			if (deadline)
+				sleep_queue_add(current);
+			spin_unlock(&sched_lock);
+			irq_restore(flags);
+			continue;
+		}
+		current->futex_waiting = 0;
+		current->futex_key = 0;
+		if (current->sleep_queued)
+			sleep_queue_remove(current);
+		current->sleep_until = 0;
+		spin_unlock(&sched_lock);
+		irq_restore(flags);
+		return ret;
+	}
+}
+
+long task_futex_wake(u64 key, u32 count)
+{
+	unsigned long flags = irq_save();
+	struct task *t;
+	long woken = 0;
+
+	spin_lock(&sched_lock);
+	for (t = all_head; t && count; t = t->all_next) {
+		if (!t->futex_waiting || t->futex_key != key ||
+		    t->state != TASK_SLEEPING)
+			continue;
+		t->futex_waiting = 0;
+		task_wake(t);
+		count--;
+		woken++;
+	}
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
+	return woken;
+}
+
 int task_set_nice(u32 pid, int nice)
 {
 	unsigned long flags;
