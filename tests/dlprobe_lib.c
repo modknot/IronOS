@@ -28,3 +28,15 @@ int dlprobe_call_host(void)
 {
 	return posix_host_symbol();
 }
+
+__thread int dlprobe_tls = 0x123;
+
+int dlprobe_tls_get(void)
+{
+	return dlprobe_tls;
+}
+
+void dlprobe_tls_set(int value)
+{
+	dlprobe_tls = value;
+}

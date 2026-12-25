@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <dlfcn.h>
 #include <ironos/start.h>
+#include <ironos/native.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -12,6 +14,7 @@
 #include <unistd.h>
 
 #include "dl-internal.h"
+#include "posix-tls.h"
 
 #define DL_MAX 24
 #define DL_SEG_MAX 8
@@ -24,6 +27,7 @@
 #define ELF_EM_X86_64 62
 #define PT_LOAD 1
 #define PT_DYNAMIC 2
+#define PT_TLS 7
 #define PF_R 4
 #define PF_W 2
 #define PF_X 1
@@ -61,6 +65,11 @@
 #define R_X86_64_RELATIVE 8
 #define R_X86_64_32 10
 #define R_X86_64_32S 11
+#define R_X86_64_DTPMOD64 16
+#define R_X86_64_DTPOFF64 17
+#define R_X86_64_TPOFF64 18
+#define R_X86_64_DTPOFF32 21
+#define R_X86_64_TPOFF32 23
 #define R_X86_64_IRELATIVE 37
 
 struct elf64_ehdr {
@@ -147,6 +156,12 @@ struct dl_object {
 	uint64_t init_addr;
 	const uint64_t *init_array;
 	uint64_t init_array_count;
+	const uint8_t *tls_image;
+	uint64_t tls_filesz;
+	uint64_t tls_memsz;
+	uint64_t tls_align;
+	uint32_t tls_modid;
+	uint32_t tls_offset;
 };
 
 static struct dl_object dl_objects[DL_MAX];
@@ -291,6 +306,19 @@ static int parse_dynamic(struct dl_object *obj, const struct elf64_phdr *phdrs,
 	uint64_t syment = sizeof(struct elf64_sym);
 	int terminated = 0;
 
+	for (uint16_t i = 0; i < phnum; i++) {
+		if (phdrs[i].type == PT_TLS && phdrs[i].memsz) {
+			if (phdrs[i].filesz > phdrs[i].memsz ||
+			    phdrs[i].memsz > POSIX_TLS_RESERVE ||
+			    (phdrs[i].align && phdrs[i].align > 4096))
+				return -1;
+			obj->tls_image = (const uint8_t *)(uintptr_t)
+				(obj->base + phdrs[i].vaddr);
+			obj->tls_filesz = phdrs[i].filesz;
+			obj->tls_memsz = phdrs[i].memsz;
+			obj->tls_align = phdrs[i].align ? phdrs[i].align : 1;
+		}
+	}
 	for (uint16_t i = 0; i < phnum; i++) {
 		if (phdrs[i].type == PT_DYNAMIC) {
 			dyn = (const struct elf64_dyn *)(uintptr_t)
@@ -829,9 +857,13 @@ static const struct elf64_sym *find_symbol(const struct dl_object *obj,
 	return 0;
 }
 
-static uint64_t lookup_global(const char *name, uint32_t *binding)
+static uint64_t lookup_global_def(const char *name,
+				  struct dl_object **def_obj,
+				  const struct elf64_sym **def_sym)
 {
 	uint64_t weak = 0;
+	struct dl_object *weak_obj = 0;
+	const struct elf64_sym *weak_sym = 0;
 
 	for (int i = 0; i < DL_MAX; i++) {
 		struct dl_object *obj = &dl_objects[i];
@@ -841,21 +873,110 @@ static uint64_t lookup_global(const char *name, uint32_t *binding)
 		if (!obj->used)
 			continue;
 		sym = find_symbol(obj, name, &bind);
-		if (!sym)
+		if (!sym || sym->shndx == SHN_UNDEF)
 			continue;
-		if (sym->shndx != SHN_UNDEF) {
-			if (bind != STB_WEAK) {
-				if (binding)
-					*binding = bind;
-				return obj->base + sym->value;
-			}
-			if (!weak)
-				weak = obj->base + sym->value;
+		if (bind != STB_WEAK) {
+			if (def_obj)
+				*def_obj = obj;
+			if (def_sym)
+				*def_sym = sym;
+			return obj->base + sym->value;
+		}
+		if (!weak) {
+			weak = obj->base + sym->value;
+			weak_obj = obj;
+			weak_sym = sym;
 		}
 	}
-	if (binding)
-		*binding = weak ? STB_WEAK : 0;
+	if (def_obj)
+		*def_obj = weak_obj;
+	if (def_sym)
+		*def_sym = weak_sym;
 	return weak;
+}
+
+static uint64_t lookup_global(const char *name, uint32_t *binding)
+{
+	struct dl_object *def_obj = 0;
+	const struct elf64_sym *def_sym = 0;
+	uint64_t value = lookup_global_def(name, &def_obj, &def_sym);
+
+	if (binding)
+		*binding = def_sym ? (def_sym->info >> 4) : 0;
+	return value;
+}
+
+static int apply_tls_reloc(struct dl_object *obj, uint32_t type,
+			   uint32_t sym_idx, int64_t addend, uint64_t place)
+{
+	struct dl_object *def_obj = 0;
+	const struct elf64_sym *sym = 0;
+	uint64_t off;
+	uint64_t value;
+
+	if (sym_idx) {
+		uint32_t bind;
+		uint32_t vis;
+
+		if (sym_idx >= obj->nsyms)
+			return -1;
+		sym = &obj->symtab[sym_idx];
+		bind = sym->info >> 4;
+		vis = sym->other & 3;
+		if (sym->shndx != SHN_UNDEF &&
+		    (bind == STB_LOCAL || vis == 2 || vis == 3)) {
+			def_obj = obj;
+		} else {
+			const char *name;
+
+			if (sym->name >= obj->strsz)
+				return -1;
+			name = obj->strtab + sym->name;
+			if (!lookup_global_def(name, &def_obj, &sym)) {
+				dl_error_set("undefined TLS symbol: %s", name);
+				return -1;
+			}
+		}
+	} else {
+		def_obj = obj;
+	}
+	if (!def_obj || !def_obj->tls_modid) {
+		dl_error_set("TLS relocation for non-TLS object");
+		return -1;
+	}
+	off = sym ? sym->value : 0;
+	switch (type) {
+	case R_X86_64_DTPMOD64:
+		value = def_obj->tls_modid;
+		memcpy((void *)(uintptr_t)place, &value, 8);
+		break;
+	case R_X86_64_DTPOFF64:
+		value = off + (uint64_t)addend;
+		memcpy((void *)(uintptr_t)place, &value, 8);
+		break;
+	case R_X86_64_TPOFF64:
+		value = off + (uint64_t)addend - def_obj->tls_offset;
+		memcpy((void *)(uintptr_t)place, &value, 8);
+		break;
+	case R_X86_64_DTPOFF32: {
+		int64_t v = (int64_t)off + addend;
+		int32_t out = (int32_t)v;
+
+		memcpy((void *)(uintptr_t)place, &out, 4);
+		break;
+	}
+	case R_X86_64_TPOFF32: {
+		int64_t v = (int64_t)off + addend -
+			    (int64_t)def_obj->tls_offset;
+		int32_t out = (int32_t)v;
+
+		memcpy((void *)(uintptr_t)place, &out, 4);
+		break;
+	}
+	default:
+		return -1;
+	}
+	return 0;
 }
 
 static int apply_rela_table(struct dl_object *obj,
@@ -874,6 +995,14 @@ static int apply_rela_table(struct dl_object *obj,
 
 		if (type == R_X86_64_NONE)
 			continue;
+		if (type == R_X86_64_DTPMOD64 || type == R_X86_64_DTPOFF64 ||
+		    type == R_X86_64_TPOFF64 || type == R_X86_64_DTPOFF32 ||
+		    type == R_X86_64_TPOFF32) {
+			if (apply_tls_reloc(obj, type, sym_idx, r->addend,
+					    place) < 0)
+				return -1;
+			continue;
+		}
 		if (sym_idx) {
 			uint32_t bind;
 			uint32_t vis;
@@ -1081,16 +1210,43 @@ void *dl_core_open(const char *name, int flags)
 		new_list[new_count++] = i;
 	}
 	for (int i = 0; i < new_count; i++) {
+		struct dl_object *o = &dl_objects[new_list[i]];
+
+		if (o->tls_memsz &&
+		    posix_tls_add_module(o->tls_image, (size_t)o->tls_filesz,
+					 (size_t)o->tls_memsz,
+					 (size_t)o->tls_align,
+					 &o->tls_modid, &o->tls_offset) < 0) {
+			dl_error_set("static TLS reserve exhausted");
+			for (int j = 0; j < i; j++)
+				posix_tls_remove_module(dl_objects[new_list[j]].tls_modid);
+			unload_new_objects(new_list, new_count);
+			return 0;
+		}
+	}
+	for (int i = 0; i < new_count; i++) {
 		if (relocate_object(&dl_objects[new_list[i]]) < 0) {
+			for (int j = 0; j < new_count; j++)
+				posix_tls_remove_module(dl_objects[new_list[j]].tls_modid);
 			unload_new_objects(new_list, new_count);
 			return 0;
 		}
 	}
 	for (int i = 0; i < new_count; i++) {
 		if (protect_object(&dl_objects[new_list[i]]) < 0) {
+			for (int j = 0; j < new_count; j++)
+				posix_tls_remove_module(dl_objects[new_list[j]].tls_modid);
 			unload_new_objects(new_list, new_count);
 			return 0;
 		}
+	}
+	(void)pthread_self();
+	for (int i = 0; i < new_count; i++) {
+		struct dl_object *o = &dl_objects[new_list[i]];
+		void *tp = ironos_get_fs_base();
+
+		if (o->tls_modid && tp)
+			posix_tls_init_module(tp, o->tls_modid);
 	}
 	for (int i = new_count - 1; i >= 0; i--)
 		run_constructors(&dl_objects[new_list[i]]);

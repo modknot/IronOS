@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include "pthread-internal.h"
+#include "posix-tls.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -10,16 +11,35 @@ static struct posix_tcb *main_tcb;
 static void (*key_destructors[POSIX_KEYS])(void *);
 static unsigned char key_used[POSIX_KEYS];
 
+static void *main_tcb_block;
+
 static void ensure_main_tcb(void)
 {
+	void *block;
+	void *tp;
+
 	if (main_tcb)
 		return;
-	main_tcb = &posix_main_thread.tcb;
-	main_tcb->self = main_tcb;
-	main_tcb->thread = &posix_main_thread;
-	posix_main_thread.tcb = *main_tcb;
-	if (!ironos_get_fs_base())
+	tp = ironos_get_fs_base();
+	if (!tp) {
+		block = ironos_mmap(0, POSIX_TLS_RESERVE + 4096,
+				    IRONOS_PROT_READ | IRONOS_PROT_WRITE,
+				    IRONOS_MAP_ANONYMOUS | IRONOS_MAP_PRIVATE);
+		if (!block)
+			return;
+		main_tcb_block = block;
+		tp = (void *)((uintptr_t)block + POSIX_TLS_RESERVE);
+		main_tcb = tp;
+		main_tcb->self = main_tcb;
+		main_tcb->thread = &posix_main_thread;
+		posix_main_thread.tcb = *main_tcb;
+		posix_tls_init_thread(tp);
 		(void)ironos_set_fs_base(main_tcb);
+		return;
+	}
+	main_tcb = tp;
+	if (!main_tcb->thread)
+		main_tcb->thread = &posix_main_thread;
 }
 
 struct posix_tcb *posix_current_tcb(void)
@@ -73,7 +93,7 @@ void posix_run_key_destructors(struct posix_tcb *tcb)
 void posix_thread_finish(struct posix_thread *thread, void *retval)
 {
 	thread->retval = retval;
-	posix_run_key_destructors(&thread->tcb);
+	posix_run_key_destructors(posix_current_tcb());
 	__atomic_store_n(&thread->done, 1, __ATOMIC_RELEASE);
 	(void)ironos_futex((void *)&thread->done,
 			   IRONOS_FUTEX_WAKE | IRONOS_FUTEX_PRIVATE,
@@ -106,18 +126,29 @@ int pthread_create(pthread_t *out, const pthread_attr_t *attr,
 	if (stack_size < 65536)
 		stack_size = 65536;
 	stack_size = (stack_size + 4095) & ~4095UL;
-	thread = calloc(1, sizeof(*thread));
-	if (!thread)
-		return ENOMEM;
+	{
+		size_t tcb_size = POSIX_TLS_RESERVE + sizeof(*thread);
+		void *block = ironos_mmap(0, tcb_size,
+					  IRONOS_PROT_READ | IRONOS_PROT_WRITE,
+					  IRONOS_MAP_ANONYMOUS | IRONOS_MAP_PRIVATE);
+
+		if (!block)
+			return ENOMEM;
+		thread = (struct posix_thread *)((uint8_t *)block +
+						 POSIX_TLS_RESERVE);
+		thread->tcb_block = block;
+		thread->tcb_block_size = tcb_size;
+		thread->tcb.self = &thread->tcb;
+		thread->tcb.thread = thread;
+		posix_tls_init_thread(&thread->tcb);
+	}
 	stack = ironos_mmap(0, stack_size,
 			    IRONOS_PROT_READ | IRONOS_PROT_WRITE,
 			    IRONOS_MAP_ANONYMOUS | IRONOS_MAP_PRIVATE);
 	if (!stack) {
-		free(thread);
+		(void)ironos_munmap(thread->tcb_block, thread->tcb_block_size);
 		return ENOMEM;
 	}
-	thread->tcb.self = &thread->tcb;
-	thread->tcb.thread = thread;
 	thread->start = start;
 	thread->arg = arg;
 	thread->stack = stack;
@@ -128,7 +159,7 @@ int pthread_create(pthread_t *out, const pthread_attr_t *attr,
 				   &thread->tcb);
 	if (tid <= 0) {
 		(void)ironos_munmap(stack, stack_size);
-		free(thread);
+		(void)ironos_munmap(thread->tcb_block, thread->tcb_block_size);
 		return tid < 0 ? (int)(-tid) : EAGAIN;
 	}
 	*out = thread;
@@ -161,10 +192,13 @@ int pthread_join(pthread_t thread, void **retval)
 		*retval = t->retval;
 	stack = t->stack;
 	stack_size = t->stack_size;
-	free(t);
 	{
-		long ret = ironos_munmap(stack, stack_size);
+		void *tcb_block = t->tcb_block;
+		size_t tcb_size = t->tcb_block_size;
+		long ret;
 
+		(void)ironos_munmap(tcb_block, tcb_size);
+		ret = ironos_munmap(stack, stack_size);
 		return ret < 0 ? (int)(-ret) : 0;
 	}
 }
@@ -179,8 +213,10 @@ int pthread_detach(pthread_t thread)
 	if (__atomic_load_n(&t->done, __ATOMIC_ACQUIRE)) {
 		void *stack = t->stack;
 		size_t size = t->stack_size;
+		void *tcb_block = t->tcb_block;
+		size_t tcb_size = t->tcb_block_size;
 
-		free(t);
+		(void)ironos_munmap(tcb_block, tcb_size);
 		(void)ironos_munmap(stack, size);
 	}
 	return 0;

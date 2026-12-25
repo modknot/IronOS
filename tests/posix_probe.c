@@ -891,6 +891,25 @@ int posix_host_symbol(void)
 	return 1234;
 }
 
+static int (*dl_tls_get)(void);
+static void (*dl_tls_set)(int);
+
+static void *dl_tls_worker(void *arg)
+{
+	int *ok = arg;
+
+	*ok = 1;
+	if (!dl_tls_get || !dl_tls_set)
+		return 0;
+	if (dl_tls_get() != 0x123)
+		return 0;
+	dl_tls_set(0x888);
+	if (dl_tls_get() != 0x888)
+		return 0;
+	*ok = 2;
+	return 0;
+}
+
 static void test_dlopen(void)
 {
 	void *h;
@@ -899,6 +918,9 @@ static void test_dlopen(void)
 	int (*host)(void);
 	int *val;
 	void *self;
+	pthread_t tid;
+	int worker_state = 0;
+	void *worker_ret = 0;
 
 	h = dlopen("libdlprobe.mexi", RTLD_NOW);
 	if (!h) {
@@ -917,16 +939,27 @@ static void test_dlopen(void)
 	CHECK(host && host() == 1234, 404, "dl host symbol");
 	CHECK(dlsym(h, "dlprobe_missing") == 0 && dlerror() != 0, 405,
 	      "dlsym missing");
-	CHECK(dlopen("/iron/libs/libdlprobe.mexi", RTLD_NOW) == h, 406,
+	dl_tls_get = (int (*)(void))dlsym(h, "dlprobe_tls_get");
+	dl_tls_set = (void (*)(int))dlsym(h, "dlprobe_tls_set");
+	CHECK(dl_tls_get && dl_tls_set && dl_tls_get() == 0x123, 406,
+	      "dl tls init");
+	dl_tls_set(0x777);
+	CHECK(dl_tls_get() == 0x777, 407, "dl tls set");
+	CHECK(pthread_create(&tid, 0, dl_tls_worker, &worker_state) == 0,
+	      408, "dl tls thread");
+	CHECK(pthread_join(tid, &worker_ret) == 0 && worker_state == 2 &&
+	      worker_ret == 0, 409, "dl tls thread join");
+	CHECK(dl_tls_get() == 0x777, 410, "dl tls isolation");
+	CHECK(dlopen("/iron/libs/libdlprobe.mexi", RTLD_NOW) == h, 411,
 	      "dlopen cached");
-	CHECK(dlclose(h) == 0 && dlclose(h) == 0, 407, "dlclose");
+	CHECK(dlclose(h) == 0 && dlclose(h) == 0, 412, "dlclose");
 	self = dlopen(0, RTLD_NOW);
-	CHECK(self != 0, 408, "dlopen self");
+	CHECK(self != 0, 413, "dlopen self");
 	host = (int (*)(void))dlsym(self, "posix_host_symbol");
-	CHECK(host && host() == 1234, 409, "dlsym self");
+	CHECK(host && host() == 1234, 414, "dlsym self");
 	CHECK(dlsym(RTLD_DEFAULT, "posix_host_symbol") ==
-	      (void *)posix_host_symbol, 410, "dlsym default");
-	CHECK(dlclose(self) == 0, 411, "dlclose self");
+	      (void *)posix_host_symbol, 415, "dlsym default");
+	CHECK(dlclose(self) == 0, 416, "dlclose self");
 	printf("posix_probe: dlopen ok\n");
 }
 

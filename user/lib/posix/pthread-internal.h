@@ -11,6 +11,8 @@ struct posix_thread {
 	void *arg;
 	void *stack;
 	size_t stack_size;
+	void *tcb_block;
+	size_t tcb_block_size;
 	void *retval;
 	volatile int done;
 	int detached;
