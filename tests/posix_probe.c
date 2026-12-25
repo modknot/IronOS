@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
@@ -386,6 +387,104 @@ static void test_threads(void)
 	put_text("posix_probe: threads ok\n");
 }
 
+static int int_cmp(const void *a, const void *b)
+{
+	int x = *(const int *)a;
+	int y = *(const int *)b;
+
+	return (x > y) - (x < y);
+}
+
+static void test_stdlib_ext(void)
+{
+	char *end = 0;
+	char buf[64];
+	char *text = buf;
+	char *word;
+	char *saved = 0;
+	char *line = 0;
+	size_t cap = 0;
+	int values[] = { 9, 2, 7, 1, 5 };
+	int key = 7;
+	int *found;
+	fpos_t pos;
+	FILE *f;
+	char *fmt = 0;
+
+	CHECK(strtol("  -42xyz", &end, 10) == -42 && strcmp(end, "xyz") == 0,
+	      132, "strtol basic");
+	CHECK(strtol("0x1f", &end, 0) == 31 && *end == '\0', 133, "strtol hex");
+	CHECK(strtol("777", 0, 8) == 511, 134, "strtol octal");
+	errno = 0;
+	CHECK(strtoul("-1", 0, 10) == (unsigned long)-1, 135, "strtoul neg");
+	errno = 0;
+	CHECK(strtoll("9223372036854775808", 0, 10) == 9223372036854775807LL &&
+	      errno == ERANGE, 136, "strtoll overflow");
+	errno = 0;
+	CHECK(strtol("12", 0, 1) == 0 && errno == EINVAL, 137, "strtol bad base");
+	CHECK(atoi(" 123") == 123 && atol("-9") == -9, 138, "atoi atol");
+	CHECK(abs(-5) == 5 && labs(-7L) == 7L, 139, "abs");
+	{
+		div_t d = div(-7, 2);
+
+		CHECK(d.quot == -3 && d.rem == -1, 140, "div");
+	}
+
+	qsort(values, 5, sizeof(values[0]), int_cmp);
+	CHECK(values[0] == 1 && values[1] == 2 && values[2] == 5 &&
+	      values[3] == 7 && values[4] == 9, 141, "qsort");
+	found = bsearch(&key, values, 5, sizeof(values[0]), int_cmp);
+	CHECK(found && *found == 7, 142, "bsearch");
+	CHECK(bsearch(&key, values, 2, sizeof(values[0]), int_cmp) == 0,
+	      143, "bsearch miss");
+
+	strcpy(buf, "ab");
+	CHECK(strcmp(strcat(buf, "cd"), "abcd") == 0, 144, "strcat");
+	CHECK(strcmp(strncat(buf, "efgh", 2), "abcdef") == 0, 145, "strncat");
+	CHECK(strnlen("hello", 3) == 3 && memchr("hello", 'l', 5) != 0,
+	      146, "strnlen memchr");
+	CHECK(strspn("abc123", "abc") == 3 && strcspn("abc123", "123") == 3,
+	      147, "strspn cspn");
+	CHECK(strpbrk("abc123", "23") != 0 && strcmp(strpbrk("abc123", "23"), "23") == 0,
+	      148, "strpbrk");
+	strcpy(text, "one two");
+	word = strtok_r(text, " ,", &saved);
+	CHECK(word && strcmp(word, "one") == 0, 149, "strtok 1");
+	word = strtok_r(0, " ,", &saved);
+	CHECK(word && strcmp(word, "two") == 0, 150, "strtok 2");
+	CHECK(strcasecmp("AbC", "aBc") == 0 && strncasecmp("ABCx", "abcy", 3) == 0,
+	      151, "strcasecmp");
+	CHECK(strstr(strerror(ENOENT), "No such") != 0, 152, "strerror");
+	{
+		char *dup = strdup("dup me");
+
+		CHECK(dup && strcmp(dup, "dup me") == 0, 153, "strdup");
+		free(dup);
+	}
+
+	f = fopen(FILE_DIR, "w");
+	CHECK(f != 0, 154, "stdio2 open w");
+	CHECK(fputs("one\ntwo\nthree", f) >= 0, 155, "stdio2 fputs");
+	CHECK(fclose(f) == 0, 156, "stdio2 close");
+	f = fopen(FILE_DIR, "r");
+	CHECK(f != 0, 157, "stdio2 open r");
+	CHECK(getline(&line, &cap, f) == 4 && strcmp(line, "one\n") == 0,
+	      158, "getline 1");
+	CHECK(getline(&line, &cap, f) == 4 && strcmp(line, "two\n") == 0,
+	      159, "getline 2");
+	CHECK(fseeko(f, 0, SEEK_SET) == 0 && ftello(f) == 0, 160, "fseeko");
+	setbuf(f, 0);
+	CHECK(fgetpos(f, &pos) == 0 && pos == 0, 161, "fgetpos");
+	CHECK(fsetpos(f, &pos) == 0, 162, "fsetpos");
+	CHECK(fgetc(f) == 'o', 163, "fgetc after fsetpos");
+	CHECK(fclose(f) == 0, 164, "stdio2 close r");
+	free(line);
+	CHECK(asprintf(&fmt, "v=%d %s", 42, "ok") == 7 &&
+	      strcmp(fmt, "v=42 ok") == 0, 165, "asprintf");
+	free(fmt);
+	put_text("posix_probe: stdlib ok\n");
+}
+
 static void test_printf_stdio(void)
 {
 	char buf[128];
@@ -502,6 +601,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_memory();
 	test_time();
 	test_threads();
+	test_stdlib_ext();
 	test_printf_stdio();
 	test_signals();
 	test_wait();
