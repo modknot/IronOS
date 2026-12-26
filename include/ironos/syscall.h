@@ -328,6 +328,7 @@ struct ironos_sysinfo {
 	uint32_t display_h;
 	uint32_t display_scale;
 	uint32_t display_backed;
+	uint32_t cpu_count;
 	uint64_t heap_pages;
 };
 

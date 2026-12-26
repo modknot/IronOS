@@ -559,8 +559,11 @@ ssize_t vfs_read(struct inode *inode, void *buf, size_t count, u64 pos)
 	if (security_inode_permission(inode, MAY_READ) < 0)
 		return -EACCES;
 
-	if (inode->ops && inode->ops->read)
+	if (inode->ops && inode->ops->read) {
+		if (inode->ops->nocache)
+			return inode->ops->read(inode, buf, count, pos);
 		return vfs_read_cached(inode, buf, count, pos);
+	}
 
 	return ramfs_read(inode, buf, count, pos);
 }

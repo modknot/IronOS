@@ -141,6 +141,25 @@ int user_vma_lookup(struct user_vma_table *table, u64 page, u32 *flags)
 	return 0;
 }
 
+u32 user_vma_count(struct user_vma_table *table)
+{
+	return table ? table->count : 0;
+}
+
+int user_vma_get(struct user_vma_table *table, u32 index, u64 *start, u64 *end,
+		 u32 *flags)
+{
+	if (!table || index >= table->count)
+		return -EINVAL;
+	if (start)
+		*start = table->items[index].start;
+	if (end)
+		*end = table->items[index].end;
+	if (flags)
+		*flags = table->items[index].flags;
+	return 0;
+}
+
 void user_vma_remove(struct user_vma_table *table, u64 start, u64 end)
 {
 	u32 i;

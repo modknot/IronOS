@@ -1672,6 +1672,104 @@ long user_mem_advise(u64 addr, u64 length, int advice)
 	return 0;
 }
 
+u32 user_image_resident_pages(struct task *task)
+{
+	struct exec_image *image;
+
+	if (!task || task->release != exec_image_release)
+		return 0;
+	image = task->user_data;
+	return image ? image->page_count : 0;
+}
+
+int user_image_proc_maps(struct task *task, char *buf, size_t size)
+{
+	struct exec_image *image;
+	size_t off = 0;
+	u32 count;
+	u32 i;
+
+	if (!task || task->release != exec_image_release || !task->user_data)
+		return -ENOENT;
+	if (!buf || !size)
+		return 0;
+	image = task->user_data;
+	{
+		u64 heap_end = image->heap_end;
+
+		if (heap_end < USER_HEAP_BASE)
+			heap_end = USER_HEAP_BASE;
+		if (heap_end > USER_HEAP_END)
+			heap_end = USER_HEAP_END;
+		{
+			int n = snprintf(buf, size,
+					 "%llx-%llx rw-p 00000000 00:00 0 [stack]\n"
+					 "%llx-%llx r-xp 00000000 00:00 0 %s\n",
+					 (unsigned long long)USER_STACK_BASE,
+					 (unsigned long long)USER_STACK_TOP,
+					 (unsigned long long)USER_CODE_BASE,
+					 (unsigned long long)(USER_CODE_BASE + USER_MODULE_SPAN),
+					 task->name[0] ? task->name : "[code]");
+
+			if (n > 0) {
+				off = (size_t)n;
+				if (off >= size) {
+					buf[size - 1] = '\0';
+					return (int)(size - 1);
+				}
+			}
+			if (heap_end > USER_HEAP_BASE) {
+				n = snprintf(buf + off, size - off,
+					     "%llx-%llx rw-p 00000000 00:00 0 [heap]\n",
+					     (unsigned long long)USER_HEAP_BASE,
+					     (unsigned long long)heap_end);
+				if (n > 0) {
+					off += (size_t)n;
+					if (off >= size) {
+						buf[size - 1] = '\0';
+						return (int)(size - 1);
+					}
+				}
+			}
+		}
+	}
+	count = user_vma_count(image->vmas);
+	for (i = 0; i < count; i++) {
+		u64 start, end;
+		u32 flags;
+		const char *label = "[anon]";
+		char perms[5];
+		int n;
+
+		if (user_vma_get(image->vmas, i, &start, &end, &flags) < 0)
+			continue;
+		if (start >= USER_STACK_BASE && end <= USER_STACK_TOP)
+			label = "[stack]";
+		else if (start >= USER_HEAP_BASE && end <= USER_HEAP_END)
+			label = "[heap]";
+		else if (start >= USER_CODE_BASE && end <= USER_STACK_BASE)
+			label = task->name[0] ? task->name : "[code]";
+		perms[0] = (flags & VMM_NOACCESS) ? '-' : 'r';
+		perms[1] = (flags & VMM_WRITE) ? 'w' : '-';
+		perms[2] = (flags & VMM_EXEC) ? 'x' : '-';
+		perms[3] = (flags & VMM_USER) ? 'p' : '-';
+		perms[4] = '\0';
+		n = snprintf(buf + off, off < size ? size - off : 0,
+			     "%llx-%llx %s 00000000 00:00 0 %s\n",
+			     (unsigned long long)start,
+			     (unsigned long long)end, perms, label);
+		if (n < 0)
+			break;
+		off += (size_t)n;
+		if (off >= size) {
+			off = size - 1;
+			break;
+		}
+	}
+	buf[off < size ? off : size - 1] = '\0';
+	return (int)off;
+}
+
 long user_mem_unmap(u64 addr, u64 length)
 {
 	struct task *task = task_current();

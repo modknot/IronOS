@@ -8,6 +8,7 @@
 #include <kernel/display.h>
 #include <kernel/input.h>
 #include <kernel/initramfs.h>
+#include <kernel/procfs.h>
 #include <kernel/nvme.h>
 #include <kernel/proc.h>
 #include <kernel/tty.h>
@@ -130,6 +131,8 @@ void uefi_kernel_main(void)
 				    fb2_height, fb2_stride, fb2_fmt);
 	if (initramfs_seed() < 0)
 		panic("initramfs seed failed");
+	if (procfs_init() < 0)
+		panic("procfs init failed");
 	boot_stage("sched-initramfs");
 
 	/* The desktop owns the framebuffer from here on; kernel messages still

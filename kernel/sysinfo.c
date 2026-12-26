@@ -17,6 +17,7 @@
 #include <kernel/persist.h>
 #include <kernel/rtc.h>
 #include <kernel/sysinfo.h>
+#include <kernel/smp.h>
 #include <kernel/timer.h>
 #include <kernel/types.h>
 #include <kernel/usb.h>
@@ -37,6 +38,7 @@ int sysinfo_fill(struct ironos_sysinfo *out)
 	out->uptime_ms = (u64)get_uptime_seconds() * 1000ULL;
 	out->block_sectors = block_sectors();
 	out->ntfs_count = (u32)ntfs_mount_count();
+	out->cpu_count = (u32)(smp_cpu_count > 0 ? smp_cpu_count : 1);
 	if (fat32_ready())
 		flags |= IRONOS_SYSINFO_F_FAT32;
 	if (ext2_wal_ready())

@@ -56,6 +56,7 @@ struct inode_ops {
 	int (*setattr)(struct inode *inode, u16 mode, u32 uid, u32 gid);
 	int (*set_label)(struct inode *inode, const char *label);
 	int (*statfs)(struct inode *inode, struct vfs_statfs *out);
+	int nocache;	/* generated files: bypass the page cache */
 };
 
 struct inode {

@@ -2155,6 +2155,53 @@ static void test_unix_socketpair(void)
 	printf("posix_probe: unix socketpair ok\n");
 }
 
+static void test_procfs(void)
+{
+	char buf[512];
+	int fd;
+	ssize_t n;
+	long cpus;
+
+	cpus = sysconf(_SC_NPROCESSORS_ONLN);
+	CHECK(cpus >= 1 && cpus <= 16, 731, "sysconf cpu online");
+	CHECK(sysconf(_SC_NPROCESSORS_CONF) == cpus, 732, "sysconf cpu conf");
+	fd = open("/proc/meminfo", O_RDONLY);
+	CHECK(fd >= 0, 733, "open proc meminfo");
+	memset(buf, 0, sizeof(buf));
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	CHECK(n > 0 && strstr(buf, "MemTotal:") && strstr(buf, "MemAvailable:"),
+	      734, "read proc meminfo");
+	fd = open("/proc/cpuinfo", O_RDONLY);
+	CHECK(fd >= 0, 735, "open proc cpuinfo");
+	memset(buf, 0, sizeof(buf));
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	CHECK(n > 0 && strstr(buf, "processor") && strstr(buf, "flags"),
+	      736, "read proc cpuinfo");
+	fd = open("/proc/self/status", O_RDONLY);
+	CHECK(fd >= 0, 737, "open proc self status");
+	memset(buf, 0, sizeof(buf));
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	CHECK(n > 0 && strstr(buf, "Pid:") && strstr(buf, "VmRSS:"), 738,
+	      "read proc self status");
+	fd = open("/proc/self/maps", O_RDONLY);
+	CHECK(fd >= 0, 739, "open proc self maps");
+	memset(buf, 0, sizeof(buf));
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	CHECK(n > 0 && strstr(buf, "[stack]") && strstr(buf, "r-xp"),
+	      740, "read proc self maps");
+	fd = open("/proc/self/stat", O_RDONLY);
+	CHECK(fd >= 0, 741, "open proc self stat");
+	memset(buf, 0, sizeof(buf));
+	n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	CHECK(n > 0 && strstr(buf, ") R "), 742, "read proc self stat");
+	printf("posix_probe: procfs ok\n");
+}
+
 static void test_wait(void)
 {
 	char *argv[3];
@@ -2235,6 +2282,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_madvise();
 	test_extra_compat();
 	test_unix_socketpair();
+	test_procfs();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }

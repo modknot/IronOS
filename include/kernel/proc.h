@@ -18,6 +18,7 @@
 #define USER_MMAP_PAGES 1048576
 #define USER_REGION_END (USER_MMAP_BASE + USER_MMAP_PAGES * 0x1000ULL)
 
+struct task;
 struct task_stdio;
 struct user_vma_table;
 
@@ -31,6 +32,11 @@ int user_vma_lookup(struct user_vma_table *table, u64 page, u32 *flags);
 void user_vma_remove(struct user_vma_table *table, u64 start, u64 end);
 int user_vma_protect(struct user_vma_table *table, u64 start, u64 end,
 		     u32 flags);
+u32 user_vma_count(struct user_vma_table *table);
+int user_vma_get(struct user_vma_table *table, u32 index, u64 *start, u64 *end,
+		 u32 *flags);
+int user_image_proc_maps(struct task *task, char *buf, size_t size);
+u32 user_image_resident_pages(struct task *task);
 
 int user_spawn(void);
 int user_exec(const char *path, int argc, char **argv);

@@ -792,9 +792,12 @@ long sysconf(int name)
 	case _SC_ARG_MAX:
 		return 4096;
 	case _SC_CHILD_MAX:
+		return 1;
 	case _SC_NPROCESSORS_CONF:
 	case _SC_NPROCESSORS_ONLN:
-		return 1;
+		if (ironos_sysinfo(&si) < 0 || !si.cpu_count)
+			return 1;
+		return (long)si.cpu_count;
 	case _SC_CLK_TCK:
 		return 100;
 	case _SC_NGROUPS_MAX:

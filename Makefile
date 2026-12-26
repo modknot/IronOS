@@ -37,6 +37,7 @@ UEFI_C_SRCS := \
 	kernel/proc/uvma.c \
 	kernel/proc/shm.c \
 	kernel/proc/signal.c \
+	kernel/proc/procfs.c \
 	kernel/persist/log.c \
 	kernel/persist/data.c \
 	lib/string.c \
