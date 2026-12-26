@@ -24,6 +24,7 @@ UEFI_C_SRCS := \
 	kernel/time/boottime.c \
 	kernel/time/random.c \
 	kernel/sched/sched.c \
+	kernel/sched/sched-proc.c \
 	kernel/sched/sched-demo.c \
 	kernel/pipe.c \
 	kernel/input.c \
@@ -34,7 +35,14 @@ UEFI_C_SRCS := \
 	kernel/net_svc.c \
 	kernel/initramfs.c \
 	kernel/syscall.c \
+	kernel/syscall-fs.c \
+	kernel/syscall-proc.c \
+	kernel/syscall-sys.c \
+	kernel/syscall-net.c \
+	kernel/syscall-ui.c \
 	kernel/proc/elf.c \
+	kernel/proc/elf-reloc.c \
+	kernel/proc/umem.c \
 	kernel/proc/uvma.c \
 	kernel/proc/shm.c \
 	kernel/proc/signal.c \
@@ -104,6 +112,7 @@ UEFI_C_SRCS := \
 	fs/fat/fat32-file.c \
 	fs/fat/fat32-vfs.c \
 	fs/usb/usb-fat32.c \
+	fs/usb/usb-fat32-write.c \
 	fs/ntfs/ntfs.c \
 	fs/ntfs/ntfs-attr.c \
 	fs/ntfs/ntfs-index.c \

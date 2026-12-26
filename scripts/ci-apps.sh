@@ -48,7 +48,7 @@ shell_srcs=(
 	user/shell/shell.c user/shell/shell-exec.c user/shell/shell-script.c user/shell/shell-cmds.c user/shell/shell-audio.c
 	user/shell/shell-fs.c user/shell/shell-pkg.c user/lib/mexi.c
 	user/shell/shell-mexi-create.c user/shell/shell-fetch.c
-	user/shell/shell-repo.c user/shell/shell-net.c user/shell/shell-util.c
+	user/shell/shell-repo.c user/shell/shell-repo-query.c user/shell/shell-net.c user/shell/shell-util.c
 	user/shell/shell_compat.c
 	user/lib/pkgdb.c user/lib/pkg-rollback.c user/lib/settings.c user/lib/log.c user/lib/data.c
 	user/lib/tls.c user/lib/tls-cert.c user/lib/sha256.c user/lib/sha512.c

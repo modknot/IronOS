@@ -123,26 +123,30 @@ mcopy -i "$disk@@$((2048 * 512))" "$apps_pkg" ::/ironos-apps-1.0.mexi
 zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -I"$root/include" \
 	-c -o "$out/sysprobe.o" "$root/tests/syscall_probe.c"
 zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -I"$root/include" \
+	-c -o "$out/sysprobe_util.o" "$root/tests/syscall_probe_util.c"
+zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -I"$root/include" \
 	-c -o "$out/native.o" "$root/user/runtime/ironos_native.c"
 zig ld.lld -shared --hash-style=sysv -e _start -o "$www/sysprobe.mexi" \
-	"$out/sysprobe.o" "$out/native.o"
+	"$out/sysprobe.o" "$out/sysprobe_util.o" "$out/native.o"
 zig objcopy --strip-all "$www/sysprobe.mexi" "$out/sysprobe.stripped.mexi"
 mv "$out/sysprobe.stripped.mexi" "$www/sysprobe.mexi"
 sha=$(sha256sum "$www/sysprobe.mexi" | cut -d' ' -f1)
 
 # --- build the POSIX runtime probe against the same native ABI ---
-rm -f "$out/posix/posix_probe.o"
-mkdir -p "$out/posix"
+rm -f "$out/posix/"*.o "$out/posixprobe_objs/"*.o "$out"/posix_probe*.o
+mkdir -p "$out/posix" "$out/posixprobe_objs"
 for src in "$root/user/runtime/ironos_native.c" "$root"/user/lib/posix/*.c; do
 	obj="$out/posix/$(basename "$src" .c).o"
 	zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -fno-builtin \
 		-I"$root/include" -I"$root/include/posix" -c -o "$obj" "$src" || exit 1
 done
-zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -fno-builtin \
-	-I"$root/include" -I"$root/include/posix" \
-	-c -o "$out/posix_probe.o" "$root/tests/posix_probe.c" || exit 1
+for src in "$root"/tests/posix_probe*.c; do
+	obj="$out/posixprobe_objs/$(basename "$src" .c).o"
+	zig cc -target x86_64-freestanding-none -O2 -fPIC -nostdlib -fno-builtin \
+		-I"$root/include" -I"$root/include/posix" -c -o "$obj" "$src" || exit 1
+done
 zig ld.lld -shared --hash-style=sysv -e _start -o "$www/posixprobe.mexi" \
-	"$out/posix_probe.o" "$out/posix/"*.o
+	"$out/posixprobe_objs/"*.o "$out/posix/"*.o
 zig objcopy --strip-all "$www/posixprobe.mexi" "$out/posixprobe.stripped.mexi"
 mv "$out/posixprobe.stripped.mexi" "$www/posixprobe.mexi"
 psha=$(sha256sum "$www/posixprobe.mexi" | cut -d' ' -f1)

@@ -12,6 +12,7 @@
 #include <kernel/spinlock.h>
 #include <kernel/string.h>
 #include <kernel/timer.h>
+#include "sched-internal.h"
 
 #define STACK_SIZE 65536
 #define STACK_PAGES (STACK_SIZE / 4096)
@@ -45,7 +46,7 @@ struct sched_cpu {
 };
 
 static struct sched_cpu sched_percpu[SMP_MAX_CPUS];
-static spinlock_t sched_lock = SPINLOCK_INIT;
+spinlock_t sched_lock = SPINLOCK_INIT;
 static struct task ap_idle_tasks[SMP_MAX_CPUS];
 static u8 ap_idle_stacks[SMP_MAX_CPUS][AP_IDLE_STACK_SIZE]
 	__attribute__((aligned(16)));
@@ -82,14 +83,14 @@ static struct task main_task;
 static struct task_signal main_signal;
 static struct task_fpu default_fpu;
 
-static struct task *all_head;
+struct task *all_head;
 static struct task *sleep_head;
 static u64 min_vruntime;
 static u32 next_pid = 1;
 
 static void enqueue(struct task *t);
 static void sleep_queue_remove(struct task *t);
-static void task_wake(struct task *t);
+void task_wake(struct task *t);
 
 static unsigned long irq_save(void)
 {
@@ -138,7 +139,7 @@ static void enqueue_cpu(struct task *t, u32 cpu)
 	t->cpu = cpu;
 }
 
-static void sched_kick(u32 cpu)
+void sched_kick(u32 cpu)
 {
 	if (cpu >= (u32)SMP_MAX_CPUS)
 		return;
@@ -148,7 +149,7 @@ static void sched_kick(u32 cpu)
 		smp_send_resched(cpu);
 }
 
-static u64 online_cpu_mask(void)
+u64 online_cpu_mask(void)
 {
 	u32 n = (u32)smp_cpu_count;
 
@@ -157,7 +158,7 @@ static u64 online_cpu_mask(void)
 	return n ? ((1ULL << n) - 1) : 1;
 }
 
-static u64 task_allowed_mask(struct task *t)
+u64 task_allowed_mask(struct task *t)
 {
 	u64 mask = t->cpu_affinity ? t->cpu_affinity : online_cpu_mask();
 
@@ -267,7 +268,7 @@ static void sleep_queue_remove(struct task *t)
 	t->sleep_next = 0;
 }
 
-static void task_wake(struct task *t)
+void task_wake(struct task *t)
 {
 	if (t->state != TASK_SLEEPING)
 		return;
@@ -651,7 +652,7 @@ static void orphan_children(u32 tgid)
 	}
 }
 
-static void mark_dead(struct task *t, u32 code)
+void mark_dead(struct task *t, u32 code)
 {
 	if (t->pid == t->tgid)
 		orphan_children(t->tgid);
@@ -660,7 +661,7 @@ static void mark_dead(struct task *t, u32 code)
 	t->state = TASK_DEAD;
 }
 
-static int take_dead_child(u32 pid, u32 *code)
+int take_dead_child(u32 pid, u32 *code)
 {
 	struct task *t;
 
@@ -683,7 +684,7 @@ static int take_dead_child(u32 pid, u32 *code)
 	return 0;
 }
 
-static int has_child(u32 pid)
+int has_child(u32 pid)
 {
 	struct task *t;
 
@@ -925,215 +926,6 @@ long task_futex_wake(u64 key, u32 count)
 	return woken;
 }
 
-int task_set_nice(u32 pid, int nice)
-{
-	unsigned long flags;
-	struct task *t;
-
-	if (nice < -20 || nice > 19)
-		return -22;
-	flags = irq_save();
-	spin_lock(&sched_lock);
-	for (t = all_head; t; t = t->all_next) {
-		if (t->pid == pid) {
-			t->nice = nice;
-			spin_unlock(&sched_lock);
-			irq_restore(flags);
-			return 0;
-		}
-	}
-	spin_unlock(&sched_lock);
-	irq_restore(flags);
-	return -3;
-}
-
-void task_exit(void)
-{
-	task_exit_code(0);
-}
-
-void task_exit_code(u32 code)
-{
-	unsigned long flags;
-
-	flags = irq_save();
-	spin_lock(&sched_lock);
-	mark_dead(current, code);
-	spin_unlock(&sched_lock);
-	irq_restore(flags);
-	schedule();
-
-	/* A dead task is never picked again; park it if it somehow returns. */
-	for (;;)
-		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
-}
-
-void task_exit_code_futex(u32 code, u64 futex_key)
-{
-	unsigned long flags = irq_save();
-
-	spin_lock(&sched_lock);
-	mark_dead(current, code);
-	spin_unlock(&sched_lock);
-	irq_restore(flags);
-	/* Waking after mark_dead lets joiners reclaim the user stack safely. */
-	if (futex_key)
-		(void)task_futex_wake(futex_key, 0x7fffffff);
-	schedule();
-	for (;;)
-		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
-}
-
-void task_exit_group(u32 code)
-{
-	unsigned long flags = irq_save();
-	struct task *t;
-
-	spin_lock(&sched_lock);
-	for (t = all_head; t; t = t->all_next) {
-		if (t == current || t->tgid != current->tgid ||
-		    t->state == TASK_DEAD)
-			continue;
-		t->flags |= TASK_FLAG_SIGNALED;
-		t->exit_code = code;
-		if (t->state == TASK_SLEEPING)
-			task_wake(t);
-	}
-	mark_dead(current, code);
-	spin_unlock(&sched_lock);
-	irq_restore(flags);
-	schedule();
-
-	for (;;)
-		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
-}
-
-long task_wait_child(u32 pid, u32 *code)
-{
-	for (;;) {
-		unsigned long flags = irq_save();
-		int r;
-		int found;
-
-		spin_lock(&sched_lock);
-		r = take_dead_child(pid, code);
-		found = r > 0 || has_child(pid);
-		spin_unlock(&sched_lock);
-		irq_restore(flags);
-		if (r > 0)
-			return r;
-		if (!found)
-			return -10;	/* ECHILD */
-		task_sleep_ms(10);
-	}
-}
-
-long task_try_wait_child(u32 pid, u32 *code)
-{
-	unsigned long flags = irq_save();
-	int r;
-	int found;
-
-	spin_lock(&sched_lock);
-	r = take_dead_child(pid, code);
-	if (r > 0) {
-		spin_unlock(&sched_lock);
-		irq_restore(flags);
-		return r;
-	}
-	found = has_child(pid);
-	spin_unlock(&sched_lock);
-	irq_restore(flags);
-	return found ? 0 : -10;
-}
-
-int task_signal_tgid(u32 tgid, u32 sig)
-{
-	unsigned long flags = irq_save();
-	struct task *t;
-	struct task *target = 0;
-	int ret = -3;	/* ESRCH */
-
-	if (!sig)
-		sig = 0;
-	spin_lock(&sched_lock);
-	for (t = all_head; t; t = t->all_next) {
-		if (t->tgid != tgid)
-			continue;
-		if (sig == 0) {
-			ret = t->state == TASK_DEAD ? -3 : 0;
-			if (ret == 0)
-				break;
-			continue;
-		}
-		if (t->state == TASK_DEAD)
-			continue;
-		ret = 0;
-		if (sig != 9 && task_has_signal_handler(t, sig)) {
-			if (!target)
-				target = t;
-			continue;
-		}
-		t->flags |= TASK_FLAG_SIGNALED;
-		t->exit_code = 128 + sig;
-		if (t->state == TASK_SLEEPING)
-			task_wake(t);
-		if (t == current)
-			need_resched = 1;
-	}
-	if (target && sig != 9) {
-		target->sig_pending |= 1u << sig;
-		if (target->state == TASK_SLEEPING)
-			task_wake(target);
-		if (target == current)
-			need_resched = 1;
-	}
-	spin_unlock(&sched_lock);
-	irq_restore(flags);
-	return ret;
-}
-
-int task_signal(u32 pid, u32 sig)
-{
-	unsigned long flags = irq_save();
-	struct task *t;
-	int ret = -3;	/* ESRCH */
-
-	spin_lock(&sched_lock);
-	for (t = all_head; t; t = t->all_next) {
-		if (t->pid != pid)
-			continue;
-		if (sig == 0) {
-			ret = 0;
-			break;
-		}
-		if (t->state == TASK_DEAD) {
-			ret = -3;
-			break;
-		}
-		if (sig != 9 && task_has_signal_handler(t, sig)) {
-			t->sig_pending |= 1u << sig;
-			if (t->state == TASK_SLEEPING)
-				task_wake(t);
-			if (t == current)
-				need_resched = 1;
-			ret = 0;
-			break;
-		}
-		t->flags |= TASK_FLAG_SIGNALED;
-		t->exit_code = 128 + sig;
-		if (t->state == TASK_SLEEPING)
-			task_wake(t);
-		if (t == current)
-			need_resched = 1;
-		ret = 0;
-		break;
-	}
-	spin_unlock(&sched_lock);
-	irq_restore(flags);
-	return ret;
-}
-
 struct task *task_current(void)
 {
 	return current;
@@ -1194,65 +986,7 @@ int sched_needs_resched(void)
 	return need_resched;
 }
 
-static int affinity_target_locked(u32 pid, struct task **out)
+void sched_mark_current_resched(void)
 {
-	struct task *t;
-
-	if (!pid)
-		pid = current->pid;
-	for (t = all_head; t; t = t->all_next) {
-		if (t->pid == pid) {
-			*out = t;
-			return 0;
-		}
-	}
-	/* A process id selects the thread-group leader. */
-	for (t = all_head; t; t = t->all_next) {
-		if (t->tgid == pid && t->pid == t->tgid) {
-			*out = t;
-			return 0;
-		}
-	}
-	return -ESRCH;
-}
-
-long task_get_affinity(u32 pid, u64 *mask)
-{
-	unsigned long flags;
-	struct task *t;
-	long ret;
-
-	if (!mask)
-		return -EINVAL;
-	flags = irq_save();
-	spin_lock(&sched_lock);
-	ret = affinity_target_locked(pid, &t);
-	if (ret == 0)
-		*mask = task_allowed_mask(t);
-	spin_unlock(&sched_lock);
-	irq_restore(flags);
-	return ret;
-}
-
-long task_set_affinity(u32 pid, u64 mask)
-{
-	unsigned long flags;
-	struct task *t;
-	u64 allowed;
-	long ret;
-
-	allowed = mask & online_cpu_mask();
-	if (!allowed)
-		return -EINVAL;
-	flags = irq_save();
-	spin_lock(&sched_lock);
-	ret = affinity_target_locked(pid, &t);
-	if (ret == 0) {
-		t->cpu_affinity = allowed;
-		if (t == current)
-			sched_kick(smp_cpu_index());
-	}
-	spin_unlock(&sched_lock);
-	irq_restore(flags);
-	return ret;
+	need_resched = 1;
 }

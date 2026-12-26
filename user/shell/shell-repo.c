@@ -113,7 +113,7 @@ static int valid_package_path(const char *path)
 	return 1;
 }
 
-static int read_exact(struct io_node *inode, void *buffer, size_t size,
+int read_exact(struct io_node *inode, void *buffer, size_t size,
 		      u64 offset)
 {
 	u8 *out = buffer;
@@ -138,7 +138,7 @@ static void repo_cache_path(u32 index, char *path, size_t size)
 		snprintf(path, size, PKGREPO_CACHE_ALT_PATH, index);
 }
 
-static int load_config(struct pkgrepo_config *config)
+int load_config(struct pkgrepo_config *config)
 {
 	struct io_node *inode = io_fs_lookup(PKGREPO_CONFIG_PATH,
 					      io_fs_root());
@@ -232,7 +232,7 @@ static int save_config(const struct pkgrepo_config *config)
 	return io_fs_chmod(inode, 0600);
 }
 
-static int metadata_entry(struct io_node *inode, u64 index,
+int metadata_entry(struct io_node *inode, u64 index,
 			  struct pkgrepo_entry *entry)
 {
 	u64 offset = PKGREPO_METADATA_HEADER_SIZE +
@@ -366,8 +366,8 @@ static int build_url(const struct pkgrepo_slot *slot, const char *path,
 	return 0;
 }
 
-static int repo_install_package(const struct pkgrepo_config *config,
-				const char *name, const char *version,
+int repo_install_package(const struct pkgrepo_config *config,
+			 const char *name, const char *version,
 				int depth);
 
 static int repo_reverse_conflict(struct pkgdb *db, const char *name,
@@ -431,7 +431,7 @@ static int ensure_work_dir(void)
 	return dir && IO_IS_DIR(dir->mode) ? 0 : -ENOENT;
 }
 
-static int load_slot_metadata(const struct pkgrepo_config *config, u32 index,
+int load_slot_metadata(const struct pkgrepo_config *config, u32 index,
 			      struct io_node **metadata)
 {
 	char path[64];
@@ -477,7 +477,7 @@ static int repo_find_entry(struct io_node *metadata, const char *name,
 	return found ? 0 : -ENOENT;
 }
 
-static int repo_find_any(const struct pkgrepo_config *config,
+int repo_find_any(const struct pkgrepo_config *config,
 			 const char *name, const char *version,
 			 u32 *slot_out, struct pkgrepo_entry *out)
 {
@@ -537,7 +537,7 @@ static int repo_fetch_entry(const struct pkgrepo_slot *slot,
 	return 0;
 }
 
-static int repo_install_package(const struct pkgrepo_config *config,
+int repo_install_package(const struct pkgrepo_config *config,
 				const char *name, const char *version,
 				int depth)
 {
@@ -918,102 +918,4 @@ void cmd_pkg_repo(struct io_node *cwd, int argc, char **argv)
 	else
 		io_print("pkg: repository update complete (%llu entries)\n",
 		       (unsigned long long)total);
-}
-
-void cmd_pkg_repo_search(const char *term)
-{
-	struct pkgrepo_config config;
-	struct pkgrepo_metadata_header header;
-	u64 matches = 0;
-	u32 i;
-	int ret;
-	int cached = 0;
-
-	ret = load_config(&config);
-	if (ret < 0) {
-		io_print("pkg: repository metadata unavailable (%d); "
-		       "run pkg repo update\n", ret);
-		return;
-	}
-	for (i = 0; i < config.count; i++) {
-		struct io_node *metadata;
-		u64 j;
-
-		if (load_slot_metadata(&config, i, &metadata) < 0)
-			continue;
-		cached++;
-		if (read_exact(metadata, &header, sizeof(header), 0) < 0)
-			continue;
-		for (j = 0; j < header.count; j++) {
-			struct pkgrepo_entry entry;
-
-			if (metadata_entry(metadata, j, &entry) < 0)
-				break;
-			if (term && *term && !strstr(entry.name, term))
-				continue;
-			io_print("  %s %s\n", entry.name, entry.version);
-			matches++;
-		}
-	}
-	if (!cached) {
-		io_print("pkg: repository metadata unavailable (-2); "
-		       "run pkg repo update\n");
-		return;
-	}
-	if (!matches)
-		io_print("  no matching packages\n");
-}
-
-int pkg_repo_install(const char *name, const char *version)
-{
-	struct pkgrepo_config config;
-	int ret;
-	u32 i;
-	int cached = 0;
-
-	if (io_auth_cred()->uid != 0) {
-		io_print("pkg: install requires root\n");
-		return -EPERM;
-	}
-	ret = load_config(&config);
-	if (ret < 0) {
-		io_print("pkg: repository metadata unavailable (%d); "
-		       "run pkg repo update\n", ret);
-		return ret;
-	}
-	for (i = 0; i < config.count && !cached; i++) {
-		struct io_node *metadata;
-
-		if (load_slot_metadata(&config, i, &metadata) == 0)
-			cached = 1;
-	}
-	if (!cached) {
-		io_print("pkg: repository metadata unavailable (-2); "
-		       "run pkg repo update\n");
-		return -ENOENT;
-	}
-	ret = repo_install_package(&config, name, version, 0);
-	if (ret < 0)
-		io_print("pkg: install %s failed (%d)\n", name, ret);
-	else
-		io_print("pkg: install %s complete\n", name);
-	return ret;
-}
-
-int pkg_repo_show_entry(const char *name, const char *version)
-{
-	struct pkgrepo_config config;
-	struct pkgrepo_entry entry;
-	u32 slot;
-	int ret;
-
-	ret = load_config(&config);
-	if (ret < 0)
-		return ret;
-	ret = repo_find_any(&config, name, version, &slot, &entry);
-	if (ret < 0)
-		return ret;
-	io_print("available: %s %s (%s)\n", entry.name, entry.version,
-	       entry.path);
-	return 0;
 }
