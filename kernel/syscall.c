@@ -31,6 +31,7 @@
 #include <kernel/string.h>
 #include <kernel/syscall.h>
 #include <kernel/sysinfo.h>
+#include <kernel/smp.h>
 #include <kernel/timer.h>
 #include <kernel/tty.h>
 #include <kernel/vmm.h>
@@ -3112,6 +3113,10 @@ static void do_syscall_inner(struct pt_regs *regs)
 	case SYS_MMAP_FILE_AT:
 		regs->rax = (u64)sys_mmap_file_at(task, regs->rdi, regs->rsi,
 						  regs->rdx, regs->r10);
+		return;
+
+	case SYS_GETCPU:
+		regs->rax = (u64)smp_cpu_index();
 		return;
 
 	case SYS_NET_LISTEN:

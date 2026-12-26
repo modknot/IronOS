@@ -66,6 +66,7 @@ long ironos_chdir(const char *path);
 
 long ironos_getcwd(char *buf, size_t size);
 long ironos_readlink(const char *path, char *buf, size_t size);
+long ironos_getcpu(void);
 
 long ironos_rename(const char *oldpath, const char *newpath);
 

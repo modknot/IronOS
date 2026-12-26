@@ -2281,6 +2281,29 @@ static void test_mmap_extra(void)
 	printf("posix_probe: mmap extra ok\n");
 }
 
+static void test_affinity(void)
+{
+	cpu_set_t set;
+	long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+	int cpu;
+	int count = 0;
+	int cur;
+
+	CPU_ZERO(&set);
+	CHECK(sched_getaffinity(0, sizeof(set), &set) == 0, 760,
+	      "sched_getaffinity");
+	CHECK(CPU_ISSET(0, &set), 761, "affinity cpu0");
+	if (cpus > 1)
+		CHECK(CPU_ISSET(1, &set), 762, "affinity cpu1");
+	for (cpu = 0; cpu < 64; cpu++)
+		if (CPU_ISSET(cpu, &set))
+			count++;
+	CHECK(count == cpus, 763, "affinity cpu count");
+	cur = sched_getcpu();
+	CHECK(cur >= 0 && cur < cpus, 764, "sched_getcpu");
+	printf("posix_probe: affinity ok\n");
+}
+
 static void test_wait(void)
 {
 	char *argv[3];
@@ -2364,6 +2387,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_procfs();
 	test_proc_exe();
 	test_mmap_extra();
+	test_affinity();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }

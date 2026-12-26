@@ -168,6 +168,11 @@ long ironos_readlink(const char *path, char *buf, size_t size)
 			       (uintptr_t)buf, size);
 }
 
+long ironos_getcpu(void)
+{
+	return ironos_syscall0(IRONOS_SYS_GETCPU);
+}
+
 long ironos_readdir(const char *path, unsigned long index,
 				  char *name, size_t size)
 {
