@@ -1030,30 +1030,42 @@ static long sys_futex(struct task *task, u64 uaddr, u64 op, u64 val,
 	return -ENOSYS;
 }
 
-static u64 sys_mmap_file(struct task *task, u64 fd, u64 length, u64 prot,
-			 u64 flags)
+static u64 sys_mmap_file_at(struct task *task, u64 fd, u64 length, u64 prot,
+			    u64 offset)
 {
 	struct task_file *file = file_handle(task, fd);
 	u64 saved;
 	u64 addr;
 	long ret;
 
-	if (flags)
-		return (u64)-EINVAL;
 	if (!file || file->pipe || !file->inode)
 		return (u64)-EBADF;
 	if (!(file->flags & OPEN_READ) || !S_ISREG(file->inode->mode))
 		return (u64)-EINVAL;
 	if (prot & ~(u64)7)
 		return (u64)-EINVAL;
-	addr = user_mem_map(length, (u32)prot);
+	if (!length || (offset & (PAGE_SIZE - 1)))
+		return (u64)-EINVAL;
+	addr = user_mem_map(length, (u32)prot | 2);
 	if ((s64)addr < 0)
 		return addr;
 	saved = task_file_pos_get(file);
-	task_file_pos_set(file, 0);
+	task_file_pos_set(file, (long)offset);
 	ret = sys_file_read(task, fd, addr, length);
 	task_file_pos_set(file, saved);
-	return ret < 0 ? (u64)ret : addr;
+	if (ret < 0)
+		return (u64)ret;
+	if (!(prot & 2) && user_mem_protect(addr, length, (u32)prot) < 0)
+		return (u64)-ENOMEM;
+	return addr;
+}
+
+static u64 sys_mmap_file(struct task *task, u64 fd, u64 length, u64 prot,
+			 u64 flags)
+{
+	if (flags)
+		return (u64)-EINVAL;
+	return sys_mmap_file_at(task, fd, length, prot, 0);
 }
 
 static long sys_msync_file(struct task *task, u64 fd, u64 addr, u64 length,
@@ -3095,6 +3107,11 @@ static void do_syscall_inner(struct pt_regs *regs)
 	case SYS_READLINK:
 		regs->rax = (u64)sys_readlink(task, regs->rdi, regs->rsi,
 					      regs->rdx);
+		return;
+
+	case SYS_MMAP_FILE_AT:
+		regs->rax = (u64)sys_mmap_file_at(task, regs->rdi, regs->rsi,
+						  regs->rdx, regs->r10);
 		return;
 
 	case SYS_NET_LISTEN:

@@ -176,25 +176,141 @@ finish:
 int ext2_truncate(struct inode *inode, u64 size)
 {
 	struct ext2_node *node = inode->private;
+	struct ext2_volume *vol = node->volume;
 	u8 raw[EXT2_INODE_BYTES_MAX];
+	struct ext2_node updated;
+	u8 *zero_block = 0;
+	u32 required_blocks;
+	u64 old_size = node->size;
 	int transaction;
+	int status = 0;
 	int ret;
 
-	if (size > node->size || size > 0xffffffffULL)
-		return -ENOTSUP;
-	transaction = ext2_tx_begin(node->volume);
+	if (size > 0xffffffffULL)
+		return -EFBIG;
+	required_blocks = DIV_ROUND_UP((u32)size, vol->block_size);
+	if (required_blocks > 12 + vol->block_size / sizeof(u32))
+		return -EFBIG;
+	transaction = ext2_tx_begin(vol);
 	if (transaction < 0)
 		return transaction;
-	if (ext2_read_inode(node->volume, node->ino, raw) < 0) {
-		ret = -EIO;
-	} else {
-		ext2_put32(raw + 4, (u32)size);
-		ext2_put32(raw + 108, 0);
-		ret = ext2_write_inode(node->volume, node->ino, raw);
+	if (ext2_read_inode(vol, node->ino, raw) < 0) {
+		status = -EIO;
+		goto finish;
 	}
-	ret = ext2_tx_end(node->volume, transaction, ret);
+	updated = *node;
+	if (size > old_size) {
+		zero_block = kzalloc(vol->block_size);
+		if (!zero_block) {
+			status = -ENOMEM;
+			goto finish;
+		}
+		for (u32 logical = 0; logical < required_blocks; logical++) {
+			u32 physical = 0;
+
+			if (logical < 12) {
+				physical = updated.blocks[logical];
+			} else {
+				u32 indirect_index = logical - 12;
+
+				if (!updated.blocks[12]) {
+					ret = ext2_alloc_block(vol,
+							       &updated.blocks[12]);
+					if (ret < 0) {
+						status = ret;
+						goto finish;
+					}
+					if (ext2_write_bytes(vol,
+							     (u64)updated.blocks[12] *
+							     vol->block_size,
+							     zero_block,
+							     vol->block_size) < 0) {
+						status = -EIO;
+						goto finish;
+					}
+					ext2_put32(raw + 88, updated.blocks[12]);
+					ext2_put32(raw + 28, ext2_get32(raw + 28) +
+						    vol->block_size /
+						    BLOCK_SECTOR_SIZE);
+				}
+				if (ext2_read_bytes(vol,
+						    (u64)updated.blocks[12] *
+						    vol->block_size +
+						    (u64)indirect_index * sizeof(u32),
+						    &physical, sizeof(physical)) < 0) {
+					status = -EIO;
+					goto finish;
+				}
+			}
+			if (physical)
+				continue;
+			ret = ext2_alloc_block(vol, &physical);
+			if (ret < 0) {
+				status = ret;
+				goto finish;
+			}
+			if (ext2_write_bytes(vol,
+					     (u64)physical * vol->block_size,
+					     zero_block, vol->block_size) < 0) {
+				status = -EIO;
+				goto finish;
+			}
+			if (logical < 12) {
+				updated.blocks[logical] = physical;
+				ext2_put32(raw + 40 + logical * 4, physical);
+			} else {
+				u32 indirect_index = logical - 12;
+
+				if (ext2_write_bytes(vol,
+						     (u64)updated.blocks[12] *
+						     vol->block_size +
+						     (u64)indirect_index *
+						     sizeof(u32),
+						     &physical, sizeof(physical)) < 0) {
+					status = -EIO;
+					goto finish;
+				}
+			}
+			ext2_put32(raw + 28, ext2_get32(raw + 28) +
+				    vol->block_size / BLOCK_SECTOR_SIZE);
+		}
+		{
+			u64 gap = size - old_size;
+			u64 gap_position = old_size;
+
+			while (gap) {
+				u32 logical = (u32)(gap_position / vol->block_size);
+				u32 in_block = (u32)(gap_position % vol->block_size);
+				u32 physical;
+				size_t chunk = vol->block_size - in_block;
+
+				if (chunk > gap)
+					chunk = (size_t)gap;
+				ret = ext2_map_block(&updated, logical, &physical);
+				if (ret < 0 || !physical ||
+				    ext2_write_bytes(vol,
+						     (u64)physical * vol->block_size +
+						     in_block, zero_block,
+						     chunk) < 0) {
+					status = ret < 0 ? ret : -EIO;
+					goto finish;
+				}
+				gap -= chunk;
+				gap_position += chunk;
+			}
+		}
+	}
+	ext2_put32(raw + 4, (u32)size);
+	ext2_put32(raw + 108, 0);
+	status = ext2_write_inode(vol, node->ino, raw);
+finish:
+	if (zero_block)
+		kfree(zero_block);
+	ret = ext2_tx_end(vol, transaction, status);
 	if (ret < 0)
 		return ret;
+	if (ext2_inode_load(vol, node->ino, node, raw) < 0)
+		return -EIO;
 	node->size = size;
 	inode->size = size;
 	return 0;

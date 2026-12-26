@@ -360,6 +360,15 @@ void *ironos_mmap_file(long handle, size_t length, int prot)
 	return result < 0 ? (void *)0 : (void *)(uintptr_t)result;
 }
 
+void *ironos_mmap_file_at(long handle, size_t length, int prot, size_t offset)
+{
+	long result = ironos_syscall6(IRONOS_SYS_MMAP_FILE_AT,
+				      (uintptr_t)handle, length,
+				      (uintptr_t)prot, offset, 0, 0);
+
+	return result < 0 ? (void *)0 : (void *)(uintptr_t)result;
+}
+
 long ironos_msync_file(long handle, const void *addr,
 				     size_t length, size_t offset)
 {

@@ -23,12 +23,16 @@ extern "C" {
 #define MADV_SEQUENTIAL 2
 #define MADV_WILLNEED 3
 #define MADV_DONTNEED 4
+#define MREMAP_MAYMOVE 1
+#define MREMAP_FIXED 2
 
 void *mmap(void *addr, size_t length, int prot, int flags, int fd,
 	   off_t offset);
 int munmap(void *addr, size_t length);
 int mprotect(void *addr, size_t length, int prot);
 int madvise(void *addr, size_t length, int advice);
+void *mremap(void *old_address, size_t old_size, size_t new_size,
+	     int flags, ...);
 
 #ifdef __cplusplus
 }

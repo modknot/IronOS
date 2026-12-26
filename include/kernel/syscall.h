@@ -130,6 +130,7 @@
 #define SYS_FILE_LOCK_QUERY 112
 #define SYS_MADVISE 113
 #define SYS_READLINK 114
+#define SYS_MMAP_FILE_AT 115
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

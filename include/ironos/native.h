@@ -130,6 +130,7 @@ long ironos_tkill(int tid, int sig);
 long ironos_console_read(char *buffer, size_t length);
 
 void *ironos_mmap_file(long handle, size_t length, int prot);
+void *ironos_mmap_file_at(long handle, size_t length, int prot, size_t offset);
 
 long ironos_msync_file(long handle, const void *addr,
 				     size_t length, size_t offset);

@@ -2221,6 +2221,66 @@ static void test_proc_exe(void)
 	printf("posix_probe: proc exe ok\n");
 }
 
+static void test_mmap_extra(void)
+{
+	char *p;
+	char *q;
+	char page[4096];
+	int fd;
+	struct stat st;
+
+	memset(page, '.', sizeof(page));
+	memcpy(page, "01234567", 8);
+	fd = open("/iron/work/posix/mmap.txt", O_RDWR | O_CREAT | O_TRUNC, 0644);
+	CHECK(fd >= 0 && write(fd, page, sizeof(page)) == (ssize_t)sizeof(page),
+	      747, "mmap file create");
+	memcpy(page, "89abcdef", 8);
+	CHECK(write(fd, page, sizeof(page)) == (ssize_t)sizeof(page), 748,
+	      "mmap file page2");
+	close(fd);
+	fd = open("/iron/work/posix/mmap.txt", O_RDONLY);
+	p = mmap(NULL, 8, PROT_READ, MAP_PRIVATE, fd, 4096);
+	CHECK(fd >= 0 && p != MAP_FAILED && memcmp(p, "89abcdef", 8) == 0,
+	      749, "mmap file offset");
+	if (p != MAP_FAILED)
+		munmap(p, 8);
+	close(fd);
+
+	p = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+		 MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	CHECK(p != MAP_FAILED, 750, "mremap alloc");
+	p[0] = 'A';
+	p[4095] = 'B';
+	q = mremap(p, 4096, 8192, MREMAP_MAYMOVE);
+	CHECK(q != MAP_FAILED && q[0] == 'A' && q[4095] == 'B', 751,
+	      "mremap grow copy");
+	if (q != MAP_FAILED) {
+		q[8191] = 'C';
+		CHECK(q[8191] == 'C', 752, "mremap grow access");
+		munmap(q, 8192);
+	}
+
+	fd = open("/iron/work/posix/falloc.bin", O_RDWR | O_CREAT | O_TRUNC,
+		  0644);
+	CHECK(fd >= 0, 753, "fallocate open");
+	CHECK(fallocate(fd, 0, 0, 8192) == 0, 754, "fallocate zero");
+	memset(&st, 0, sizeof(st));
+	CHECK(fstat(fd, &st) == 0 && st.st_size == 8192, 755,
+	      "fallocate size");
+	CHECK(posix_fallocate(fd, 0, 16384) == 0, 756, "posix_fallocate");
+	memset(&st, 0, sizeof(st));
+	CHECK(fstat(fd, &st) == 0 && st.st_size == 16384, 757,
+	      "posix_fallocate size");
+	CHECK(posix_fallocate(fd, -1, 10) == EINVAL, 758,
+	      "posix_fallocate invalid");
+	CHECK(fallocate(fd, FALLOC_FL_KEEP_SIZE, 0, 4096) == -1 &&
+	      errno == EOPNOTSUPP, 759, "fallocate keep size");
+	close(fd);
+	unlink("/iron/work/posix/mmap.txt");
+	unlink("/iron/work/posix/falloc.bin");
+	printf("posix_probe: mmap extra ok\n");
+}
+
 static void test_wait(void)
 {
 	char *argv[3];
@@ -2303,6 +2363,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_unix_socketpair();
 	test_procfs();
 	test_proc_exe();
+	test_mmap_extra();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }

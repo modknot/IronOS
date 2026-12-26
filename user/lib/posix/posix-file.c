@@ -844,6 +844,50 @@ int isatty(int fd)
 	return 0;
 }
 
+int posix_fallocate(int fd, off_t offset, off_t len)
+{
+	struct stat st;
+	off_t end;
+
+	if (offset < 0 || len <= 0)
+		return EINVAL;
+	if (offset > (off_t)0x7fffffffffffffffLL - len)
+		return EFBIG;
+	end = offset + len;
+	if (fstat(fd, &st) < 0)
+		return errno;
+	if (!S_ISREG(st.st_mode))
+		return ENODEV;
+	if (st.st_size >= end)
+		return 0;
+	if (ftruncate(fd, end) < 0)
+		return errno;
+	return 0;
+}
+
+int fallocate(int fd, int mode, off_t offset, off_t len)
+{
+	struct stat st;
+	off_t end;
+
+	if (mode & ~FALLOC_FL_KEEP_SIZE)
+		return (int)posix_ret(-EOPNOTSUPP);
+	if (mode & FALLOC_FL_KEEP_SIZE)
+		return (int)posix_ret(-EOPNOTSUPP);
+	if (offset < 0 || len <= 0)
+		return (int)posix_ret(-EINVAL);
+	if (offset > (off_t)0x7fffffffffffffffLL - len)
+		return (int)posix_ret(-EFBIG);
+	end = offset + len;
+	if (fstat(fd, &st) < 0)
+		return -1;
+	if (!S_ISREG(st.st_mode))
+		return (int)posix_ret(-ENODEV);
+	if (st.st_size >= end)
+		return 0;
+	return ftruncate(fd, end);
+}
+
 ssize_t readlink(const char *path, char *buf, size_t size)
 {
 	if (!path) {
