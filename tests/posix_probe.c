@@ -2119,6 +2119,42 @@ static void test_extra_compat(void)
 	printf("posix_probe: extra compat ok\n");
 }
 
+static void test_unix_socketpair(void)
+{
+	int sv[2];
+	char buf[16];
+	struct pollfd pfd;
+
+	CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0 && sv[0] >= 3 &&
+	      sv[1] >= 3 && sv[0] != sv[1], 716, "unix socketpair");
+	CHECK(socketpair(AF_INET, SOCK_STREAM, 0, sv) == -1 &&
+	      errno == EAFNOSUPPORT, 717, "socketpair bad domain");
+	CHECK(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0, 718,
+	      "unix socketpair reopen");
+	CHECK(write(sv[0], "ping", 4) == 4, 719, "unix pair write");
+	memset(buf, 0, sizeof(buf));
+	CHECK(read(sv[1], buf, sizeof(buf)) == 4 &&
+	      memcmp(buf, "ping", 4) == 0, 720, "unix pair read");
+	pfd.fd = sv[0];
+	pfd.events = POLLIN;
+	pfd.revents = 0;
+	CHECK(poll(&pfd, 1, 0) == 0, 721, "unix pair poll empty");
+	CHECK(write(sv[1], "pong", 4) == 4, 722, "unix pair reply");
+	CHECK(poll(&pfd, 1, 1000) == 1 && (pfd.revents & POLLIN), 723,
+	      "unix pair poll data");
+	CHECK(fcntl(sv[0], F_SETFL, O_NONBLOCK) == 0, 724, "unix pair nonblock");
+	CHECK(recv(sv[0], buf, sizeof(buf), 0) == 4 &&
+	      memcmp(buf, "pong", 4) == 0, 725, "unix pair recv");
+	CHECK(recv(sv[0], buf, sizeof(buf), 0) == -1 && errno == EAGAIN, 726,
+	      "unix pair eagain");
+	CHECK(shutdown(sv[0], SHUT_WR) == 0, 727, "unix pair shutdown wr");
+	CHECK(read(sv[1], buf, sizeof(buf)) == 0, 728, "unix pair eof");
+	CHECK(send(sv[0], "x", 1, 0) == -1 && errno == EPIPE, 729,
+	      "unix pair send after shutdown");
+	CHECK(close(sv[0]) == 0 && close(sv[1]) == 0, 730, "unix pair close");
+	printf("posix_probe: unix socketpair ok\n");
+}
+
 static void test_wait(void)
 {
 	char *argv[3];
@@ -2198,6 +2234,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_auxv_phdr();
 	test_madvise();
 	test_extra_compat();
+	test_unix_socketpair();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }
