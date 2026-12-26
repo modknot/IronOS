@@ -218,34 +218,79 @@ static int split_path(const char *path, char *component, size_t size, const char
 	return 1;
 }
 
-struct inode *vfs_lookup_path(const char *path, struct inode *cwd)
+static struct inode *lookup_path_internal(const char *path, struct inode *cwd,
+					  int follow_final)
 {
 	struct inode *current = cwd ? cwd : ramfs_root();
-	const char *rest = path;
-	char component[NAME_MAX + 1];
+	char work[PATH_MAX];
+	char target[PATH_MAX];
+	char combined[PATH_MAX];
+	const char *rest;
+	int links = 0;
 
-	if (!path)
+	if (!path || strlen(path) >= PATH_MAX)
 		return NULL;
-
+	strcpy(work, path);
+	rest = work;
 	if (path[0] == '/')
 		current = ramfs_root();
 
-	while (1) {
+	for (;;) {
+		char component[NAME_MAX + 1];
+		struct inode *next;
 		int ret = split_path(rest, component, sizeof(component), &rest);
 
 		if (ret < 0)
 			return NULL;
 		if (ret == 0)
 			break;
+		if (!S_ISDIR(current->mode))
+			return NULL;
 		if (security_inode_permission(current, MAY_EXEC) < 0)
 			return NULL;
-
-		current = dir_lookup(current, component);
-		if (!current)
+		next = dir_lookup(current, component);
+		if (!next)
 			return NULL;
-	}
+		if (S_ISLNK(next->mode) && (*rest != '\0' || follow_final)) {
+			ssize_t n;
+			size_t tl;
+			size_t rl = strlen(rest);
 
+			if (++links > 8)
+				return NULL;
+			n = vfs_readlink(next, target, sizeof(target) - 1);
+			if (n <= 0)
+				return NULL;
+			target[n] = '\0';
+			tl = (size_t)n;
+			if (tl + 1 + rl + 1 > sizeof(combined))
+				return NULL;
+			memcpy(combined, target, tl);
+			if (rl) {
+				combined[tl++] = '/';
+				memcpy(combined + tl, rest, rl);
+				tl += rl;
+			}
+			combined[tl] = '\0';
+			strcpy(work, combined);
+			rest = work;
+			if (target[0] == '/')
+				current = ramfs_root();
+			continue;
+		}
+		current = next;
+	}
 	return current;
+}
+
+struct inode *vfs_lookup_path(const char *path, struct inode *cwd)
+{
+	return lookup_path_internal(path, cwd, 1);
+}
+
+struct inode *vfs_lookup_path_nofollow(const char *path, struct inode *cwd)
+{
+	return lookup_path_internal(path, cwd, 0);
 }
 
 static int split_parent(const char *path, char *parent_path, char *name)
@@ -314,6 +359,38 @@ int vfs_mkdir(struct inode *cwd, const char *path)
 		return -ENOMEM;
 
 	return 0;
+}
+
+int vfs_symlink(struct inode *cwd, const char *path, const char *target)
+{
+	char parent_path[PATH_MAX];
+	char name[NAME_MAX + 1];
+	struct inode *parent;
+	int ret;
+
+	if (!target || !target[0] || strlen(target) >= PATH_MAX)
+		return -EINVAL;
+	ret = split_parent(path, parent_path, name);
+	if (ret < 0)
+		return ret;
+	if (!name[0] || !strcmp(name, ".") || !strcmp(name, ".."))
+		return -EINVAL;
+	parent = vfs_lookup_path(parent_path, cwd);
+	if (!parent)
+		return -ENOENT;
+	if (!S_ISDIR(parent->mode))
+		return -ENOTDIR;
+	ret = security_inode_permission(parent, MAY_WRITE | MAY_EXEC);
+	if (ret < 0)
+		return ret;
+	if (dir_lookup(parent, name))
+		return -EEXIST;
+	if (parent->ops) {
+		if (!parent->ops->symlink)
+			return -EOPNOTSUPP;
+		return parent->ops->symlink(parent, name, target) ? 0 : -ENOMEM;
+	}
+	return ramfs_symlink(parent, name, target) ? 0 : -ENOMEM;
 }
 
 struct inode *vfs_create_file(struct inode *cwd, const char *path)
@@ -556,7 +633,16 @@ ssize_t vfs_readlink(struct inode *inode, char *buf, size_t size)
 {
 	if (!inode || !buf)
 		return -EINVAL;
-	if (!inode->ops || !inode->ops->readlink)
+	if (!inode->ops) {
+		size_t n;
+
+		if (!S_ISLNK(inode->mode) || !inode->data)
+			return -EINVAL;
+		n = inode->size < size ? (size_t)inode->size : size;
+		memcpy(buf, inode->data, n);
+		return (ssize_t)n;
+	}
+	if (!inode->ops->readlink)
 		return -EINVAL;
 	return inode->ops->readlink(inode, buf, size);
 }

@@ -18,6 +18,12 @@ struct sockaddr {
 	char sa_data[14];
 };
 
+#define UNIX_PATH_MAX 108
+struct sockaddr_un {
+	sa_family_t sun_family;
+	char sun_path[UNIX_PATH_MAX];
+};
+
 struct sockaddr_storage {
 	sa_family_t ss_family;
 	char __padding[126];

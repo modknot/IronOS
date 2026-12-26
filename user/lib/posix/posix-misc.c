@@ -328,31 +328,48 @@ int getrusage(int who, struct rusage *usage)
 
 int sched_getaffinity(pid_t pid, size_t cpusetsize, cpu_set_t *mask)
 {
-	struct ironos_sysinfo si;
-	long cpus;
-	long cpu;
+	uint64_t kmask = 0;
+	long ret;
+	int cpu;
 
-	(void)pid;
+	if (!mask || !cpusetsize) {
+		errno = EINVAL;
+		return -1;
+	}
+	ret = ironos_get_affinity((unsigned int)pid, &kmask);
+	if (ret < 0) {
+		errno = (int)(-ret);
+		return -1;
+	}
+	if (cpusetsize > sizeof(cpu_set_t))
+		cpusetsize = sizeof(cpu_set_t);
+	memset(mask, 0, cpusetsize);
+	for (cpu = 0; cpu < 64 && cpu < (int)(cpusetsize * 8); cpu++)
+		if (kmask & (1ULL << cpu))
+			CPU_SET(cpu, mask);
+	return 0;
+}
+
+int sched_setaffinity(pid_t pid, size_t cpusetsize, const cpu_set_t *mask)
+{
+	uint64_t kmask = 0;
+	long ret;
+	int cpu;
+
 	if (!mask || !cpusetsize) {
 		errno = EINVAL;
 		return -1;
 	}
 	if (cpusetsize > sizeof(cpu_set_t))
 		cpusetsize = sizeof(cpu_set_t);
-	memset(mask, 0, cpusetsize);
-	cpus = 1;
-	if (ironos_sysinfo(&si) == 0 && si.cpu_count > 0)
-		cpus = (long)si.cpu_count;
-	for (cpu = 0; cpu < cpus && cpu < (long)(cpusetsize * 8); cpu++)
-		CPU_SET((int)cpu, mask);
-	return 0;
-}
-
-int sched_setaffinity(pid_t pid, size_t cpusetsize, const cpu_set_t *mask)
-{
-	(void)pid;
-	(void)cpusetsize;
-	(void)mask;
+	for (cpu = 0; cpu < 64 && cpu < (int)(cpusetsize * 8); cpu++)
+		if (CPU_ISSET(cpu, mask))
+			kmask |= 1ULL << cpu;
+	ret = ironos_set_affinity((unsigned int)pid, kmask);
+	if (ret < 0) {
+		errno = (int)(-ret);
+		return -1;
+	}
 	return 0;
 }
 

@@ -34,8 +34,20 @@
 #define ENAMETOOLONG	36
 #define ENOSYS		38
 #define ENOTEMPTY	39
+#define EMFILE		24
 #define ENOTSUP		95
 #define ETIMEDOUT	110
+#define ECONNREFUSED	111
+
+#ifndef EOPNOTSUPP
+#define EOPNOTSUPP	95
+#endif
+#ifndef EAFNOSUPPORT
+#define EAFNOSUPPORT	97
+#endif
+#ifndef EADDRINUSE
+#define EADDRINUSE	98
+#endif
 
 const char *strerror(int err);
 

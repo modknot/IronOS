@@ -93,6 +93,9 @@ int ext2_setattr(struct inode *inode, u16 mode, u32 uid, u32 gid);
 int ext2_truncate(struct inode *inode, u64 size);
 struct inode *ext2_create(struct inode *dir, const char *name);
 struct inode *ext2_mkdir(struct inode *dir, const char *name);
+struct inode *ext2_symlink(struct inode *dir, const char *name,
+			   const char *target);
+ssize_t ext2_readlink(struct inode *inode, char *buf, size_t size);
 int ext2_unlink(struct inode *dir, const char *name);
 int ext2_rename(struct inode *old_dir, const char *old_name,
 		struct inode *new_dir, const char *new_name);

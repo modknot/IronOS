@@ -507,3 +507,24 @@ int ext2_setattr(struct inode *inode, u16 mode, u32 uid, u32 gid)
 	return 0;
 }
 
+
+ssize_t ext2_readlink(struct inode *inode, char *buf, size_t size)
+{
+	struct ext2_node *node = inode ? inode->private : NULL;
+	u32 n;
+
+	if (!node || !buf || !S_ISLNK(inode->mode))
+		return -EINVAL;
+	if (!node->blocks[0])
+		return -EIO;
+	n = node->size;
+	if (n > size)
+		n = (u32)size;
+	if (!n)
+		return 0;
+	if (ext2_read_bytes(node->volume,
+			    (u64)node->blocks[0] * node->volume->block_size,
+			    buf, n) < 0)
+		return -EIO;
+	return (ssize_t)n;
+}

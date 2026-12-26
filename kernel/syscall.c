@@ -36,6 +36,7 @@
 #include <kernel/tty.h>
 #include <kernel/vmm.h>
 #include <kernel/types.h>
+#include <kernel/unix.h>
 
 #define USER_IO_MAX 4096
 #define USER_COPY_MAX (16U * 1024U * 1024U)
@@ -682,7 +683,8 @@ static long sys_statfs(struct task *task, u64 addr, u64 out_addr)
 	return 0;
 }
 
-static long sys_stat(struct task *task, u64 addr, u64 out_addr)
+static long sys_stat_common(struct task *task, u64 addr, u64 out_addr,
+			    int follow)
 {
 	struct user_stat_block block;
 	struct inode *inode;
@@ -693,7 +695,8 @@ static long sys_stat(struct task *task, u64 addr, u64 out_addr)
 	ret = copy_normalized_path(task, addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	inode = vfs_lookup_path(path, ramfs_root());
+	inode = follow ? vfs_lookup_path(path, ramfs_root()) :
+		vfs_lookup_path_nofollow(path, ramfs_root());
 	if (!inode)
 		return -ENOENT;
 	if (!user_range_mapped(cr3, out_addr, sizeof(block)))
@@ -708,6 +711,33 @@ static long sys_stat(struct task *task, u64 addr, u64 out_addr)
 	strncpy(block.label, inode->label, sizeof(block.label) - 1);
 	memcpy((void *)(uintptr_t)out_addr, &block, sizeof(block));
 	return 0;
+}
+
+static long sys_stat(struct task *task, u64 addr, u64 out_addr)
+{
+	return sys_stat_common(task, addr, out_addr, 1);
+}
+
+static long sys_lstat(struct task *task, u64 addr, u64 out_addr)
+{
+	return sys_stat_common(task, addr, out_addr, 0);
+}
+
+static long sys_symlink(struct task *task, u64 target_addr, u64 link_addr)
+{
+	char target[PATH_MAX];
+	char linkpath[PATH_MAX];
+	int ret;
+
+	ret = copy_user_path(target_addr, target, sizeof(target));
+	if (ret < 0)
+		return ret;
+	if (!target[0])
+		return -EINVAL;
+	ret = copy_normalized_path(task, link_addr, linkpath, sizeof(linkpath));
+	if (ret < 0)
+		return ret;
+	return vfs_symlink(ramfs_root(), linkpath, target);
 }
 
 struct readdir_ctx {
@@ -810,7 +840,7 @@ static long sys_readlink(struct task *task, u64 path_addr, u64 buf_addr,
 	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	inode = vfs_lookup_path(path, ramfs_root());
+	inode = vfs_lookup_path_nofollow(path, ramfs_root());
 	if (!inode)
 		return -ENOENT;
 	len = vfs_readlink(inode, target, sizeof(target));
@@ -865,6 +895,71 @@ static long sys_rmdir(struct task *task, u64 addr)
 		return ret;
 	ret = vfs_rmdir(ramfs_root(), path);
 	return ret;
+}
+
+static long sys_get_affinity(u64 pid, u64 out_addr)
+{
+	u64 mask = 0;
+	u64 cr3 = read_cr3();
+	long ret;
+
+	if (!user_range_mapped(cr3, out_addr, sizeof(mask)))
+		return -EFAULT;
+	ret = task_get_affinity((u32)pid, &mask);
+	if (ret < 0)
+		return ret;
+	memcpy((void *)(uintptr_t)out_addr, &mask, sizeof(mask));
+	return 0;
+}
+
+static long sys_set_affinity(u64 pid, u64 mask)
+{
+	return task_set_affinity((u32)pid, mask);
+}
+
+static long sys_unix_listen(struct task *task, u64 addr, u64 backlog)
+{
+	char path[PATH_MAX];
+	long ret;
+
+	ret = copy_normalized_path(task, addr, path, sizeof(path));
+	if (ret < 0)
+		return ret;
+	return unix_listen_open(path, (int)backlog);
+}
+
+static long sys_unix_connect(struct task *task, u64 addr, u64 out_addr)
+{
+	char path[PATH_MAX];
+	int fds[2];
+	u64 cr3 = read_cr3();
+	long ret;
+
+	ret = copy_normalized_path(task, addr, path, sizeof(path));
+	if (ret < 0)
+		return ret;
+	if (!user_range_mapped(cr3, out_addr, sizeof(fds)))
+		return -EFAULT;
+	ret = unix_connect(task, path, fds);
+	if (ret < 0)
+		return ret;
+	memcpy((void *)(uintptr_t)out_addr, fds, sizeof(fds));
+	return 0;
+}
+
+static long sys_unix_accept(struct task *task, u64 listener, u64 out_addr)
+{
+	int fds[2];
+	u64 cr3 = read_cr3();
+	long ret;
+
+	if (!user_range_mapped(cr3, out_addr, sizeof(fds)))
+		return -EFAULT;
+	ret = unix_accept(task, (long)listener, fds);
+	if (ret < 0)
+		return ret;
+	memcpy((void *)(uintptr_t)out_addr, fds, sizeof(fds));
+	return 0;
 }
 
 static long sys_pipe(struct task *task, u64 addr)
@@ -1009,6 +1104,20 @@ static long sys_mprotect(u64 addr, u64 length, u64 prot)
 static long sys_munmap(u64 addr, u64 length)
 {
 	return user_mem_unmap(addr, length);
+}
+
+__attribute__((noreturn)) static void sys_exit_futex(struct task *task,
+						    u64 done_addr, u64 code)
+{
+	u64 key = 0;
+
+	if (done_addr && !(done_addr & 3) &&
+	    user_range_mapped(task->cr3, done_addr, sizeof(u32))) {
+		key = rust_vmm_translate(task->cr3, done_addr);
+		if (key)
+			*(volatile u32 *)(uintptr_t)key = 1;
+	}
+	task_exit_code_futex((u32)code, key);
 }
 
 static long sys_futex(struct task *task, u64 uaddr, u64 op, u64 val,
@@ -3117,6 +3226,47 @@ static void do_syscall_inner(struct pt_regs *regs)
 
 	case SYS_GETCPU:
 		regs->rax = (u64)smp_cpu_index();
+		return;
+
+	case SYS_UNIX_LISTEN:
+		regs->rax = (u64)sys_unix_listen(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_UNIX_CONNECT:
+		regs->rax = (u64)sys_unix_connect(task, regs->rdi,
+						  regs->rsi);
+		return;
+
+	case SYS_UNIX_ACCEPT:
+		regs->rax = (u64)sys_unix_accept(task, regs->rdi,
+						 regs->rsi);
+		return;
+
+	case SYS_UNIX_LISTENER_POLL:
+		regs->rax = (u64)unix_listener_poll((long)regs->rdi);
+		return;
+
+	case SYS_UNIX_LISTENER_CLOSE:
+		regs->rax = (u64)unix_listener_close((long)regs->rdi);
+		return;
+
+	case SYS_EXIT_FUTEX:
+		sys_exit_futex(task, regs->rdi, regs->rsi);
+
+	case SYS_GET_AFFINITY:
+		regs->rax = (u64)sys_get_affinity(regs->rdi, regs->rsi);
+		return;
+
+	case SYS_SET_AFFINITY:
+		regs->rax = (u64)sys_set_affinity(regs->rdi, regs->rsi);
+		return;
+
+	case SYS_SYMLINK:
+		regs->rax = (u64)sys_symlink(task, regs->rdi, regs->rsi);
+		return;
+
+	case SYS_LSTAT:
+		regs->rax = (u64)sys_lstat(task, regs->rdi, regs->rsi);
 		return;
 
 	case SYS_NET_LISTEN:

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
 #include <asm/io.h>
+#include <kernel/errno.h>
 #include <kernel/lapic.h>
 #include <kernel/mm.h>
 #include <kernel/pipe.h>
@@ -147,13 +148,51 @@ static void sched_kick(u32 cpu)
 		smp_send_resched(cpu);
 }
 
+static u64 online_cpu_mask(void)
+{
+	u32 n = (u32)smp_cpu_count;
+
+	if (n >= 64)
+		return ~0ULL;
+	return n ? ((1ULL << n) - 1) : 1;
+}
+
+static u64 task_allowed_mask(struct task *t)
+{
+	u64 mask = t->cpu_affinity ? t->cpu_affinity : online_cpu_mask();
+
+	return mask & online_cpu_mask();
+}
+
+static int task_allowed_on_cpu(struct task *t, u32 cpu)
+{
+	if (cpu >= 64)
+		return 0;
+	return !!(task_allowed_mask(t) & (1ULL << cpu));
+}
+
+static u32 first_allowed_cpu(struct task *t)
+{
+	u64 mask = task_allowed_mask(t);
+	u32 cpu;
+
+	if (!mask)
+		return 0;
+	for (cpu = 0; cpu < (u32)smp_cpu_count && cpu < SMP_MAX_CPUS; cpu++)
+		if (mask & (1ULL << cpu))
+			return cpu;
+	return 0;
+}
+
 static u32 task_home_cpu(struct task *t)
 {
 	if (t->flags & TASK_FLAG_USER)
-		return 0;
+		return first_allowed_cpu(t);
 	if (t->cpu >= (u32)smp_cpu_count || t->cpu >= SMP_MAX_CPUS ||
 	    !smp_cpus[t->cpu].online)
-		return 0;
+		return first_allowed_cpu(t);
+	if (!task_allowed_on_cpu(t, t->cpu))
+		return first_allowed_cpu(t);
 	return t->cpu;
 }
 
@@ -177,7 +216,8 @@ static struct task *dequeue_cpu(u32 cpu)
 			if (other == cpu || !smp_cpus[other].online)
 				continue;
 			link = &sched_percpu[other].ready;
-			while (*link && ((*link)->flags & TASK_FLAG_USER))
+			while (*link && (((*link)->flags & TASK_FLAG_USER) ||
+					 !task_allowed_on_cpu(*link, cpu)))
 				link = &(*link)->next;
 			if (!*link)
 				continue;
@@ -324,6 +364,7 @@ static struct task *task_alloc(const char *name)
 	t->tgid = t->pid;
 	t->state = TASK_READY;
 	t->cpu = smp_cpu_index();
+	t->cpu_affinity = online_cpu_mask();
 	t->ticks = TASK_SLICE_TICKS;
 	t->vruntime = min_vruntime;
 	t->umask = current ? current->umask : 0022;
@@ -584,6 +625,7 @@ struct task *task_create_thread(u64 entry, u64 stack, u64 arg, u64 fs_base,
 	t->parent_pid = TASK_PARENT_NONE;
 	t->cred = cur->cred;
 	t->umask = cur->umask;
+	t->cpu_affinity = cur->cpu_affinity;
 	strncpy(t->cwd, cur->cwd, sizeof(t->cwd) - 1);
 	t->stdio = cur->stdio;
 	t->cr3 = cur->cr3;
@@ -926,6 +968,22 @@ void task_exit_code(u32 code)
 		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
 }
 
+void task_exit_code_futex(u32 code, u64 futex_key)
+{
+	unsigned long flags = irq_save();
+
+	spin_lock(&sched_lock);
+	mark_dead(current, code);
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
+	/* Waking after mark_dead lets joiners reclaim the user stack safely. */
+	if (futex_key)
+		(void)task_futex_wake(futex_key, 0x7fffffff);
+	schedule();
+	for (;;)
+		__asm__ __volatile__("sti; hlt; cli" ::: "memory");
+}
+
 void task_exit_group(u32 code)
 {
 	unsigned long flags = irq_save();
@@ -1134,4 +1192,67 @@ void sched_tick(void)
 int sched_needs_resched(void)
 {
 	return need_resched;
+}
+
+static int affinity_target_locked(u32 pid, struct task **out)
+{
+	struct task *t;
+
+	if (!pid)
+		pid = current->pid;
+	for (t = all_head; t; t = t->all_next) {
+		if (t->pid == pid) {
+			*out = t;
+			return 0;
+		}
+	}
+	/* A process id selects the thread-group leader. */
+	for (t = all_head; t; t = t->all_next) {
+		if (t->tgid == pid && t->pid == t->tgid) {
+			*out = t;
+			return 0;
+		}
+	}
+	return -ESRCH;
+}
+
+long task_get_affinity(u32 pid, u64 *mask)
+{
+	unsigned long flags;
+	struct task *t;
+	long ret;
+
+	if (!mask)
+		return -EINVAL;
+	flags = irq_save();
+	spin_lock(&sched_lock);
+	ret = affinity_target_locked(pid, &t);
+	if (ret == 0)
+		*mask = task_allowed_mask(t);
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
+	return ret;
+}
+
+long task_set_affinity(u32 pid, u64 mask)
+{
+	unsigned long flags;
+	struct task *t;
+	u64 allowed;
+	long ret;
+
+	allowed = mask & online_cpu_mask();
+	if (!allowed)
+		return -EINVAL;
+	flags = irq_save();
+	spin_lock(&sched_lock);
+	ret = affinity_target_locked(pid, &t);
+	if (ret == 0) {
+		t->cpu_affinity = allowed;
+		if (t == current)
+			sched_kick(smp_cpu_index());
+	}
+	spin_unlock(&sched_lock);
+	irq_restore(flags);
+	return ret;
 }

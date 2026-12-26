@@ -29,6 +29,7 @@ UEFI_C_SRCS := \
 	kernel/input.c \
 	kernel/display.c \
 	kernel/sysinfo.c \
+	kernel/unix.c \
 	kernel/authsys.c \
 	kernel/net_svc.c \
 	kernel/initramfs.c \

@@ -25,6 +25,8 @@ struct posix_socket {
 	int native_fd;
 	long unix_rd;
 	long unix_wr;
+	char unix_path[UNIX_PATH_MAX];
+	char unix_peer[UNIX_PATH_MAX];
 	uint32_t local_ip;
 	uint16_t local_port;
 	uint32_t peer_ip;
@@ -71,6 +73,55 @@ static int sock_alloc(int domain, int type, int protocol)
 	return fd;
 }
 
+static int unix_addr_path(const struct sockaddr *addr, socklen_t len,
+			  char out[UNIX_PATH_MAX])
+{
+	const struct sockaddr_un *un = (const struct sockaddr_un *)addr;
+	socklen_t off = (socklen_t)offsetof(struct sockaddr_un, sun_path);
+	socklen_t raw;
+
+	if (!addr || len < off)
+		return -EINVAL;
+	if (un->sun_family != AF_UNIX)
+		return -EAFNOSUPPORT;
+	raw = len - off;
+	if (raw == 0)
+		return -EINVAL;
+	if (raw > UNIX_PATH_MAX)
+		raw = UNIX_PATH_MAX;
+	if (un->sun_path[0] == '\0')
+		return -EOPNOTSUPP;
+	memset(out, 0, UNIX_PATH_MAX);
+	memcpy(out, un->sun_path, raw);
+	out[UNIX_PATH_MAX - 1] = '\0';
+	return 0;
+}
+
+static void fill_unix_addr(struct sockaddr *addr, socklen_t *len,
+			   const char *path)
+{
+	struct sockaddr_un un;
+	size_t n;
+	socklen_t copy;
+
+	if (!addr || !len)
+		return;
+	memset(&un, 0, sizeof(un));
+	un.sun_family = AF_UNIX;
+	n = strlen(path);
+	if (n >= UNIX_PATH_MAX)
+		n = UNIX_PATH_MAX - 1;
+	memcpy(un.sun_path, path, n);
+	copy = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + n + 1);
+	if (*len > copy) {
+		memset(addr, 0, *len - copy);
+		memcpy(addr, &un, copy);
+		*len = copy;
+	} else {
+		memcpy(addr, &un, *len);
+	}
+}
+
 int posix_socket_release(long handle)
 {
 	struct posix_socket *s;
@@ -83,6 +134,8 @@ int posix_socket_release(long handle)
 	if (--s->refs > 0)
 		return 0;
 	if (s->domain == AF_UNIX) {
+		if (s->state == SOCK_LISTEN && s->native_fd >= 0)
+			(void)ironos_unix_listener_close(s->native_fd);
 		if (s->unix_rd >= 0)
 			(void)ironos_file_close(s->unix_rd);
 		if (s->unix_wr >= 0)
@@ -133,6 +186,14 @@ long posix_socket_poll(long handle)
 		long ev = 0;
 		long r;
 
+		if (s->state == SOCK_LISTEN) {
+			if (s->native_fd < 0)
+				return -1;
+			r = ironos_unix_listener_poll(s->native_fd);
+			if (r < 0)
+				return -1;
+			return r & 1;
+		}
 		if (s->unix_rd >= 0) {
 			r = ironos_file_poll(s->unix_rd);
 			if (r < 0)
@@ -178,6 +239,22 @@ int socket(int domain, int type, int protocol)
 	int base = type & ~(SOCK_NONBLOCK | SOCK_CLOEXEC);
 	int fd;
 
+	if (domain == AF_UNIX) {
+		if (base != SOCK_STREAM) {
+			errno = EOPNOTSUPP;
+			return -1;
+		}
+		if (protocol != 0) {
+			errno = EPROTONOSUPPORT;
+			return -1;
+		}
+		fd = sock_alloc(AF_UNIX, SOCK_STREAM, 0);
+		if (fd < 0)
+			return -1;
+		if (type & SOCK_NONBLOCK)
+			sockets[fd].flags |= O_NONBLOCK;
+		return fd;
+	}
 	if (domain != AF_INET) {
 		errno = EAFNOSUPPORT;
 		return -1;
@@ -289,6 +366,29 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len)
 		errno = EBADF;
 		return -1;
 	}
+	if (s->domain == AF_UNIX) {
+		int ret;
+
+		if (!addr) {
+			errno = EINVAL;
+			return -1;
+		}
+		if (s->state != SOCK_INIT) {
+			errno = EINVAL;
+			return -1;
+		}
+		if (s->type != SOCK_STREAM) {
+			errno = EOPNOTSUPP;
+			return -1;
+		}
+		ret = unix_addr_path(addr, len, s->unix_path);
+		if (ret < 0) {
+			errno = -ret;
+			return -1;
+		}
+		s->state = SOCK_BOUND;
+		return 0;
+	}
 	if (!addr || len < sizeof(*in)) {
 		errno = EINVAL;
 		return -1;
@@ -334,6 +434,20 @@ int listen(int fd, int backlog)
 		errno = EOPNOTSUPP;
 		return -1;
 	}
+	if (s->domain == AF_UNIX) {
+		if (s->state != SOCK_BOUND) {
+			errno = EINVAL;
+			return -1;
+		}
+		lfd = ironos_unix_listen(s->unix_path, backlog);
+		if (lfd < 0) {
+			errno = (int)(-lfd);
+			return -1;
+		}
+		s->native_fd = (int)lfd;
+		s->state = SOCK_LISTEN;
+		return 0;
+	}
 	if (s->state != SOCK_BOUND && s->state != SOCK_INIT) {
 		errno = EINVAL;
 		return -1;
@@ -377,6 +491,39 @@ int accept4(int fd, struct sockaddr *addr, socklen_t *len, int flags)
 		return -1;
 	}
 	nonblock = (s->flags & O_NONBLOCK) || (flags & SOCK_NONBLOCK);
+	if (s->domain == AF_UNIX) {
+		struct timespec req = { 0, 2000000 };
+		int kfds[2];
+		long ret;
+
+		for (;;) {
+			ret = ironos_unix_accept(s->native_fd, kfds);
+			if (ret == 0)
+				break;
+			if (ret == -EAGAIN && !nonblock) {
+				(void)nanosleep(&req, 0);
+				continue;
+			}
+			errno = ret == -EAGAIN ? EAGAIN : (int)(-ret);
+			return -1;
+		}
+		nfd = sock_alloc(AF_UNIX, SOCK_STREAM, 0);
+		if (nfd < 0) {
+			(void)ironos_file_close(kfds[0]);
+			(void)ironos_file_close(kfds[1]);
+			return -1;
+		}
+		sockets[nfd].unix_rd = kfds[0];
+		sockets[nfd].unix_wr = kfds[1];
+		memcpy(sockets[nfd].unix_path, s->unix_path, UNIX_PATH_MAX);
+		memcpy(sockets[nfd].unix_peer, s->unix_path, UNIX_PATH_MAX);
+		sockets[nfd].state = SOCK_CONNECTED;
+		if (flags & SOCK_NONBLOCK)
+			sockets[nfd].flags |= O_NONBLOCK;
+		if (addr && len)
+			fill_unix_addr(addr, len, s->unix_path);
+		return nfd;
+	}
 	afd = ironos_net_accept(s->native_fd, nonblock ? 1 : 30000);
 	if (afd < 0) {
 		errno = nonblock ? EAGAIN : ETIMEDOUT;
@@ -423,6 +570,39 @@ int connect(int fd, const struct sockaddr *addr, socklen_t len)
 	if (!s) {
 		errno = EBADF;
 		return -1;
+	}
+	if (s->domain == AF_UNIX) {
+		char path[UNIX_PATH_MAX];
+		int kfds[2];
+		int ret;
+
+		if (s->type != SOCK_STREAM) {
+			errno = EOPNOTSUPP;
+			return -1;
+		}
+		if (s->state == SOCK_CONNECTED) {
+			errno = EISCONN;
+			return -1;
+		}
+		if (s->state == SOCK_LISTEN) {
+			errno = EINVAL;
+			return -1;
+		}
+		ret = unix_addr_path(addr, len, path);
+		if (ret < 0) {
+			errno = -ret;
+			return -1;
+		}
+		ret = (int)ironos_unix_connect(path, kfds);
+		if (ret < 0) {
+			errno = -ret;
+			return -1;
+		}
+		s->unix_rd = kfds[0];
+		s->unix_wr = kfds[1];
+		memcpy(s->unix_peer, path, UNIX_PATH_MAX);
+		s->state = SOCK_CONNECTED;
+		return 0;
 	}
 	if (!addr || len < sizeof(*in)) {
 		errno = EINVAL;
@@ -1086,18 +1266,7 @@ int getsockname(int fd, struct sockaddr *addr, socklen_t *len)
 		return -1;
 	}
 	if (s->domain == AF_UNIX) {
-		struct sockaddr un;
-
-		memset(&un, 0, sizeof(un));
-		un.sa_family = AF_UNIX;
-		if (addr && len) {
-			if (*len > sizeof(un)) {
-				memcpy(addr, &un, sizeof(un));
-				*len = sizeof(un);
-			} else {
-				memcpy(addr, &un, *len);
-			}
-		}
+		fill_unix_addr(addr, len, s->unix_path);
 		return 0;
 	}
 	if (s->type == SOCK_DGRAM && s->native_fd >= 0 && !s->local_port) {
@@ -1123,18 +1292,8 @@ int getpeername(int fd, struct sockaddr *addr, socklen_t *len)
 		return -1;
 	}
 	if (s->domain == AF_UNIX) {
-		struct sockaddr un;
-
-		memset(&un, 0, sizeof(un));
-		un.sa_family = AF_UNIX;
-		if (addr && len) {
-			if (*len > sizeof(un)) {
-				memcpy(addr, &un, sizeof(un));
-				*len = sizeof(un);
-			} else {
-				memcpy(addr, &un, *len);
-			}
-		}
+		fill_unix_addr(addr, len,
+			       s->unix_peer[0] ? s->unix_peer : s->unix_path);
 		return 0;
 	}
 	fill_addr(addr, len, s->peer_ip, s->peer_port);

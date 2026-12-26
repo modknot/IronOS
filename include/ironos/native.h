@@ -53,6 +53,8 @@ long ironos_unlink(const char *path);
 long ironos_mkdir(const char *path);
 
 long ironos_stat(const char *path, struct ironos_stat *out);
+long ironos_lstat(const char *path, struct ironos_stat *out);
+long ironos_symlink(const char *target, const char *linkpath);
 
 long ironos_readdir(const char *path, unsigned long index,
 				  char *name, size_t size);
@@ -107,6 +109,12 @@ long ironos_getrandom(void *buf, size_t len, unsigned int flags);
 
 long ironos_net_listen(unsigned int port);
 
+long ironos_unix_listen(const char *path, int backlog);
+long ironos_unix_connect(const char *path, int fds[2]);
+long ironos_unix_accept(long listener, int fds[2]);
+long ironos_unix_listener_poll(long listener);
+long ironos_unix_listener_close(long listener);
+
 long ironos_net_accept(long listen_fd, unsigned int timeout_ms);
 
 void *ironos_mmap(void *addr, size_t length, int prot, int flags);
@@ -157,6 +165,9 @@ ironos_sigreturn_restorer(void);
 __attribute__((noreturn)) void ironos_exit_code(int code);
 
 __attribute__((noreturn)) void ironos_exit(void);
+__attribute__((noreturn)) void ironos_thread_exit_futex(void *done, int code);
+long ironos_get_affinity(unsigned int pid, uint64_t *mask);
+long ironos_set_affinity(unsigned int pid, uint64_t mask);
 
 long ironos_tty_set_fg(uint32_t pid);
 

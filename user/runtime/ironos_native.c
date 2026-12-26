@@ -438,6 +438,14 @@ __attribute__((noreturn)) void ironos_exit(void)
 	ironos_exit_code(0);
 }
 
+__attribute__((noreturn)) void ironos_thread_exit_futex(void *done, int code)
+{
+	(void)ironos_syscall2(IRONOS_SYS_EXIT_FUTEX, (uintptr_t)done,
+			      (uintptr_t)code);
+	for (;;)
+		__asm__ __volatile__("hlt");
+}
+
 __attribute__((noreturn)) void ironos_exit_group(int code)
 {
 	(void)ironos_syscall2(IRONOS_SYS_EXIT_GROUP, (uintptr_t)code, 0);
@@ -799,4 +807,59 @@ long ironos_tty_set_login(const char *name)
 long ironos_set_time(long unix_seconds)
 {
 	return ironos_syscall2(IRONOS_SYS_SETTIME, (uintptr_t)unix_seconds, 0);
+}
+
+
+long ironos_unix_listen(const char *path, int backlog)
+{
+	return ironos_syscall2(IRONOS_SYS_UNIX_LISTEN, (uintptr_t)path,
+			       (uintptr_t)backlog);
+}
+
+long ironos_unix_connect(const char *path, int fds[2])
+{
+	return ironos_syscall2(IRONOS_SYS_UNIX_CONNECT, (uintptr_t)path,
+			       (uintptr_t)fds);
+}
+
+long ironos_unix_accept(long listener, int fds[2])
+{
+	return ironos_syscall2(IRONOS_SYS_UNIX_ACCEPT, (uintptr_t)listener,
+			       (uintptr_t)fds);
+}
+
+long ironos_unix_listener_poll(long listener)
+{
+	return ironos_syscall2(IRONOS_SYS_UNIX_LISTENER_POLL,
+			       (uintptr_t)listener, 0);
+}
+
+long ironos_unix_listener_close(long listener)
+{
+	return ironos_syscall2(IRONOS_SYS_UNIX_LISTENER_CLOSE,
+			       (uintptr_t)listener, 0);
+}
+
+long ironos_get_affinity(unsigned int pid, uint64_t *mask)
+{
+	return ironos_syscall2(IRONOS_SYS_GET_AFFINITY, (uintptr_t)pid,
+			       (uintptr_t)mask);
+}
+
+long ironos_set_affinity(unsigned int pid, uint64_t mask)
+{
+	return ironos_syscall2(IRONOS_SYS_SET_AFFINITY, (uintptr_t)pid,
+			       (uintptr_t)mask);
+}
+
+long ironos_lstat(const char *path, struct ironos_stat *out)
+{
+	return ironos_syscall2(IRONOS_SYS_LSTAT, (uintptr_t)path,
+			       (uintptr_t)out);
+}
+
+long ironos_symlink(const char *target, const char *linkpath)
+{
+	return ironos_syscall2(IRONOS_SYS_SYMLINK, (uintptr_t)target,
+			       (uintptr_t)linkpath);
 }

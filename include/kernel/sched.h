@@ -76,6 +76,8 @@ struct task {
 	u32 state;
 	u32 flags;
 	u32 cpu;		/* owning CPU runqueue */
+	u32 affinity_pad;
+	u64 cpu_affinity;	/* allowed CPU bitmask, 0 means all online */
 	u32 ticks;		/* remaining slice, in timer ticks */
 	u16 umask;
 	u32 parent_pid;
@@ -151,6 +153,7 @@ int task_set_nice(u32 pid, int nice);
 void task_exit(void);
 void task_exit_code(u32 code);
 void task_exit_group(u32 code) __attribute__((noreturn));
+void task_exit_code_futex(u32 code, u64 futex_key) __attribute__((noreturn));
 long task_wait_child(u32 pid, u32 *code);
 long task_try_wait_child(u32 pid, u32 *code);
 int task_signal(u32 pid, u32 sig);
@@ -165,6 +168,8 @@ int task_raise_signal(struct pt_regs *regs, u32 sig, u64 fault_addr,
 int task_has_signal_handler(struct task *t, u32 sig);
 long task_futex_wait(u64 key, u32 expected, u64 timeout_ms);
 long task_futex_wake(u64 key, u32 count);
+long task_get_affinity(u32 pid, u64 *mask);
+long task_set_affinity(u32 pid, u64 mask);
 long task_set_fs_base(u64 base);
 u64 task_get_fs_base(void);
 

@@ -111,6 +111,26 @@ static void free_inode_tree(struct inode *inode)
 		kfree(inode);
 }
 
+struct inode *ramfs_symlink(struct inode *dir, const char *name,
+			    const char *target)
+{
+	struct inode *inode;
+	size_t len = strlen(target);
+
+	inode = ramfs_create(dir, name, S_IFLNK | 0777);
+	if (!inode)
+		return NULL;
+	inode->data = kmalloc(len + 1);
+	if (!inode->data) {
+		(void)ramfs_unlink(dir, name);
+		return NULL;
+	}
+	memcpy(inode->data, target, len + 1);
+	inode->size = len;
+	inode->capacity = len + 1;
+	return inode;
+}
+
 int ramfs_unlink(struct inode *dir, const char *name)
 {
 	struct dentry *entry;

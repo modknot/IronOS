@@ -94,11 +94,7 @@ void posix_thread_finish(struct posix_thread *thread, void *retval)
 {
 	thread->retval = retval;
 	posix_run_key_destructors(posix_current_tcb());
-	__atomic_store_n(&thread->done, 1, __ATOMIC_RELEASE);
-	(void)ironos_futex((void *)&thread->done,
-			   IRONOS_FUTEX_WAKE | IRONOS_FUTEX_PRIVATE,
-			   0x7fffffff, 0);
-	ironos_exit();
+	ironos_thread_exit_futex(&thread->done, 0);
 }
 
 static void thread_trampoline(void *arg)

@@ -10,12 +10,14 @@
 #define S_IFMT   0170000
 #define S_IFREG  0100000
 #define S_IFDIR  0040000
+#define S_IFLNK  0120000
 #define S_ISUID  04000
 #define S_ISGID  02000
 #define S_ISVTX  01000
 
 #define S_ISREG(m) (((m) & S_IFMT) == S_IFREG)
 #define S_ISDIR(m) (((m) & S_IFMT) == S_IFDIR)
+#define S_ISLNK(m) (((m) & S_IFMT) == S_IFLNK)
 
 struct inode;
 
@@ -58,6 +60,8 @@ struct inode_ops {
 	int (*statfs)(struct inode *inode, struct vfs_statfs *out);
 	int nocache;	/* generated files: bypass the page cache */
 	ssize_t (*readlink)(struct inode *inode, char *buf, size_t size);
+	struct inode *(*symlink)(struct inode *dir, const char *name,
+				 const char *target);
 };
 
 struct inode {
@@ -89,13 +93,16 @@ ssize_t ramfs_read(struct inode *inode, void *buf, size_t count, u64 pos);
 ssize_t ramfs_write(struct inode *inode, const void *buf, size_t count, u64 pos);
 int ramfs_truncate(struct inode *inode, u64 size);
 int ramfs_readdir(struct inode *dir, int (*cb)(const char *name, void *arg), void *arg);
+struct inode *ramfs_symlink(struct inode *dir, const char *name, const char *target);
 
 struct inode *vfs_lookup_path(const char *path, struct inode *cwd);
+struct inode *vfs_lookup_path_nofollow(const char *path, struct inode *cwd);
 struct inode *vfs_lookup_child(struct inode *dir, const char *name);
 int vfs_readdir(struct inode *dir, int (*cb)(const char *name, void *arg),
 		void *arg);
 int vfs_mount_dir(const char *name, struct inode *dir);
 int vfs_mkdir(struct inode *cwd, const char *path);
+int vfs_symlink(struct inode *cwd, const char *path, const char *target);
 struct inode *vfs_create_file(struct inode *cwd, const char *path);
 int vfs_unlink(struct inode *cwd, const char *path);
 int vfs_rmdir(struct inode *cwd, const char *path);

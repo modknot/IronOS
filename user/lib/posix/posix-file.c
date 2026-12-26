@@ -654,7 +654,20 @@ int stat(const char *path, struct stat *out)
 
 int lstat(const char *path, struct stat *out)
 {
-	return stat(path, out);
+	struct ironos_stat kst;
+	long ret;
+
+	if (!out) {
+		errno = EFAULT;
+		return -1;
+	}
+	ret = ironos_lstat(path, &kst);
+	if (ret < 0) {
+		errno = (int)(-ret);
+		return -1;
+	}
+	fill_stat(out, &kst, 0);
+	return 0;
 }
 
 int fstat(int fd, struct stat *out)
@@ -907,10 +920,13 @@ int link(const char *oldpath, const char *newpath)
 
 int symlink(const char *target, const char *linkpath)
 {
-	(void)target;
-	(void)linkpath;
-	errno = EOPNOTSUPP;
-	return -1;
+	long ret = ironos_symlink(target, linkpath);
+
+	if (ret < 0) {
+		errno = (int)(-ret);
+		return -1;
+	}
+	return 0;
 }
 
 int unlinkat(int dirfd, const char *path, int flags)

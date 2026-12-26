@@ -33,6 +33,8 @@ static const struct inode_ops ext2_ops = {
 	.setattr = ext2_setattr,
 	.set_label = ext2_set_label,
 	.statfs = ext2_statfs,
+	.readlink = ext2_readlink,
+	.symlink = ext2_symlink,
 };
 
 struct inode *ext2_make_inode(struct ext2_volume *vol, u32 ino,

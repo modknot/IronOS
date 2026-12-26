@@ -132,6 +132,16 @@
 #define SYS_READLINK 114
 #define SYS_MMAP_FILE_AT 115
 #define SYS_GETCPU 116
+#define SYS_UNIX_LISTEN 117
+#define SYS_UNIX_CONNECT 118
+#define SYS_UNIX_ACCEPT 119
+#define SYS_UNIX_LISTENER_POLL 120
+#define SYS_UNIX_LISTENER_CLOSE 121
+#define SYS_EXIT_FUTEX 122
+#define SYS_GET_AFFINITY 123
+#define SYS_SET_AFFINITY 124
+#define SYS_SYMLINK 125
+#define SYS_LSTAT 126
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

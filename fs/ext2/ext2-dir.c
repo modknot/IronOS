@@ -230,6 +230,108 @@ struct inode *ext2_mkdir(struct inode *dir, const char *name)
 	return ext2_create_common(dir, name, 1);
 }
 
+struct inode *ext2_symlink(struct inode *dir, const char *name,
+			   const char *target)
+{
+	struct ext2_node *parent = dir->private;
+	struct security_cred *cred = security_current_cred();
+	struct ext2_volume *vol;
+	struct inode *existing;
+	struct ext2_node parent_node;
+	struct inode *created;
+	u8 raw[EXT2_INODE_BYTES_MAX];
+	u8 *block = NULL;
+	size_t len;
+	u32 ino;
+	u32 data_block = 0;
+	u16 uid;
+	u16 gid;
+	int transaction;
+	int ret;
+
+	if (!parent || !cred || !S_ISDIR(dir->mode) || !target || !target[0])
+		return NULL;
+	vol = parent->volume;
+	len = strlen(target);
+	if (vol->inode_size > sizeof(raw) || len + 1 > vol->block_size)
+		return NULL;
+	existing = ext2_lookup(dir, name);
+	if (existing) {
+		kfree(existing->private);
+		kfree(existing);
+		return NULL;
+	}
+	transaction = ext2_tx_begin(vol);
+	if (transaction < 0)
+		return NULL;
+	ret = ext2_alloc_inode(vol, 0, &ino);
+	if (ret < 0)
+		goto failed;
+	ret = ext2_alloc_block(vol, &data_block);
+	if (ret < 0)
+		goto failed;
+	block = kzalloc(vol->block_size);
+	if (!block) {
+		ret = -ENOMEM;
+		goto failed;
+	}
+	memcpy(block, target, len);
+	ret = ext2_write_bytes(vol, (u64)data_block * vol->block_size, block,
+			       vol->block_size);
+	kfree(block);
+	block = NULL;
+	if (ret < 0)
+		goto failed;
+	memset(raw, 0, sizeof(raw));
+	uid = (u16)cred->uid;
+	gid = (dir->mode & S_ISGID) ? dir->gid : cred->gid;
+	ext2_put16(raw, S_IFLNK | 0777);
+	ext2_put16(raw + 2, uid);
+	ext2_put16(raw + 24, gid);
+	ext2_put32(raw + 4, (u32)len);
+	ext2_put16(raw + 26, 1);
+	ext2_put32(raw + 28, vol->block_size / BLOCK_SECTOR_SIZE);
+	ext2_put32(raw + 40, data_block);
+	if (vol->inode_size >= 124) {
+		ext2_put16(raw + 120, (u16)(uid >> 16));
+		ext2_put16(raw + 122, (u16)(gid >> 16));
+	}
+	if (cred->uid > 0xffff || cred->gid > 0xffff) {
+		if (vol->inode_size < 124) {
+			ret = -EINVAL;
+			goto failed;
+		}
+	}
+	ret = ext2_write_inode(vol, ino, raw);
+	if (ret < 0)
+		goto failed;
+	if (ext2_inode_load(vol, parent->ino, &parent_node, raw) < 0) {
+		ret = -EIO;
+		goto failed;
+	}
+	ret = ext2_add_dir_entry(&parent_node, name, ino, 7);
+	if (ret < 0)
+		goto failed;
+	ret = ext2_tx_end(vol, transaction, 0);
+	transaction = 0;
+	if (ret < 0)
+		goto failed_no_tx;
+	created = ext2_make_inode(vol, ino, dir);
+	if (!created)
+		return NULL;
+	if (dir->label[0] && strcmp(dir->label, "unlabeled_t"))
+		(void)ext2_set_label(created, dir->label);
+	return created;
+
+failed:
+	printk("ext2: symlink '%s' failed (%d)\n", name, ret);
+	(void)ext2_tx_end(vol, transaction, ret);
+failed_no_tx:
+	if (block)
+		kfree(block);
+	return NULL;
+}
+
 static int ext2_remove_dir_entry(struct ext2_node *directory,
 				 const char *name)
 {
