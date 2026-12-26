@@ -793,6 +793,36 @@ static long sys_chdir(struct task *task, u64 addr)
 	return 0;
 }
 
+static long sys_readlink(struct task *task, u64 path_addr, u64 buf_addr,
+			 u64 size)
+{
+	char path[PATH_MAX];
+	char target[PATH_MAX];
+	struct inode *inode;
+	u64 cr3 = read_cr3();
+	ssize_t len;
+	int ret;
+	size_t copy;
+
+	if (size > PATH_MAX)
+		size = PATH_MAX;
+	ret = copy_normalized_path(task, path_addr, path, sizeof(path));
+	if (ret < 0)
+		return ret;
+	inode = vfs_lookup_path(path, ramfs_root());
+	if (!inode)
+		return -ENOENT;
+	len = vfs_readlink(inode, target, sizeof(target));
+	if (len < 0)
+		return len;
+	copy = (size_t)len < size ? (size_t)len : size;
+	if (copy && !user_range_mapped(cr3, buf_addr, copy))
+		return -EFAULT;
+	if (copy)
+		memcpy((void *)(uintptr_t)buf_addr, target, copy);
+	return (long)copy;
+}
+
 static long sys_getcwd(struct task *task, u64 addr, u64 size)
 {
 	u64 cr3 = read_cr3();
@@ -3060,6 +3090,11 @@ static void do_syscall_inner(struct pt_regs *regs)
 	case SYS_MADVISE:
 		regs->rax = (u64)user_mem_advise(regs->rdi, regs->rsi,
 						 (int)regs->rdx);
+		return;
+
+	case SYS_READLINK:
+		regs->rax = (u64)sys_readlink(task, regs->rdi, regs->rsi,
+					      regs->rdx);
 		return;
 
 	case SYS_NET_LISTEN:

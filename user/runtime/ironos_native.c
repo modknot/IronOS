@@ -162,6 +162,12 @@ long ironos_stat(const char *path, struct ironos_stat *out)
 			       (uintptr_t)out);
 }
 
+long ironos_readlink(const char *path, char *buf, size_t size)
+{
+	return ironos_syscall3(IRONOS_SYS_READLINK, (uintptr_t)path,
+			       (uintptr_t)buf, size);
+}
+
 long ironos_readdir(const char *path, unsigned long index,
 				  char *name, size_t size)
 {

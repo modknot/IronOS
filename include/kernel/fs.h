@@ -57,6 +57,7 @@ struct inode_ops {
 	int (*set_label)(struct inode *inode, const char *label);
 	int (*statfs)(struct inode *inode, struct vfs_statfs *out);
 	int nocache;	/* generated files: bypass the page cache */
+	ssize_t (*readlink)(struct inode *inode, char *buf, size_t size);
 };
 
 struct inode {
@@ -107,6 +108,7 @@ int vfs_chown(struct inode *inode, u32 uid, u32 gid);
 int vfs_set_label(struct inode *inode, const char *label);
 int vfs_fsync(struct inode *inode);
 int vfs_statfs_path(const char *path, struct vfs_statfs *out);
+ssize_t vfs_readlink(struct inode *inode, char *buf, size_t size);
 
 const char *vfs_basename(const char *path);
 

@@ -846,11 +846,11 @@ int isatty(int fd)
 
 ssize_t readlink(const char *path, char *buf, size_t size)
 {
-	(void)path;
-	(void)buf;
-	(void)size;
-	errno = EINVAL;
-	return -1;
+	if (!path) {
+		errno = EFAULT;
+		return -1;
+	}
+	return (ssize_t)posix_ret(ironos_readlink(path, buf, size));
 }
 
 int link(const char *oldpath, const char *newpath)

@@ -184,6 +184,7 @@ struct exec_image {
 	u32 refs;
 	struct image_page *pages;
 	struct user_vma_table *vmas;
+	char path[PATH_MAX];
 	u64 heap_end;
 	u32 lazy_count;
 	struct exec_lazy lazy[ELF_LAZY_MAX];
@@ -1376,6 +1377,8 @@ int user_exec_stdio(const char *path, int argc, char **argv, u32 parent_pid,
 		return -ENOMEM;
 	}
 	image->refs = 1;
+	strncpy(image->path, path, sizeof(image->path) - 1);
+	image->path[sizeof(image->path) - 1] = '\0';
 	image->space = rust_vmm_create();
 	image->vmas = user_vma_create();
 	if (!image->space || !image->vmas) {
@@ -1680,6 +1683,23 @@ u32 user_image_resident_pages(struct task *task)
 		return 0;
 	image = task->user_data;
 	return image ? image->page_count : 0;
+}
+
+ssize_t user_image_exec_path(struct task *task, char *buf, size_t size)
+{
+	struct exec_image *image;
+	size_t len;
+
+	if (!task || task->release != exec_image_release || !task->user_data)
+		return -ENOENT;
+	image = task->user_data;
+	if (!buf || !size)
+		return -EINVAL;
+	len = strlen(image->path);
+	if (len > size)
+		len = size;
+	memcpy(buf, image->path, len);
+	return (ssize_t)len;
 }
 
 int user_image_proc_maps(struct task *task, char *buf, size_t size)

@@ -2202,6 +2202,25 @@ static void test_procfs(void)
 	printf("posix_probe: procfs ok\n");
 }
 
+static void test_proc_exe(void)
+{
+	char buf[256];
+	ssize_t n;
+	unsigned long execfn;
+
+	n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+	CHECK(n > 0, 743, "readlink proc exe");
+	buf[n] = 0;
+	CHECK(buf[0] == '/' && strstr(buf, "posixprobe"), 744,
+	      "proc exe path");
+	CHECK(readlink("/proc/self/maps", buf, sizeof(buf)) == -1 &&
+	      errno == EINVAL, 745, "readlink non-link");
+	execfn = getauxval(AT_EXECFN);
+	CHECK(execfn && strstr((const char *)execfn, "posixprobe"), 746,
+	      "auxv execfn");
+	printf("posix_probe: proc exe ok\n");
+}
+
 static void test_wait(void)
 {
 	char *argv[3];
@@ -2283,6 +2302,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 	test_extra_compat();
 	test_unix_socketpair();
 	test_procfs();
+	test_proc_exe();
 	put_text("posix_probe: PASS\n");
 	ironos_exit_code(0);
 }

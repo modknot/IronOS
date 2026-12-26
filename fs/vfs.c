@@ -552,6 +552,15 @@ int vfs_mount_dir(const char *name, struct inode *dir)
 	return 0;
 }
 
+ssize_t vfs_readlink(struct inode *inode, char *buf, size_t size)
+{
+	if (!inode || !buf)
+		return -EINVAL;
+	if (!inode->ops || !inode->ops->readlink)
+		return -EINVAL;
+	return inode->ops->readlink(inode, buf, size);
+}
+
 ssize_t vfs_read(struct inode *inode, void *buf, size_t count, u64 pos)
 {
 	if (!inode)

@@ -36,6 +36,7 @@ u32 user_vma_count(struct user_vma_table *table);
 int user_vma_get(struct user_vma_table *table, u32 index, u64 *start, u64 *end,
 		 u32 *flags);
 int user_image_proc_maps(struct task *task, char *buf, size_t size);
+ssize_t user_image_exec_path(struct task *task, char *buf, size_t size);
 u32 user_image_resident_pages(struct task *task);
 
 int user_spawn(void);

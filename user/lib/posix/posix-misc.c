@@ -152,8 +152,20 @@ unsigned long getauxval(unsigned long type)
 	case AT_HWCAP2:
 	case AT_BASE:
 	case AT_FLAGS:
-	case AT_EXECFN:
 		return 0;
+	case AT_EXECFN: {
+		static char exec_path[1024];
+		long n;
+
+		if (exec_path[0])
+			return (unsigned long)(uintptr_t)exec_path;
+		n = ironos_readlink("/proc/self/exe", exec_path,
+				    sizeof(exec_path) - 1);
+		if (n <= 0)
+			return 0;
+		exec_path[n] = '\0';
+		return (unsigned long)(uintptr_t)exec_path;
+	}
 	case AT_PHDR: {
 		struct elf64_ehdr_aux eh;
 
