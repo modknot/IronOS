@@ -22,6 +22,10 @@ struct io_proc_info {
 	u32 state;
 	u32 flags;
 	char name[16];
+	u64 cpu_ticks;
+	u64 start_ms;
+	u32 rss_pages;
+	u32 reserved;
 };
 
 struct io_process *io_process_self(void);

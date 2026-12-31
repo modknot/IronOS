@@ -143,6 +143,11 @@ void gui_run(void)
 						(u32)events[i].c);
 				continue;
 			}
+			if (events[i].type == 2) {
+				gui_mouse_abs(events[i].a, events[i].b,
+					      (u32)events[i].c);
+				continue;
+			}
 			int c = events[i].a;
 
 			if (gui_is_locked()) {

@@ -46,6 +46,7 @@ void gfx_init_second(void *fb2, u32 w2, u32 h2, u32 stride2, u32 format2,
 long io_input_poll(struct io_input_event *events, size_t max);
 long io_input_wait(struct io_input_event *events, size_t max,
 		   unsigned int wait_ms);
+long io_input_inject(const struct io_input_event *ev);
 
 #ifdef __cplusplus
 }

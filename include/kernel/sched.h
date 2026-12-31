@@ -85,6 +85,8 @@ struct task {
 	u64 sleep_until;	/* jiffies deadline when sleeping */
 	s32 nice;		/* -20..19, default 0 */
 	u64 vruntime;		/* weighted virtual runtime */
+	u64 cpu_ticks;		/* timer ticks spent running */
+	u64 start_ms;		/* jiffies when the task was created */
 	u64 kernel_rsp;		/* saved kernel stack pointer */
 	u64 stack_base;		/* allocated stack base, 0 for the boot task */
 	u64 kstack_top;		/* TSS.rsp0 while this task runs in ring 3 */

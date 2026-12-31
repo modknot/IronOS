@@ -365,7 +365,25 @@ void draw_app_icon(int app, int x, int y, int size)
 				 size / 12, ph - size / 8, 0x7d55b8);
 		}
 		break;
-	case 9: /* Power */
+	case 9: /* Calculator */
+		icon_tile(x, y, size, 0x33506a, 0x1b2c3c);
+		{
+			int px = x + size / 5;
+			int py = y + size / 5;
+			int pw = size * 3 / 5;
+			int ph = size * 3 / 5;
+
+			gfx_fill(px, py, pw, ph, 0xf4f7fb);
+			gfx_fill(px + size / 18, py + size / 18, pw - size / 9,
+				 size / 7, 0x2a4a68);
+			for (int r = 0; r < 3; r++)
+				for (int col = 0; col < 3; col++)
+					gfx_fill(px + size / 14 + col * size / 6,
+						 py + size * 2 / 7 + r * size / 7,
+						 size / 9, size / 9, 0x7d8fa3);
+		}
+		break;
+	case 10: /* Power */
 		icon_tile(x, y, size, 0x5a2028, 0x381219);
 		{
 			int cr = size * 28 / 100;

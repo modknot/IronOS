@@ -168,6 +168,23 @@ void gui_mouse_wheel(s8 wheel)
 		gui_pkg_scroll(wheel);
 }
 
+void gui_mouse_abs(int x, int y, u32 buttons_raw)
+{
+	if (gui_is_locked())
+		return;
+	if (x < 0)
+		x = 0;
+	if (y < 0)
+		 y = 0;
+	if (x > (int)gfx_width() - 1)
+		x = (int)gfx_width() - 1;
+	if (y > (int)gfx_height() - 1)
+		y = (int)gfx_height() - 1;
+	cursor_x = x;
+	cursor_y = y;
+	gui_mouse_event(0, 0, buttons_raw);
+}
+
 void gui_mouse_event(s8 dx, s8 dy, u32 buttons_raw)
 {
 	u8 buttons = (u8)(buttons_raw & 0xff);
@@ -312,6 +329,9 @@ void gui_mouse_event(s8 dx, s8 dy, u32 buttons_raw)
 				} else if (w->app == APP_PACKAGES &&
 					   gui_pkg_click(cursor_x, cursor_y)) {
 					/* Package manager consumed the click. */
+				} else if (w->app == APP_CALCULATOR &&
+					   gui_calc_click(cursor_x, cursor_y)) {
+					/* Calculator consumed the click. */
 				} else if (cursor_y < w->y + TITLE_H) {
 					dragging = 1;
 					drag_win = w;

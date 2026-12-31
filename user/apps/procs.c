@@ -20,24 +20,26 @@ static const char *procs_state(unsigned int state)
 
 static int procs_dump(void)
 {
-	struct io_proc_info list[32];
+	struct io_proc_info list[128];
 	long count;
 	long i;
 
-	count = io_process_list(list, 32);
+	count = io_process_list(list, 128);
 	if (count < 0) {
 		rt_printf("procs: failed (%ld)\n", count);
 		return -1;
 	}
-	rt_puts("  PID  PPID STATE FLAGS NAME\n");
+	rt_puts("  PID  PPID STATE   CPU(ms)  RSS(KiB) NAME\n");
 	for (i = 0; i < count; i++) {
 		struct io_proc_info *p = &list[i];
 
-		rt_printf("%5lu %5lu ", (unsigned long)p->pid,
-			  (unsigned long)p->parent_pid);
-		rt_printf("%s 0x%lx ", procs_state(p->state),
-			  (unsigned long)p->flags);
-		rt_printf("%s\n", p->name);
+		rt_printf("%5lu %5lu %s %8llu %9llu %s\n",
+			  (unsigned long)p->pid,
+			  (unsigned long)p->parent_pid,
+			  procs_state(p->state),
+			  (unsigned long long)p->cpu_ticks,
+			  (unsigned long long)p->rss_pages * 4UL,
+			  p->name);
 	}
 	rt_printf("procs: %ld tasks\n", count);
 	return 0;

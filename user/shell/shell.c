@@ -389,6 +389,12 @@ void shell_run_argv(int argc, char **argv)
 		cmd_rm(shell_cwd, argc, argv);
 	else if (!strcmp(argv[0], "rmdir"))
 		cmd_rmdir(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "cp"))
+		cmd_cp(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "mv"))
+		cmd_mv(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "du"))
+		cmd_du(shell_cwd, argc, argv);
 	else if (!strcmp(argv[0], "kill"))
 		cmd_kill(argc, argv);
 	else if (!strcmp(argv[0], "sleep"))
@@ -505,6 +511,8 @@ void shell_run_argv(int argc, char **argv)
 		cmd_dns6(argc, argv);
 	else if (!strcmp(argv[0], "fw"))
 		cmd_fw(argc, argv);
+	else if (!strcmp(argv[0], "vnc"))
+		cmd_vnc(argc, argv);
 	else if (!strcmp(argv[0], "ntp"))
 		cmd_ntp(argc, argv);
 	else if (!strcmp(argv[0], "slab"))

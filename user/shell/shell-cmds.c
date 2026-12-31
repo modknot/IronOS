@@ -362,23 +362,26 @@ void cmd_guiperf(int argc, char **argv);
 void cmd_ps(void)
 {
 	static const char *const states[] = { "running", "ready", "sleep", "dead" };
-	struct io_proc_info list[32];
+	struct io_proc_info list[128];
 	long count;
 	long i;
 
-	count = io_process_list(list, 32);
+	count = io_process_list(list, 128);
 	if (count < 0) {
 		io_print("ps: unavailable\n");
 		return;
 	}
-	io_print("  PID  STATE    NAME\n");
+	io_print("  PID  STATE    CPU(ms)  RSS(KiB)  NAME\n");
 	for (i = 0; i < count; i++) {
 		u32 st = list[i].state;
 
 		if (st > 3)
 			st = 3;
-		io_print("  %u  %s  %s\n", (unsigned int)list[i].pid,
-		       states[st], list[i].name);
+		io_print("  %u  %s  %llu  %llu  %s\n",
+		       (unsigned int)list[i].pid, states[st],
+		       (unsigned long long)list[i].cpu_ticks,
+		       (unsigned long long)list[i].rss_pages * 4UL,
+		       list[i].name);
 	}
 }
 
@@ -484,8 +487,21 @@ static void df_one(const char *label, const char *path)
 
 void cmd_df(void)
 {
+	int i;
+
 	df_one("ironfs", "/iron");
 	df_one("fat32", "/disk");
+	df_one("usbfat", "/usb");
+	for (i = 0; i < ntfs_mount_count(); i++) {
+		const struct io_ntfs_mount_info *m = ntfs_mount_get(i);
+		char path[8] = "/";
+
+		if (!m)
+			continue;
+		strncpy(path + 1, m->name, sizeof(path) - 2);
+		path[sizeof(path) - 1] = '\0';
+		df_one("ntfs", path);
+	}
 }
 
 void cmd_clip(int argc, char **argv)

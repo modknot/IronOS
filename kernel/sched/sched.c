@@ -368,6 +368,7 @@ static struct task *task_alloc(const char *name)
 	t->cpu_affinity = online_cpu_mask();
 	t->ticks = TASK_SLICE_TICKS;
 	t->vruntime = min_vruntime;
+	t->start_ms = get_jiffies();
 	t->umask = current ? current->umask : 0022;
 	t->parent_pid = TASK_PARENT_NONE;
 	t->kstack_top = stack + STACK_SIZE;
@@ -964,6 +965,7 @@ void sched_tick(void)
 
 	spin_lock(&sched_lock);
 	if (t && t->state == TASK_RUNNING) {
+		t->cpu_ticks++;
 		if (t->flags & TASK_FLAG_SIGNALED)
 			need_resched = 1;
 		if (t->ticks)

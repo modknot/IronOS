@@ -136,6 +136,7 @@ extern "C" {
 #define IRONOS_SYS_SET_AFFINITY 124
 #define IRONOS_SYS_SYMLINK 125
 #define IRONOS_SYS_LSTAT 126
+#define IRONOS_SYS_INPUT_INJECT 127
 
 #define IRONOS_SPAWN_OUT_APPEND 1
 #define IRONOS_ABI_VERSION 2
@@ -175,6 +176,7 @@ struct ironos_spawn_io {
 
 #define IRONOS_INPUT_MOUSE 0
 #define IRONOS_INPUT_KEY 1
+#define IRONOS_INPUT_MOUSE_ABS 2
 
 #define IRONOS_SYSINFO_SUMMARY 0
 #define IRONOS_SYSINFO_TEXT 1
@@ -247,6 +249,10 @@ struct ironos_proc_info {
 	uint32_t state;
 	uint32_t flags;
 	char name[16];
+	uint64_t cpu_ticks;
+	uint64_t start_ms;
+	uint32_t rss_pages;
+	uint32_t reserved;
 };
 
 struct ironos_stat {

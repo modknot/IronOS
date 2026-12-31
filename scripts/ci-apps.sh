@@ -46,7 +46,7 @@ link_apc init "${common_objs[@]}" "$out/init.o"
 # shell: terminal, login, commands, package manager, fetch/TLS.
 shell_srcs=(
 	user/shell/shell.c user/shell/shell-exec.c user/shell/shell-script.c user/shell/shell-cmds.c user/shell/shell-audio.c
-	user/shell/shell-fs.c user/shell/shell-pkg.c user/lib/mexi.c
+	user/shell/shell-fs.c user/shell/shell-fileutil.c user/shell/shell-remote.c user/shell/shell-pkg.c user/lib/mexi.c
 	user/shell/shell-mexi-create.c user/shell/shell-fetch.c
 	user/shell/shell-repo.c user/shell/shell-repo-query.c user/shell/shell-net.c user/shell/shell-util.c
 	user/shell/shell_compat.c
@@ -79,11 +79,14 @@ for src in user/lib/pkgdb.c user/lib/pkg-rollback.c user/lib/settings.c user/lib
 done
 link_apc desktop "${common_objs[@]}" "${desktop_objs[@]}"
 
-# Bundled demo apps (unchanged ring-3 runtime ABI).
+# Bundled apps (unchanged ring-3 runtime ABI).
 for app in edit files procs; do
 	compile "user/apps/$app.c" "$out/$app.o"
 	link_apc "$app" "${common_objs[@]}" "$out/$app.o"
 done
+compile user/apps/vnc-des.c "$out/vnc-des.o"
+compile user/apps/vnc.c "$out/vnc.o"
+link_apc vnc "${common_objs[@]}" "$out/vnc-des.o" "$out/vnc.o"
 
 cc -std=gnu11 -O2 -Wall -Wextra -o "$out/mexi-pack" "$root/tools/mexi-pack.c"
 "$out/mexi-pack" pack ironos-apps 1.0 "$out/ironos-apps-1.0.mexi" \

@@ -42,3 +42,10 @@ initramfs_files_end:
 initramfs_procs_start:
 	.incbin "build/apps/procs.apc"
 initramfs_procs_end:
+
+	.balign 16
+	.global initramfs_vnc_start
+	.global initramfs_vnc_end
+initramfs_vnc_start:
+	.incbin "build/apps/vnc.apc"
+initramfs_vnc_end:

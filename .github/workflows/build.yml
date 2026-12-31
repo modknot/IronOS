@@ -48,6 +48,7 @@ jobs:
             build/apps/edit.apc
             build/apps/files.apc
             build/apps/procs.apc
+            build/apps/vnc.apc
             build/apps/ironos-apps-1.0.mexi
           if-no-files-found: error
 

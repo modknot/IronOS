@@ -492,6 +492,11 @@ long ironos_input_wait(struct ironos_input_event *events,
 			       max, timeout_ms);
 }
 
+long ironos_input_inject(const struct ironos_input_event *ev)
+{
+	return ironos_syscall2(IRONOS_SYS_INPUT_INJECT, (uintptr_t)ev, 0);
+}
+
 long ironos_setnice(uint32_t pid, int32_t nice)
 {
 	return ironos_syscall2(IRONOS_SYS_SETNICE, pid, (uint32_t)nice);

@@ -70,13 +70,17 @@ struct user_proc_block {
 	u32 state;
 	u32 flags;
 	char name[TASK_NAME_LEN];
+	u64 cpu_ticks;
+	u64 start_ms;
+	u32 rss_pages;
+	u32 reserved;
 };
 
 _Static_assert(sizeof(struct user_stat_block) == 96,
 	       "stat layout must match include/ironos/syscall.h");
 _Static_assert(sizeof(struct ironos_cred) == sizeof(struct security_cred),
 	       "cred layout must match include/ironos/syscall.h");
-_Static_assert(sizeof(struct user_proc_block) == 32,
+_Static_assert(sizeof(struct user_proc_block) == 56,
 	       "proc layout must match include/ironos/syscall.h");
 
 u64 rust_vmm_translate(u64 space, u64 virt);
@@ -146,6 +150,7 @@ long sys_tty_set_login(u64 addr);
 long sys_tty_feed(u64 c);
 long sys_tty_enable(u64 enabled);
 long sys_input_poll(u64 addr, u64 max);
+long sys_input_inject(struct task *task, u64 addr);
 long sys_input_wait(u64 addr, u64 max, u64 timeout_ms);
 long sys_setnice(u32 pid, s64 value);
 long sys_console_generation(void);

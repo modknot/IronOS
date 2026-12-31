@@ -504,6 +504,7 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 			if ((long)list[j].pid == self) {
 				found = 1;
 				REQUIRE((list[j].flags & 1) != 0, 109);
+				REQUIRE(list[j].start_ms > 0, 111);
 			}
 		}
 		REQUIRE(found, 110);
@@ -913,6 +914,18 @@ __attribute__((noreturn)) void _start(struct ironos_start *start)
 		REQUIRE(ironos_wait(ap, &acode) == ap, 214);
 		REQUIRE(acode == 0, 215);
 		put_text("sysprobe: sigaltstack SA_ONSTACK ok\n");
+	}
+
+	{
+		struct ironos_input_event ev;
+
+		ev.type = IRONOS_INPUT_KEY;
+		ev.a = 'x';
+		ev.b = 0;
+		ev.c = 0;
+		REQUIRE(ironos_input_inject(&ev) == 0, 243);
+		REQUIRE(ironos_input_inject(0) < 0, 244);
+		put_text("sysprobe: input inject ok\n");
 	}
 
 	put_text("sysprobe: PASS\n");

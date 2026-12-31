@@ -232,7 +232,7 @@ qemu-system-x86_64 -machine q35 -m 512M -cpu qemu64,+rdrand -display none -no-re
 	-serial "tcp:127.0.0.1:$ser_port,server=on,wait=off" \
 	"${pflash[@]}" \
 	-drive "file=$disk,format=raw,file.locking=off,if=ide,index=0" \
-	-netdev user,id=n0,hostfwd=tcp:127.0.0.1:18082-:18082 \
+	-netdev user,id=n0,hostfwd=tcp:127.0.0.1:18082-:18082,hostfwd=tcp:127.0.0.1:15900-:5900 \
 	-device virtio-net-pci,netdev=n0 &
 pid=$!
 
@@ -319,7 +319,7 @@ expect "password:" 60
 send_line ironos123
 expect "welcome, root" 120
 expect "ironos:/ #" 60
-for app in init sh desktop edit files procs; do
+for app in init sh desktop edit files procs vnc; do
 	if [[ "$buf" != *"initramfs: /bin/$app.apc "* ]]; then
 		echo "guest: built-in /bin/$app.apc missing from initramfs log"
 		exit 1
@@ -362,6 +362,16 @@ then
 fi
 expect 'sysprobe: netserver2 ok' 30
 echo "guest: ok TCP listen/accept echo"
+guest_cmd 'vnc on 5900' 'vnc: started on port 5900' 20
+if ! python3 "$root/scripts/vnc_probe.py" 15900; then
+	echo "guest: VNC probe failed"
+	tail -30 "$out/guest-serial.log" || true
+	exit 1
+fi
+guest_cmd 'vnc' 'vnc: running' 20
+guest_cmd 'vnc off' 'vnc: stopped' 20
+guest_cmd 'vnc passwd test1234' 'vnc: password saved' 20
+echo "guest: ok VNC remote desktop"
 guest_cmd "pkg fetch http://10.0.2.2:8010/libdlprobe_dep.mexi $dsha" 'downloaded and SHA-256 verified' 90
 guest_cmd 'install /iron/work/libdlprobe_dep.mexi lib' 'installed libdlprobe_dep.mexi to /iron/libs/libdlprobe_dep.mexi' 40
 guest_cmd "pkg fetch http://10.0.2.2:8010/libdlprobe.mexi $lsha" 'downloaded and SHA-256 verified' 90
@@ -393,6 +403,15 @@ guest_cmd 'run procs.apc' 'procs: ' 30
 guest_cmd 'pkg install /disk/ironos-apps-1.0.mexi' 'installed package ironos-apps 1.0' 60
 guest_cmd 'pkg list' 'ironos-apps 1.0' 20
 guest_cmd 'df' 'ironfs' 20
+guest_cmd 'mkdir /iron/work/dutest' 'ironos:/ #' 20
+guest_cmd 'echo alpha > /iron/work/dutest/a.txt' 'ironos:/ #' 20
+guest_cmd 'cp /iron/work/dutest/a.txt /iron/work/dutest/b.txt' 'cp: ' 20
+guest_cmd 'mv /iron/work/dutest/b.txt /iron/work/dutest/c.txt' 'mv: ' 20
+guest_cmd 'cat /iron/work/dutest/c.txt' 'alpha' 20
+guest_cmd 'du /iron/work/dutest' 'KiB' 20
+guest_cmd 'mkdir /iron/work/dutest/sub' 'ironos:/ #' 20
+guest_cmd 'cp -r /iron/work/dutest /iron/work/dutest2' 'cp: ' 20
+guest_cmd 'cat /iron/work/dutest2/c.txt' 'alpha' 20
 guest_cmd 'sync' 'sync: all pending writes flushed' 20
 guest_cmd 'clip set hello iron' 'clipboard: 10 bytes' 20
 guest_cmd 'clip' 'hello iron' 20

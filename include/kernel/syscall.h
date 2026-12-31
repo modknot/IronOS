@@ -142,6 +142,7 @@
 #define SYS_SET_AFFINITY 124
 #define SYS_SYMLINK 125
 #define SYS_LSTAT 126
+#define SYS_INPUT_INJECT 127
 
 void do_syscall(struct pt_regs *regs) __attribute__((sysv_abi));
 

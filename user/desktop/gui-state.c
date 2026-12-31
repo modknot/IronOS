@@ -64,6 +64,8 @@ const char *gui_app_name(int app)
 		return gui_l("Viewer", "图片");
 	case 8:
 		return gui_l("Packages", "软件包");
+	case 9:
+		return gui_l("Calculator", "计算器");
 	default:
 		return gui_l("Power", "电源");
 	}

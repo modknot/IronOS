@@ -46,7 +46,7 @@ int gui_scale_px(int value);
 #define START_TILES_X	(gui_scale_px(24))
 #define START_TILES_Y	(gui_scale_px(92))
 
-#define APP_COUNT 9
+#define APP_COUNT 10
 #define APP_TERMINAL	0
 #define APP_FILES	1
 #define APP_SYSTEM	2
@@ -56,6 +56,7 @@ int gui_scale_px(int value);
 #define APP_EDITOR	6
 #define APP_VIEWER	7
 #define APP_PACKAGES	8
+#define APP_CALCULATOR	9
 
 /* Fluent 2 geometry tokens: controls use 6, overlays 12, cards 10. */
 #define RADIUS_SM       (gui_scale_px(FLUENT_RADIUS_CONTROL))
@@ -147,6 +148,7 @@ extern struct window set_win;
 extern struct window edit_win;
 extern struct window view_win;
 extern struct window pkg_win;
+extern struct window calc_win;
 
 extern struct app_entry gui_apps[APP_COUNT];
 extern int gui_start_open;
@@ -171,6 +173,7 @@ void gui_mark_terminal_dirty(void);
 void gui_mark_widget_dirty(void);
 void gui_mark_cursor_dirty(void);
 void gui_mouse_wheel(s8 wheel);
+void gui_mouse_abs(int x, int y, u32 buttons_raw);
 
 /* Notification center (gui-notify.c). */
 void gui_notify(const char *title, const char *body);
@@ -253,6 +256,7 @@ void paint_settings(const struct window *w);
 void paint_editor(const struct window *w);
 void paint_viewer(const struct window *w);
 void paint_packages(const struct window *w);
+void paint_calc(const struct window *w);
 
 struct io_node;
 int gui_files_click(int x, int y);
@@ -266,6 +270,8 @@ int gui_editor_key(char c);
 int gui_viewer_open(struct io_node *file);
 int gui_viewer_click(int x, int y);
 void gui_viewer_scroll(int delta);
+int gui_calc_key(char c);
+int gui_calc_click(int x, int y);
 int gui_pkg_click(int x, int y);
 void gui_pkg_scroll(int delta);
 void gui_pkg_init(void);

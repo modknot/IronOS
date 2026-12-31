@@ -22,6 +22,7 @@ struct window set_win;
 struct window edit_win;
 struct window view_win;
 struct window pkg_win;
+struct window calc_win;
 
 struct app_entry gui_apps[APP_COUNT] = {
 	{ "Terminal", &term_win },
@@ -33,6 +34,7 @@ struct app_entry gui_apps[APP_COUNT] = {
 	{ "Editor", &edit_win },
 	{ "Viewer", &view_win },
 	{ "Packages", &pkg_win },
+	{ "Calculator", &calc_win },
 };
 
 struct window *top_win;
@@ -491,6 +493,17 @@ static void layout(void)
 	pkg_win.title_bg = COL_TITLE;
 	pkg_win.paint = paint_packages;
 	pkg_win.app = APP_PACKAGES;
+
+	calc_win.w = gui_scale_px(348);
+	calc_win.h = gui_scale_px(456);
+	calc_win.x = (w - calc_win.w) / 2;
+	calc_win.y = (h - TASKBAR_H - calc_win.h) / 2;
+	if (calc_win.y < m)
+		calc_win.y = m;
+	calc_win.title = "Calculator";
+	calc_win.title_bg = COL_TITLE;
+	calc_win.paint = paint_calc;
+	calc_win.app = APP_CALCULATOR;
 }
 
 void gui_relayout(void)

@@ -12,6 +12,7 @@ extern const u8 initramfs_desktop_start[], initramfs_desktop_end[];
 extern const u8 initramfs_edit_start[], initramfs_edit_end[];
 extern const u8 initramfs_files_start[], initramfs_files_end[];
 extern const u8 initramfs_procs_start[], initramfs_procs_end[];
+extern const u8 initramfs_vnc_start[], initramfs_vnc_end[];
 
 struct initramfs_file {
 	const char *path;
@@ -48,6 +49,7 @@ int initramfs_seed(void)
 		{ "/bin/edit.apc", initramfs_edit_start, initramfs_edit_end },
 		{ "/bin/files.apc", initramfs_files_start, initramfs_files_end },
 		{ "/bin/procs.apc", initramfs_procs_start, initramfs_procs_end },
+		{ "/bin/vnc.apc", initramfs_vnc_start, initramfs_vnc_end },
 	};
 	size_t i;
 

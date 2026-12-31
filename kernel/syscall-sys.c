@@ -140,6 +140,31 @@ long sys_input_poll(u64 addr, u64 max)
 	return n;
 }
 
+long sys_input_inject(struct task *task, u64 addr)
+{
+	struct ironos_input_event ev;
+	u64 cr3 = read_cr3();
+
+	if (!task || task->cred.uid != 0)
+		return -EPERM;
+	if (!user_range_mapped(cr3, addr, sizeof(ev)))
+		return -EFAULT;
+	memcpy(&ev, (const void *)(uintptr_t)addr, sizeof(ev));
+	if (ev.type == IRONOS_INPUT_KEY) {
+		if (ev.a < 0 || ev.a > 255)
+			return -EINVAL;
+	} else if (ev.type == IRONOS_INPUT_MOUSE_ABS) {
+		if (ev.a < 0 || ev.b < 0 || ev.a > 16384 || ev.b > 16384)
+			return -EINVAL;
+	} else if (ev.type != IRONOS_INPUT_MOUSE) {
+		return -EINVAL;
+	}
+	if (input_inject(&ev) < 0)
+		return -EAGAIN;
+	sched_wake_input();
+	return 0;
+}
+
 long sys_input_wait(u64 addr, u64 max, u64 timeout_ms)
 {
 	struct ironos_input_event events[64];

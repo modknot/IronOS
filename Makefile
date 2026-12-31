@@ -142,7 +142,8 @@ UEFI_CFLAGS := -target x86_64-uefi -ffreestanding -nostdlib -std=gnu11 -O2 \
 UEFI_CFLAGS += $(UEFI_EXTRA_CFLAGS)
 
 APP_APCS := build/apps/init.apc build/apps/sh.apc build/apps/desktop.apc \
-	    build/apps/edit.apc build/apps/files.apc build/apps/procs.apc
+	    build/apps/edit.apc build/apps/files.apc build/apps/procs.apc \
+	    build/apps/vnc.apc
 APP_STAMP := build/apps/.stamp
 APP_SRCS := $(shell find user -name '*.c' -o -name '*.h' -o -name '*.S' 2>/dev/null) \
 	    scripts/ci-apps.sh assets/fonts/fonts.S assets/fonts/*.ttf lib/vsprintf.c

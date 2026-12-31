@@ -177,6 +177,9 @@ int gui_keyboard_filter(char c)
 	if (top_win && top_win->visible && !top_win->minimized &&
 	    top_win->app == APP_EDITOR)
 		return gui_editor_key(c);
+	if (top_win && top_win->visible && !top_win->minimized &&
+	    top_win->app == APP_CALCULATOR)
+		return gui_calc_key(c);
 	return 0;
 }
 

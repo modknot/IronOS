@@ -32,6 +32,11 @@ long io_input_wait(struct io_input_event *events, size_t max,
 				 wait_ms);
 }
 
+long io_input_inject(const struct io_input_event *ev)
+{
+	return ironos_input_inject((const struct ironos_input_event *)ev);
+}
+
 long io_clipboard_set(const char *text)
 {
 	size_t len = 0;

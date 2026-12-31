@@ -555,6 +555,9 @@ static void do_syscall_inner(struct pt_regs *regs)
 	case SYS_INPUT_POLL:
 		regs->rax = (u64)sys_input_poll(regs->rdi, regs->rsi);
 		return;
+	case SYS_INPUT_INJECT:
+		regs->rax = (u64)sys_input_inject(task, regs->rdi);
+		return;
 	case SYS_DISPLAY_INFO:
 		regs->rax = (u64)sys_display_info(regs->rdi);
 		return;

@@ -302,15 +302,15 @@ long sys_msync_file(struct task *task, u64 fd, u64 addr, u64 length,
 
 long sys_procs(struct task *task, u64 addr, u64 max)
 {
-	struct user_proc_block blocks[32];
+	struct user_proc_block blocks[128];
 	struct task *t;
 	u64 cr3 = read_cr3();
 	size_t count = 0;
 	size_t i;
 
 	(void)task;
-	if (max > 32)
-		max = 32;
+	if (max > 128)
+		max = 128;
 	if (!max)
 		return 0;
 	if (!user_range_mapped(cr3, addr,
@@ -324,6 +324,9 @@ long sys_procs(struct task *task, u64 addr, u64 max)
 		blocks[count].flags = t->flags;
 		memcpy(blocks[count].name, t->name, TASK_NAME_LEN);
 		blocks[count].name[TASK_NAME_LEN - 1] = '\0';
+		blocks[count].cpu_ticks = t->cpu_ticks;
+		blocks[count].start_ms = t->start_ms;
+		blocks[count].rss_pages = user_image_resident_pages(t);
 		count++;
 	}
 	if (count)

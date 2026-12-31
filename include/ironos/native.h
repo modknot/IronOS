@@ -181,6 +181,8 @@ long ironos_input_poll(struct ironos_input_event *events,
 long ironos_input_wait(struct ironos_input_event *events,
 				     size_t max, uint32_t timeout_ms);
 
+long ironos_input_inject(const struct ironos_input_event *ev);
+
 long ironos_setnice(uint32_t pid, int32_t nice);
 
 uint32_t ironos_console_generation(void);
