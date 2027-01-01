@@ -32,6 +32,9 @@ const char *gui_settings_status(void);
 int gui_lock_screen(void);
 void gui_login_init(void);
 int gui_is_locked(void);
+int gui_login_needs_setup(void);
+void gui_lock_set_locale_notice(const char *text);
+void gui_detect_initial_locale(void);
 int gui_lock_input(int c);
 void gui_lock_paint(void);
 

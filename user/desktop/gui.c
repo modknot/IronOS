@@ -254,7 +254,8 @@ int ironos_main(int argc, char **argv)
 		}
 	}
 	gui_init();
-	(void)gui_settings_load();
+	if (gui_settings_load() != 0 && gui_login_needs_setup())
+		gui_detect_initial_locale();
 	settings_reset_state();
 	persist_log_init();
 	persist_log_write("desktop initialised");

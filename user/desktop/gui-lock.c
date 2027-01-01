@@ -36,6 +36,7 @@ static u32 lock_until;
 static int auth_error;
 static char session_user[IO_AUTH_NAME_MAX + 1];
 static char notice[128];
+static char locale_note[128];
 
 static void clear_buf(char *buf, u32 *len)
 {
@@ -69,6 +70,21 @@ int gui_is_locked(void)
 	return locked;
 }
 
+int gui_login_needs_setup(void)
+{
+	return mode == GATE_SETUP_1 || mode == GATE_SETUP_2;
+}
+
+void gui_lock_set_locale_notice(const char *text)
+{
+	if (!text) {
+		locale_note[0] = '\0';
+		return;
+	}
+	strncpy(locale_note, text, sizeof(locale_note) - 1);
+	locale_note[sizeof(locale_note) - 1] = '\0';
+}
+
 void gui_login_init(void)
 {
 	int status;
@@ -82,6 +98,7 @@ void gui_login_init(void)
 	failed = 0;
 	notice_ok = 0;
 	notice[0] = '\0';
+	locale_note[0] = '\0';
 	attempts = 0;
 	lock_until = 0;
 	auth_error = 0;
@@ -538,29 +555,32 @@ static void paint_setup(int x, int y, int cw, int ch, int step)
 			    "该账户拥有系统管理权限，凭据保存在 /iron") :
 		      gui_l("Type the same password again", "请再次输入刚才设置的密码"),
 		      gui_theme_muted(), FONT_PX_CAPTION);
+	if (locale_note[0])
+		draw_centered(x, cw, yy + gui_scale_px(78), locale_note,
+			      COL_ACCENT, FONT_PX_CAPTION);
 
 	if (step == 1) {
-		draw_label(left, yy + gui_scale_px(88),
+		draw_label(left, yy + gui_scale_px(106),
 			   gui_l("New password (8 to 63 characters)",
 				 "新密码（8 到 63 个字符）"));
-		draw_field(left, yy + gui_scale_px(108), w, password,
+		draw_field(left, yy + gui_scale_px(126), w, password,
 			   password_len, 1, 1, failed && !notice_ok);
-		draw_status(x, yy + gui_scale_px(160), cw);
+		draw_status(x, yy + gui_scale_px(178), cw);
 		draw_centered(x, cw, y + ch - gui_scale_px(34),
-			      gui_l("Enter: continue (minimum 8 characters)",
-				    "输入至少 8 个字符，按 Enter 继续"),
+			      gui_l("Click window, type 8+ chars, Enter: continue",
+				    "点击窗口并用英文输入法输入，至少 8 位，Enter 继续"),
 			      gui_theme_muted(), FONT_PX_CAPTION);
 	} else {
 		buf = confirm;
 		len = confirm_len;
-		draw_label(left, yy + gui_scale_px(88),
+		draw_label(left, yy + gui_scale_px(106),
 			   gui_l("Confirm password", "确认密码"));
-		draw_field(left, yy + gui_scale_px(108), w, buf, len, 1, 1,
+		draw_field(left, yy + gui_scale_px(126), w, buf, len, 1, 1,
 			   failed && !notice_ok);
-		draw_status(x, yy + gui_scale_px(160), cw);
+		draw_status(x, yy + gui_scale_px(178), cw);
 		draw_centered(x, cw, y + ch - gui_scale_px(34),
-			      gui_l("Enter: save   Esc: go back",
-				    "Enter 保存 · Esc 返回上一步"),
+			      gui_l("Click window · Enter: save · Esc: go back",
+				    "点击窗口并用英文输入法输入 · Enter 保存 · Esc 返回"),
 			      gui_theme_muted(), FONT_PX_CAPTION);
 	}
 }
@@ -642,7 +662,7 @@ void gui_lock_paint(void)
 		break;
 	case GATE_SETUP_1:
 	case GATE_SETUP_2:
-		ch = 360;
+		ch = 404;
 		break;
 	case GATE_LOCKED:
 		ch = 340;
