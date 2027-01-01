@@ -364,18 +364,18 @@ static void format_choice_value(int action, char *buf, size_t n, int zh)
 
 	switch (action) {
 	case CA_THEME:
-		snprintf(buf, n, "%s", s->theme_dark ? (zh ? "深色" : "Dark") :
-			 (zh ? "浅色" : "Light"));
+		snprintf(buf, n, "%s", s->theme_dark ? (gui_l("Dark", "深色")) :
+			 (gui_l("Light", "浅色")));
 		break;
 	case CA_WALLPAPER:
-		snprintf(buf, n, "%s", s->wallpaper_aurora ? (zh ? "极光花瓣" : "Aurora bloom") :
-			 (zh ? "纯色" : "Solid colour"));
+		snprintf(buf, n, "%s", s->wallpaper_aurora ? (gui_l("Aurora bloom", "极光花瓣")) :
+			 (gui_l("Solid colour", "纯色")));
 		break;
 	case CA_ACCENT: {
 		static const char *en[3] = { "Windows blue", "Violet", "Mint" };
 		static const char *cn[3] = { "Windows 蓝", "紫罗兰", "薄荷" };
 
-		snprintf(buf, n, "%s", zh ? cn[s->accent % 3] : en[s->accent % 3]);
+		snprintf(buf, n, "%s", gui_l(en[s->accent % 3], cn[s->accent % 3]));
 		break;
 	}
 	case CA_SCALE:
@@ -383,37 +383,37 @@ static void format_choice_value(int action, char *buf, size_t n, int zh)
 		break;
 	case CA_CLOCK_FORMAT:
 		snprintf(buf, n, "%s", s->time_short == IO_TIME_SHORT_12H ?
-			 (zh ? "12 小时" : "12 hour") : (zh ? "24 小时" : "24 hour"));
+			 (gui_l("12 hour", "12 小时")) : (gui_l("24 hour", "24 小时")));
 		break;
 	case CA_POWER_SCREEN:
 	case CA_POWER_SLEEP: {
 		u16 m = action == CA_POWER_SCREEN ? s->power_screen_min : s->power_sleep_min;
 
 		if (m == 0)
-			snprintf(buf, n, "%s", zh ? "从不" : "Never");
+			snprintf(buf, n, "%s", gui_l("Never", "从不"));
 		else
-			snprintf(buf, n, zh ? "%u 分钟" : "%u minutes", m);
+			snprintf(buf, n, gui_l("%u minutes", "%u 分钟"), m);
 		break;
 	}
 	case CA_FOCUS_MODE: {
 		static const char *en[3] = { "Off", "Priority only", "Alarms only" };
 		static const char *cn[3] = { "关闭", "仅优先通知", "仅闹钟" };
 
-		snprintf(buf, n, "%s", zh ? cn[s->focus_mode % 3] : en[s->focus_mode % 3]);
+		snprintf(buf, n, "%s", gui_l(en[s->focus_mode % 3], cn[s->focus_mode % 3]));
 		break;
 	}
 	case CA_PROJECT_MODE: {
 		static const char *en[3] = { "Always off", "Ask every time", "Always allow" };
 		static const char *cn[3] = { "始终关闭", "每次询问", "始终允许" };
 
-		snprintf(buf, n, "%s", zh ? cn[s->project_mode % 3] : en[s->project_mode % 3]);
+		snprintf(buf, n, "%s", gui_l(en[s->project_mode % 3], cn[s->project_mode % 3]));
 		break;
 	}
 	case CA_MULTI_MODE: {
 		static const char *en[3] = { "Off", "Snap windows", "Snap all" };
 		static const char *cn[3] = { "关闭", "贴靠窗口", "全部贴靠" };
 
-		snprintf(buf, n, "%s", zh ? cn[s->multitask_mode % 3] : en[s->multitask_mode % 3]);
+		snprintf(buf, n, "%s", gui_l(en[s->multitask_mode % 3], cn[s->multitask_mode % 3]));
 		break;
 	}
 	default:
@@ -434,7 +434,7 @@ static const char *info_dynamic_value(int page, int idx, int zh, char *buf,
 				 (unsigned)((ip >> 16) & 0xff), (unsigned)((ip >> 24) & 0xff));
 			return buf;
 		}
-		return zh ? "未连接" : "Disconnected";
+		return gui_l("Disconnected", "未连接");
 	}
 	return 0;
 }
@@ -445,8 +445,8 @@ static void paint_row(const struct ctrl_def *c, int x, int y, int w, int h,
 	int zh = gui_language_zh();
 	struct iron_settings *s = gui_cfg();
 	int hover = settings_in_rect(cursor_x, cursor_y, x, y, w, h);
-	const char *title = zh ? c->tzh : c->ten;
-	const char *desc = zh ? c->dzh : c->den;
+	const char *title = gui_l(c->ten, c->tzh);
+	const char *desc = gui_l(c->den, c->dzh);
 	char val[1024];
 
 	switch (c->kind) {
@@ -542,7 +542,7 @@ void paint_set_generic(const struct window *win, int page)
 
 		if (c->kind == CT_HDR) {
 			draw_settings_section_label(x + gui_scale_px(4), y + gui_scale_px(8),
-						    zh ? c->tzh : c->ten);
+						    gui_l(c->ten, c->tzh));
 			y += gui_scale_px(30);
 			continue;
 		}
@@ -585,7 +585,7 @@ int click_set_generic(int x, int y, int page)
 			case CT_TOGGLE:
 				s->toggles[c->toggle] = s->toggles[c->toggle] ? 0 : 1;
 				if (c->toggle == T_NOTIF_MASTER && !s->toggles[c->toggle])
-					settings_notify(gui_language_zh() ? "通知已关闭" : "Notifications off");
+					settings_notify(gui_l("Notifications off", "通知已关闭"));
 				gui_settings_commit();
 				return 1;
 			case CT_CHOICE:
@@ -657,15 +657,14 @@ static int generic_action(int page, int action)
 	(void)page;
 	switch (action) {
 	case CA_CLEAR_CLIPBOARD:
-		settings_notify(zh ? "剪贴板数据已清除" : "Clipboard data cleared");
+		settings_notify(gui_l("Clipboard data cleared", "剪贴板数据已清除"));
 		return 1;
 	case CA_OPEN_NETWORK:
 		gui_launch_app(APP_NETWORK);
-		settings_notify(zh ? "已打开网络面板" : "Network panel opened");
+		settings_notify(gui_l("Network panel opened", "已打开网络面板"));
 		return 1;
 	case CA_CHECK_UPDATE:
-		settings_notify(zh ? "已检查更新：当前已是最新构建" :
-				"Checked for updates: this is the latest build");
+		settings_notify(gui_l("Checked for updates: this is the latest build", "已检查更新：当前已是最新构建"));
 		return 1;
 	case CA_RESET_LOOK:
 		s->theme_dark = 0;
@@ -676,8 +675,7 @@ static int generic_action(int page, int action)
 		s->toggles[T_PERS_DESKTOP_ICONS] = 1;
 		s->toggles[T_PERS_TASKBAR_WIDGETS] = 1;
 		gui_settings_commit();
-		settings_notify(zh ? "外观已恢复为 Windows 11 默认" :
-				"Appearance reset to Windows 11 defaults");
+		settings_notify(gui_l("Appearance reset to Windows 11 defaults", "外观已恢复为 Windows 11 默认"));
 		return 1;
 	default:
 		return 1;

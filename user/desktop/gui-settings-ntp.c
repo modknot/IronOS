@@ -21,10 +21,10 @@ void settings_sync_ntp(void)
 	char msg[96];
 
 	if (!net_ready()) {
-		settings_notify(zh ? "同步失败：网络未连接" : "Sync failed: network unavailable");
+		settings_notify(gui_l("Sync failed: network unavailable", "同步失败：网络未连接"));
 		return;
 	}
-	settings_notify(zh ? "正在同步时间..." : "Synchronizing clock...");
+	settings_notify(gui_l("Synchronizing clock...", "正在同步时间..."));
 	for (int i = 0; i < (int)(sizeof(ntp_hosts) / sizeof(ntp_hosts[0])) && !ok; i++) {
 		unsigned int ip = 0;
 		char ipstr[32], out[64];
@@ -39,13 +39,11 @@ void settings_sync_ntp(void)
 			ok = ntp_hosts[i];
 	}
 	if (!ok) {
-		settings_notify(zh ? "同步失败：时间服务器无响应" :
-				"Sync failed: time server did not respond");
+		settings_notify(gui_l("Sync failed: time server did not respond", "同步失败：时间服务器无响应"));
 		return;
 	}
 	s->last_sync_unix = (u32)io_time_unix();
 	gui_settings_commit();
-	snprintf(msg, sizeof(msg), zh ? "时钟已与 %s 同步" :
-		 "Clock synchronized with %s", ok);
+	snprintf(msg, sizeof(msg), gui_l("Clock synchronized with %s", "时钟已与 %s 同步"), ok);
 	settings_notify(msg);
 }

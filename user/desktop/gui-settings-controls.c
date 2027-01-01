@@ -28,17 +28,17 @@ struct lang_def {
 
 static const struct lang_def languages[] = {
 	{ 0, "简体中文", "中文(简体，中国)", "Chinese (Simplified, China)", 1 },
-	{ 1, "繁體中文", "中文(繁體，台灣)", "Chinese (Traditional, Taiwan)", 0 },
+	{ 1, "繁體中文", "中文(繁體，台灣)", "Chinese (Traditional, Taiwan)", 1 },
 	{ 2, "English (United States)", "英语(美国)", "English (United States)", 1 },
-	{ 3, "English (United Kingdom)", "英语(英国)", "English (United Kingdom)", 0 },
-	{ 4, "日本語", "日语(日本)", "Japanese (Japan)", 0 },
-	{ 5, "한국어", "韩语(韩国)", "Korean (Korea)", 0 },
-	{ 6, "Deutsch", "德语(德国)", "German (Germany)", 0 },
-	{ 7, "Français", "法语(法国)", "French (France)", 0 },
-	{ 8, "Español", "西班牙语(西班牙)", "Spanish (Spain)", 0 },
-	{ 9, "Русский", "俄语(俄罗斯)", "Russian (Russia)", 0 },
-	{ 10, "Português (Brasil)", "葡萄牙语(巴西)", "Portuguese (Brazil)", 0 },
-	{ 11, "Italiano", "意大利语(意大利)", "Italian (Italy)", 0 },
+	{ 3, "English (United Kingdom)", "英语(英国)", "English (United Kingdom)", 1 },
+	{ 4, "日本語", "日语(日本)", "Japanese (Japan)", 1 },
+	{ 5, "한국어", "韩语(韩国)", "Korean (Korea)", 1 },
+	{ 6, "Deutsch", "德语(德国)", "German (Germany)", 1 },
+	{ 7, "Français", "法语(法国)", "French (France)", 1 },
+	{ 8, "Español", "西班牙语(西班牙)", "Spanish (Spain)", 1 },
+	{ 9, "Русский", "俄语(俄罗斯)", "Russian (Russia)", 1 },
+	{ 10, "Português (Brasil)", "葡萄牙语(巴西)", "Portuguese (Brazil)", 1 },
+	{ 11, "Italiano", "意大利语(意大利)", "Italian (Italy)", 1 },
 };
 
 #define LANG_COUNT ((int)(sizeof(languages) / sizeof(languages[0])))
@@ -114,7 +114,7 @@ const char *settings_lang_name(int id, int zh)
 	return "";
 }
 
-static const char *lang_native(int id)
+const char *settings_lang_native(int id)
 {
 	for (int i = 0; i < LANG_COUNT; i++) {
 		if (languages[i].id == id)
@@ -141,7 +141,7 @@ const char *settings_region_format_name(const struct iron_settings *s, int zh)
 		return zh ? p->format_zh : p->format_en;
 	if (r)
 		return zh ? r->name_zh : r->name_en;
-	return zh ? "推荐" : "Recommended";
+	return gui_l("Recommended", "推荐");
 }
 
 void settings_region_apply_recommended(struct iron_settings *s, int region_idx)

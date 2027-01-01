@@ -105,8 +105,8 @@ void settings_manual_draw(const struct window *w)
 	int px, py, pw, ph;
 	int zh = gui_language_zh();
 	const char *labels[6] = {
-		zh ? "年" : "Year", zh ? "月" : "Month", zh ? "日" : "Day",
-		zh ? "时" : "Hour", zh ? "分" : "Minute", zh ? "秒" : "Second"
+		gui_l("Year", "年"), gui_l("Month", "月"), gui_l("Day", "日"),
+		gui_l("Hour", "时"), gui_l("Minute", "分"), gui_l("Second", "秒")
 	};
 	const char *suffix[6] = { "", "", "", "", "", "" };
 	int vals[6];
@@ -119,11 +119,10 @@ void settings_manual_draw(const struct window *w)
 	gui_fill_round_rect(px, py, pw, ph, WIN_RADIUS, gui_theme_card());
 	gui_round_rect_outline(px, py, pw, ph, WIN_RADIUS, gui_theme_stroke(), 1);
 	gfx_text_bold_size_transparent(px + gui_scale_px(20), py + gui_scale_px(14),
-				       zh ? "手动设置日期和时间" : "Set date and time manually",
+				       gui_l("Set date and time manually", "手动设置日期和时间"),
 				       gui_theme_text(), FONT_PX_SUBTITLE);
 	gfx_text_size_transparent(px + gui_scale_px(20), py + gui_scale_px(38),
-				  zh ? "自动设置时间已关闭，可调整下面的字段" :
-				  "Set time automatically is off; adjust the fields below",
+				  gui_l("Set time automatically is off; adjust the fields below", "自动设置时间已关闭，可调整下面的字段"),
 				  gui_theme_muted(), FONT_PX_CAPTION);
 	for (int i = 0; i < 6; i++)
 		vals[i] = gui_set.manual_vals[i];
@@ -161,9 +160,9 @@ void settings_manual_draw(const struct window *w)
 		int sw = gui_scale_px(88);
 
 		draw_settings_button(px + pw - sw * 2 - gui_scale_px(28), by, sw, bh,
-				     zh ? "取消" : "Cancel", 0, 0);
+				     gui_l("Cancel", "取消"), 0, 0);
 		draw_settings_button(px + pw - sw - gui_scale_px(18), by, sw, bh,
-				     zh ? "保存" : "Save", 1, 0);
+				     gui_l("Save", "保存"), 1, 0);
 	}
 }
 
@@ -220,12 +219,11 @@ int settings_manual_click(int x, int y)
 			t.sec = (u8)gui_set.manual_vals[5];
 			utc = io_locale_local_to_utc(&t);
 			if (io_time_set_unix(utc) < 0) {
-				settings_notify(zh ? "设置时间失败：需要管理员权限" :
-						"Failed to set time: administrator rights required");
+				settings_notify(gui_l("Failed to set time: administrator rights required", "设置时间失败：需要管理员权限"));
 			} else {
 				settings_close_manual();
 				gui_settings_commit();
-				settings_notify(zh ? "日期和时间已更新" : "Date and time updated");
+				settings_notify(gui_l("Date and time updated", "日期和时间已更新"));
 			}
 			return 1;
 		}

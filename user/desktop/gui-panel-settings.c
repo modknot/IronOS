@@ -428,7 +428,7 @@ static void paint_home(const struct window *w)
 				gui_scale_px(40));
 		gfx_text_size_transparent(cx + gui_scale_px(66),
 					  cy + (card_h - font_line_height(FONT_PX_BODY)) / 2,
-					  zh ? section_zh[i] : section_en[i],
+					  gui_l(section_en[i], section_zh[i]),
 					  gui_theme_text(), FONT_PX_BODY);
 	}
 }
@@ -463,7 +463,7 @@ void paint_settings(const struct window *w)
 			    gui_scale_px(5), gui_theme_muted());
 	gfx_text_size_transparent(w->x + gui_scale_px(58),
 				  body_top + gui_scale_px(24),
-				  zh ? "管理员" : "Administrator",
+				  gui_l("Administrator", "管理员"),
 				  gui_theme_text(), FONT_PX_BODY);
 	gfx_text_size_transparent(w->x + gui_scale_px(58),
 				  body_top + gui_scale_px(42), "root",
@@ -485,12 +485,12 @@ void paint_settings(const struct window *w)
 			 gui_scale_px(5), gui_scale_px(2), gui_theme_muted());
 		gfx_text_size_transparent(sx + gui_scale_px(30),
 					  sy + (sh - font_line_height(FONT_PX_CAPTION)) / 2,
-					  zh ? "查找设置" : "Find a setting",
+					  gui_l("Find a setting", "查找设置"),
 					  gui_theme_muted(), FONT_PX_CAPTION);
 	}
 	gfx_text_size_transparent(w->x + gui_scale_px(18),
 				  body_top + gui_scale_px(101),
-				  zh ? "主页" : "Home",
+				  gui_l("Home", "主页"),
 				  cur_sec < 0 ? COL_ACCENT : gui_theme_muted(),
 				  FONT_PX_CAPTION);
 
@@ -527,7 +527,7 @@ void paint_settings(const struct window *w)
 					gui_scale_px(22));
 			gfx_text_size_transparent(ix + gui_scale_px(44),
 						  iy + (ih - font_line_height(FONT_PX_BODY)) / 2,
-						  zh ? section_zh[i] : section_en[i],
+						  gui_l(section_en[i], section_zh[i]),
 						  gui_theme_text(), FONT_PX_BODY);
 		}
 		gfx_set_clip_bounds(clip_x0, clip_y0, clip_x1, clip_y1);
@@ -547,8 +547,8 @@ void paint_settings(const struct window *w)
 	{
 		int tx = gui_set.page == PAGE_HOME ? cx :
 			 cx + gui_scale_px(36);
-		const char *title = zh ? settings_page_title_zh(gui_set.page) :
-				    settings_page_title_en(gui_set.page);
+		const char *title = gui_l(settings_page_title_en(gui_set.page),
+				      settings_page_title_zh(gui_set.page));
 
 		gfx_text_bold_size_transparent(tx, body_top + gui_scale_px(14),
 					       title, gui_theme_text(),

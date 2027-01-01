@@ -11,6 +11,7 @@
 #include <ironos/io/types.h>
 
 #include "gui.h"
+#include "gui-i18n.h"
 #include "gui-settings.h"
 
 enum {
@@ -95,7 +96,17 @@ void gui_cfg_defaults(struct iron_settings *s)
 
 const char *gui_l(const char *en, const char *zh)
 {
-	return gui_cfg()->language_index == 0 ? zh : en;
+	int id = gui_cfg()->language_index;
+
+	if (id == GUI_LANG_ZH_CN)
+		return zh;
+	if (id != GUI_LANG_EN_US && id != GUI_LANG_EN_GB) {
+		const char *t = gui_i18n_lookup(id, en);
+
+		if (t)
+			return t;
+	}
+	return en;
 }
 
 int gui_language_zh(void)
@@ -312,14 +323,14 @@ int gui_settings_load(void)
 	cfg_ready = 1;
 	r = persist_settings_load(&loaded);
 	if (r == 0) {
-		if (loaded.language_index > 11)
+		if (loaded.language_index >= GUI_LANG_COUNT)
 			loaded.language_index = 0;
 		if (loaded.timezone_index >= (u16)io_timezone_count)
 			loaded.timezone_index = 0;
 		if (loaded.region_index >= (u16)io_region_count)
 			loaded.region_index = 0;
-		if (loaded.preferred_lang_count > 12)
-			loaded.preferred_lang_count = 12;
+		if (loaded.preferred_lang_count > GUI_LANG_COUNT)
+			loaded.preferred_lang_count = GUI_LANG_COUNT;
 		cfg = loaded;
 		snprintf(settings_status, sizeof(settings_status),
 			 "Loaded from /iron/cfg/settings.bin");

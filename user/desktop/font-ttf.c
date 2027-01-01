@@ -36,7 +36,7 @@ struct ttf_face {
 	int valid;
 };
 
-static struct ttf_face faces[4];
+static struct ttf_face faces[8];
 static int face_count;
 
 static u16 be16(const u8 *p)
@@ -152,7 +152,7 @@ struct ttf_face *font_ttf_open(const u8 *data, u32 length)
 	struct ttf_face *f;
 	u32 head, hhea, maxp, hmtx, loca, glyf, cmap;
 
-	if (!data || length < 12 || face_count >= 4)
+	if (!data || length < 12 || face_count >= 8)
 		return 0;
 	if (be32(data) != 0x00010000 && be32(data) != 0x74727565)
 		return 0;

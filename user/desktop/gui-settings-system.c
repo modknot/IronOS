@@ -75,10 +75,10 @@ void paint_set_system_menu(const struct window *w)
 				    gui_scale_px(28), gui_scale_px(28),
 				    gui_scale_px(7), color);
 		gfx_text_size_transparent(x + gui_scale_px(60), y + gui_scale_px(8),
-					  zh ? sys_items[i].zh : sys_items[i].en,
+					  gui_l(sys_items[i].en, sys_items[i].zh),
 					  gui_theme_text(), FONT_PX_BODY);
 		gfx_text_size_transparent(x + gui_scale_px(60), y + gui_scale_px(29),
-					  zh ? sys_items[i].desc_zh : sys_items[i].desc_en,
+					  gui_l(sys_items[i].desc_en, sys_items[i].desc_zh),
 					  gui_theme_muted(), FONT_PX_CAPTION);
 		{
 			int chx = x + wdt - gui_scale_px(18);
@@ -138,7 +138,7 @@ void paint_set_storage(const struct window *w)
 
 	(void)w;
 	draw_settings_section_label(x + gui_scale_px(4), y + gui_scale_px(6),
-				    zh ? "本地存储" : "Local storage");
+				    gui_l("Local storage", "本地存储"));
 	y += gui_scale_px(28);
 	draw_settings_card(x, y, cw, gui_scale_px(170));
 	if (io_fs_statfs("/iron", &st) == 0) {
@@ -146,47 +146,39 @@ void paint_set_storage(const struct window *w)
 		freeb = st.free_blocks * st.block_size;
 		if (total > 0)
 			pct = (int)((total - freeb) * 100 / total);
-		snprintf(buf, sizeof(buf), zh ?
-			 "系统卷 /iron：已用 %llu MB / 共 %llu MB" :
-			 "System volume /iron: %llu MB used of %llu MB",
+		snprintf(buf, sizeof(buf), gui_l("System volume /iron: %llu MB used of %llu MB", "系统卷 /iron：已用 %llu MB / 共 %llu MB"),
 			 (unsigned long long)((total - freeb) >> 20),
 			 (unsigned long long)(total >> 20));
 	} else {
-		snprintf(buf, sizeof(buf), zh ? "系统卷 /iron：未挂载" :
-			 "System volume /iron: not mounted");
+		snprintf(buf, sizeof(buf), gui_l("System volume /iron: not mounted", "系统卷 /iron：未挂载"));
 	}
 	gfx_text_size_transparent(x + gui_scale_px(18), y + gui_scale_px(16),
 				  buf, gui_theme_text(), FONT_PX_BODY);
 	draw_usage_bar(x + gui_scale_px(18), y + gui_scale_px(46),
 		       cw - gui_scale_px(36), pct);
-	snprintf(buf, sizeof(buf), zh ? "已使用 %d%%" : "%d%% used", pct);
+	snprintf(buf, sizeof(buf), gui_l("%d%% used", "已使用 %d%%"), pct);
 	gfx_text_size_transparent(x + gui_scale_px(18), y + gui_scale_px(64),
 				  buf, gui_theme_muted(), FONT_PX_CAPTION);
 
 	if (fat32_ready()) {
-		snprintf(buf, sizeof(buf), zh ? "FAT32 数据卷 /disk 已挂载（可读写）" :
-			 "FAT32 data volume /disk mounted (read/write)");
+		snprintf(buf, sizeof(buf), gui_l("FAT32 data volume /disk mounted (read/write)", "FAT32 数据卷 /disk 已挂载（可读写）"));
 	} else {
-		snprintf(buf, sizeof(buf), zh ? "FAT32 数据卷 /disk 未挂载" :
-			 "FAT32 data volume /disk not mounted");
+		snprintf(buf, sizeof(buf), gui_l("FAT32 data volume /disk not mounted", "FAT32 数据卷 /disk 未挂载"));
 	}
 	gfx_text_size_transparent(x + gui_scale_px(18), y + gui_scale_px(92),
 				  buf, gui_theme_text(), FONT_PX_CAPTION);
 	if (ntfs_mount_count() > 0)
-		snprintf(buf, sizeof(buf), zh ? "NTFS 分区：已挂载 %d 个（只读）" :
-			 "NTFS partitions: %d mounted (read-only)", ntfs_mount_count());
+		snprintf(buf, sizeof(buf), gui_l("NTFS partitions: %d mounted (read-only)", "NTFS 分区：已挂载 %d 个（只读）"), ntfs_mount_count());
 	else
-		snprintf(buf, sizeof(buf), zh ? "NTFS 分区：未检测到" :
-			 "NTFS partitions: none detected");
+		snprintf(buf, sizeof(buf), gui_l("NTFS partitions: none detected", "NTFS 分区：未检测到"));
 	gfx_text_size_transparent(x + gui_scale_px(18), y + gui_scale_px(116),
 				  buf, gui_theme_muted(), FONT_PX_CAPTION);
 	y += gui_scale_px(184);
 
 	draw_settings_card(x, y, cw, gui_scale_px(SET_CONTROL_H));
 	draw_settings_toggle_row(x, y, cw, gui_scale_px(SET_CONTROL_H),
-				 zh ? "存储感知" : "Storage Sense",
-				 zh ? "自动清理临时文件并释放空间" :
-				 "Automatically free up space by deleting temporary files",
+				 gui_l("Storage Sense", "存储感知"),
+				 gui_l("Automatically free up space by deleting temporary files", "自动清理临时文件并释放空间"),
 				 gui_cfg()->toggles[T_STORAGE_SENSE],
 				 settings_in_rect(cursor_x, cursor_y, x, y, cw,
 						  gui_scale_px(SET_CONTROL_H)));
@@ -194,9 +186,8 @@ void paint_set_storage(const struct window *w)
 
 	draw_settings_card(x, y, cw, gui_scale_px(SET_CONTROL_H));
 	draw_settings_link_row(x, y, cw, gui_scale_px(SET_CONTROL_H),
-			       zh ? "清理临时文件" : "Clean up temporary files",
-			       zh ? "删除 /iron/cfg 下的临时配置副本" :
-			       "Remove temporary configuration copies in /iron/cfg",
+			       gui_l("Clean up temporary files", "清理临时文件"),
+			       gui_l("Remove temporary configuration copies in /iron/cfg", "删除 /iron/cfg 下的临时配置副本"),
 			       0, settings_in_rect(cursor_x, cursor_y, x, y, cw,
 						   gui_scale_px(SET_CONTROL_H)));
 }
@@ -220,8 +211,7 @@ int click_set_storage(int x, int y)
 	ry += row_h + gui_scale_px(10);
 	if (settings_in_rect(x, y, cx, ry, cw, row_h)) {
 		io_unlink("/iron/cfg/settings.tmp");
-		settings_notify(gui_language_zh() ? "临时文件已清理" :
-				"Temporary files cleaned");
+		settings_notify(gui_l("Temporary files cleaned", "临时文件已清理"));
 		return 1;
 	}
 	return 0;
@@ -256,7 +246,7 @@ void paint_set_components(const struct window *w)
 
 	(void)w;
 	draw_settings_section_label(x + gui_scale_px(4), y + gui_scale_px(4),
-				    zh ? "系统组件与内置服务" : "System components and services");
+				    gui_l("System components and services", "系统组件与内置服务"));
 	y += gui_scale_px(28);
 	for (unsigned i = 0; i < sizeof(component_rows) / sizeof(component_rows[0]); i++) {
 		draw_settings_card(x, y, cw, row_h);
@@ -264,10 +254,11 @@ void paint_set_components(const struct window *w)
 				gui_scale_px(5), 0x16a34a);
 		gfx_text_size_transparent(x + gui_scale_px(40),
 					  y + (row_h - font_line_height(FONT_PX_BODY)) / 2,
-					  zh ? component_rows[i].zh : component_rows[i].en,
+					  gui_l(component_rows[i].en, component_rows[i].zh),
 					  gui_theme_text(), FONT_PX_BODY);
 		{
-			const char *st = zh ? component_rows[i].status_zh : component_rows[i].status_en;
+			const char *st = gui_l(component_rows[i].status_en,
+					       component_rows[i].status_zh);
 			int tw = gfx_text_width_size(st, FONT_PX_CAPTION);
 
 			gfx_text_size_transparent(x + cw - tw - gui_scale_px(16),
@@ -306,29 +297,29 @@ void paint_set_system_info(const struct window *w)
 
 	(void)w;
 	draw_settings_section_label(x + gui_scale_px(4), y + gui_scale_px(4),
-				    zh ? "设备规格" : "Device specifications");
+				    gui_l("Device specifications", "设备规格"));
 	y += gui_scale_px(28);
 	draw_settings_card(x, y, cw, card_h);
-	info_line(x, y + gui_scale_px(18), cw, zh ? "设备名称" : "Device name", "IRONOS-PC");
-	info_line(x, y + gui_scale_px(50), cw, zh ? "处理器" : "Processor", "x86_64 (QEMU / PC)");
+	info_line(x, y + gui_scale_px(18), cw, gui_l("Device name", "设备名称"), "IRONOS-PC");
+	info_line(x, y + gui_scale_px(50), cw, gui_l("Processor", "处理器"), "x86_64 (QEMU / PC)");
 	snprintf(val, sizeof(val), "%llu MiB (%llu MiB %s)",
 		 (unsigned long long)(io_memory_total() >> 20),
 		 (unsigned long long)(io_memory_free() >> 20),
-		 zh ? "可用" : "free");
-	info_line(x, y + gui_scale_px(82), cw, zh ? "已安装内存" : "Installed RAM", val);
+		 gui_l("free", "可用"));
+	info_line(x, y + gui_scale_px(82), cw, gui_l("Installed RAM", "已安装内存"), val);
 	snprintf(val, sizeof(val), "%u x %u", (unsigned)gfx_width(),
 		 (unsigned)gfx_height());
-	info_line(x, y + gui_scale_px(114), cw, zh ? "显示" : "Display", val);
+	info_line(x, y + gui_scale_px(114), cw, gui_l("Display", "显示"), val);
 	snprintf(val, sizeof(val), "IronOS %s", IRONOS_VERSION);
-	info_line(x, y + gui_scale_px(146), cw, zh ? "系统版本" : "OS build", val);
-	info_line(x, y + gui_scale_px(178), cw, zh ? "系统类型" : "System type",
-		  zh ? "64 位操作系统，x86_64 UEFI" : "64-bit OS, x86_64 UEFI");
+	info_line(x, y + gui_scale_px(146), cw, gui_l("OS build", "系统版本"), val);
+	info_line(x, y + gui_scale_px(178), cw, gui_l("System type", "系统类型"),
+		  gui_l("64-bit OS, x86_64 UEFI", "64 位操作系统，x86_64 UEFI"));
 	{
 		u32 up = (u32)io_uptime_seconds();
 
 		snprintf(val, sizeof(val), "%02u:%02u:%02u", up / 3600,
 			 (up / 60) % 60, up % 60);
-		info_line(x, y + gui_scale_px(210), cw, zh ? "运行时间" : "Uptime", val);
+		info_line(x, y + gui_scale_px(210), cw, gui_l("Uptime", "运行时间"), val);
 	}
 	if (net_ready()) {
 		u32 ip = net_local_ip();
@@ -337,30 +328,29 @@ void paint_set_system_info(const struct window *w)
 			 (unsigned)(ip & 0xff), (unsigned)((ip >> 8) & 0xff),
 			 (unsigned)((ip >> 16) & 0xff), (unsigned)((ip >> 24) & 0xff));
 	} else {
-		snprintf(val, sizeof(val), "%s", zh ? "未连接" : "Disconnected");
+		snprintf(val, sizeof(val), "%s", gui_l("Disconnected", "未连接"));
 	}
-	info_line(x, y + gui_scale_px(242), cw, zh ? "网络" : "Network", val);
+	info_line(x, y + gui_scale_px(242), cw, gui_l("Network", "网络"), val);
 	snprintf(val, sizeof(val), "%u / %u", (unsigned)io_pages_free_count(),
 		 (unsigned)io_pages_total());
-	info_line(x, y + gui_scale_px(274), cw, zh ? "物理页" : "Physical pages", val);
+	info_line(x, y + gui_scale_px(274), cw, gui_l("Physical pages", "物理页"), val);
 	{
 		char tz[80];
 
 		io_locale_tz_label(gui_cfg()->timezone_index, zh, tz, sizeof(tz));
-		info_line(x, y + gui_scale_px(302), cw, zh ? "时区" : "Time zone", tz);
+		info_line(x, y + gui_scale_px(302), cw, gui_l("Time zone", "时区"), tz);
 	}
 	y += card_h + gui_scale_px(14);
 
-	draw_settings_section_label(x + gui_scale_px(4), y, zh ? "相关链接" : "Related links");
+	draw_settings_section_label(x + gui_scale_px(4), y, gui_l("Related links", "相关链接"));
 	y += gui_scale_px(22);
 	draw_settings_card(x, y, cw, gui_scale_px(SET_CONTROL_H));
 	draw_settings_link_row(x, y, cw, gui_scale_px(SET_CONTROL_H),
-			       zh ? "系统组件" : "System components",
-			       zh ? "查看内置服务与驱动状态" : "Review services and drivers",
+			       gui_l("System components", "系统组件"),
+			       gui_l("Review services and drivers", "查看内置服务与驱动状态"),
 			       0, settings_in_rect(cursor_x, cursor_y, x, y, cw,
 						   gui_scale_px(SET_CONTROL_H)));
-	snprintf(buf, sizeof(buf), "%s", zh ? "高级系统设置已包含在内" :
-		 "Advanced system settings included");
+	snprintf(buf, sizeof(buf), "%s", gui_l("Advanced system settings included", "高级系统设置已包含在内"));
 	(void)buf;
 }
 

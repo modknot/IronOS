@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Embedded TrueType subsets.  Noto Sans, Noto Sans Mono and Noto Sans SC
- * are licensed under the SIL Open Font License 1.1.  The Latin faces are
- * subsetted to U+0020..U+007E; the SC face covers GB2312 plus ASCII and
- * CJK punctuation so Chinese file names render instead of "?".
+ * Embedded TrueType subsets.  Noto Sans, Noto Sans Mono, Noto Sans SC and
+ * Noto Sans KR are licensed under the SIL Open Font License 1.1.  The Latin
+ * faces are subsetted to U+0020..U+007E; the SC face covers GB2312, Big5,
+ * kana, Greek, Cyrillic, Latin Extended and CJK punctuation; the KR face
+ * covers modern Hangul syllables.
  */
 	.section .rodata
 	.balign 16
@@ -33,3 +34,10 @@ font_noto_sans_sc_start:
 	.incbin "assets/fonts/notosanssc-cn.ttf"
 	.global font_noto_sans_sc_end
 font_noto_sans_sc_end:
+
+	.balign 16
+	.global font_noto_sans_kr_start
+font_noto_sans_kr_start:
+	.incbin "assets/fonts/notosanskr-cn.ttf"
+	.global font_noto_sans_kr_end
+font_noto_sans_kr_end:

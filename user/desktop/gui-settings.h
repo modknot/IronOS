@@ -177,6 +177,7 @@ int settings_overlay_visible(void);
 void paint_settings_overlay(const struct window *w);
 void settings_open_overlay(int kind);
 const char *settings_lang_name(int id, int zh);
+const char *settings_lang_native(int id);
 int settings_lang_count(void);
 int settings_lang_installed(int id);
 const char *settings_region_format_name(const struct iron_settings *s, int zh);

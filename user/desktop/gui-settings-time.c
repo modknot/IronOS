@@ -68,7 +68,7 @@ static void format_sync_time(const struct iron_settings *s, char *buf,
 	char d[48], tm[32];
 
 	if (!s->last_sync_unix) {
-		snprintf(buf, n, "%s", zh ? "从未同步" : "Never synchronized");
+		snprintf(buf, n, "%s", gui_l("Never synchronized", "从未同步"));
 		return;
 	}
 	io_locale_unix_to_local((long)s->last_sync_unix, &t);
@@ -80,10 +80,10 @@ static void format_sync_time(const struct iron_settings *s, char *buf,
 static const char *extra_cal_label(int val, int zh)
 {
 	if (val == 1)
-		return zh ? "简体中文(农历)" : "Chinese (Lunar)";
+		return gui_l("Chinese (Lunar)", "简体中文(农历)");
 	if (val == 2)
 		return "UTC";
-	return zh ? "无" : "None";
+	return gui_l("None", "无");
 }
 
 /* ---------- Launcher for manual date/time dialog ---------- */
@@ -94,8 +94,7 @@ static void try_open_manual(void)
 	int zh = gui_language_zh();
 
 	if (s->auto_time) {
-		settings_notify(zh ? "请先关闭“自动设置时间”再手动更改" :
-				"Turn off Set time automatically before changing the clock");
+		settings_notify(gui_l("Turn off Set time automatically before changing the clock", "请先关闭“自动设置时间”再手动更改"));
 		return;
 	}
 	settings_open_manual();
@@ -114,7 +113,7 @@ void paint_set_time_lang(const struct window *w)
 
 	(void)w;
 	y = b;
-	draw_settings_section_label(x + 4, y + 6, zh ? "日期和时间" : "Date & time");
+	draw_settings_section_label(x + 4, y + 6, gui_l("Date & time", "日期和时间"));
 	y += ROW_HDR;
 	draw_settings_card(x, y, wd, ROW_H);
 	if (io_locale_local_rtc(&t) == 0) {
@@ -126,47 +125,47 @@ void paint_set_time_lang(const struct window *w)
 	} else {
 		val[0] = '\0';
 	}
-	draw_settings_link_row(x, y, wd, ROW_H, zh ? "日期和时间" : "Date & time",
-			       zh ? "时区、时钟同步与任务栏日历" : "Time zone, clock sync and taskbar calendar",
+	draw_settings_link_row(x, y, wd, ROW_H, gui_l("Date & time", "日期和时间"),
+			       gui_l("Time zone, clock sync and taskbar calendar", "时区、时钟同步与任务栏日历"),
 			       val, settings_in_rect(cursor_x, cursor_y, x, y, wd, ROW_H));
 	y += ROW_H + GAP;
 
-	draw_settings_section_label(x + 4, y + 6, zh ? "语言和区域" : "Language & region");
+	draw_settings_section_label(x + 4, y + 6, gui_l("Language & region", "语言和区域"));
 	y += ROW_HDR;
 	draw_settings_card(x, y, wd, ROW_H * 3);
 	{
 		char rn[80];
 
 		io_locale_region_label(s->region_index, zh, rn, sizeof(rn));
-		draw_settings_link_row(x, y, wd, ROW_H, zh ? "语言" : "Language",
-				       zh ? "显示语言、首选语言和区域格式" : "Display language, preferred languages and formats",
+		draw_settings_link_row(x, y, wd, ROW_H, gui_l("Language", "语言"),
+				       gui_l("Display language, preferred languages and formats", "显示语言、首选语言和区域格式"),
 				       zh ? settings_lang_name(s->language_index, 1) :
 				       settings_lang_name(s->language_index, 0),
 				       settings_in_rect(cursor_x, cursor_y, x, y, wd, ROW_H));
 		draw_settings_link_row(x, y + ROW_H, wd, ROW_H,
-				       zh ? "区域" : "Region", rn,
+				       gui_l("Region", "区域"), rn,
 				       settings_region_format_name(s, zh),
 				       settings_in_rect(cursor_x, cursor_y, x, y + ROW_H, wd, ROW_H));
 		draw_settings_link_row(x, y + ROW_H * 2, wd, ROW_H,
-				       zh ? "键盘" : "Keyboard",
-				       zh ? "中文(简体) - 美式键盘" : "English (United States) - US keyboard",
+				       gui_l("Keyboard", "键盘"),
+				       gui_l("English (United States) - US keyboard", "中文(简体) - 美式键盘"),
 				       0, settings_in_rect(cursor_x, cursor_y, x, y + ROW_H * 2, wd, ROW_H));
 		group_lines(x, y, wd, 3, ROW_H);
 	}
 	y += ROW_H * 3 + GAP;
 
-	draw_settings_section_label(x + 4, y + 6, zh ? "相关设置" : "Related settings");
+	draw_settings_section_label(x + 4, y + 6, gui_l("Related settings", "相关设置"));
 	y += ROW_HDR;
 	int lh = gui_scale_px(56);
 
 	draw_settings_card(x, y, wd, lh * 3);
-	draw_settings_link_row(x, y, wd, lh, zh ? "管理语言设置" : "Administrative language settings",
+	draw_settings_link_row(x, y, wd, lh, gui_l("Administrative language settings", "管理语言设置"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, y, wd, lh));
 	draw_settings_link_row(x, y + lh, wd, lh,
-			       zh ? "日期、时间和区域格式设置" : "Date, time & regional format settings",
+			       gui_l("Date, time & regional format settings", "日期、时间和区域格式设置"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, y + lh, wd, lh));
 	draw_settings_link_row(x, y + lh * 2, wd, lh,
-			       zh ? "其他日期、时间和区域设置" : "Additional date, time & regional settings",
+			       gui_l("Additional date, time & regional settings", "其他日期、时间和区域设置"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, y + lh * 2, wd, lh));
 	group_lines(x, y, wd, 3, lh);
 }
@@ -244,16 +243,16 @@ void paint_set_date_time(const struct window *w)
 
 	(void)w;
 	dt_layout(b, &g);
-	draw_settings_section_label(x + 4, g.live_lbl + 6, zh ? "当前日期和时间" : "Current date and time");
+	draw_settings_section_label(x + 4, g.live_lbl + 6, gui_l("Current date and time", "当前日期和时间"));
 	draw_dt_clock_card(x, g.live_y, wd, gui_scale_px(86), b);
 
-	draw_settings_section_label(x + 4, g.auto_lbl + 6, zh ? "自动设置时间" : "Set time automatically");
+	draw_settings_section_label(x + 4, g.auto_lbl + 6, gui_l("Set time automatically", "自动设置时间"));
 	draw_settings_card(x, g.auto_y, wd, ROW_H);
-	draw_settings_toggle_row(x, g.auto_y, wd, ROW_H, zh ? "自动设置时间" : "Set time automatically",
-				 zh ? "联网时通过 Internet 时间服务器校准时钟" : "Keep the clock accurate using Internet time servers",
+	draw_settings_toggle_row(x, g.auto_y, wd, ROW_H, gui_l("Set time automatically", "自动设置时间"),
+				 gui_l("Keep the clock accurate using Internet time servers", "联网时通过 Internet 时间服务器校准时钟"),
 				 s->auto_time, settings_in_rect(cursor_x, cursor_y, x, g.auto_y, wd, ROW_H));
 
-	draw_settings_section_label(x + 4, g.manual_lbl + 6, zh ? "手动设置日期和时间" : "Set date and time manually");
+	draw_settings_section_label(x + 4, g.manual_lbl + 6, gui_l("Set date and time manually", "手动设置日期和时间"));
 	draw_settings_card(x, g.manual_y, wd, ROW_H);
 	{
 		struct io_rtc t;
@@ -267,26 +266,26 @@ void paint_set_date_time(const struct window *w)
 			snprintf(v + strlen(v), sizeof(v) - strlen(v), " %s", tm);
 		}
 		gfx_text_size_transparent(x + gui_scale_px(16), g.manual_y + gui_scale_px(10),
-					  zh ? "手动设置日期和时间" : "Set date and time manually",
+					  gui_l("Set date and time manually", "手动设置日期和时间"),
 					  gui_theme_text(), FONT_PX_BODY);
 		gfx_text_size_transparent(x + gui_scale_px(16), g.manual_y + gui_scale_px(30),
 					  v, gui_theme_muted(), FONT_PX_CAPTION);
 		draw_settings_button(x + wd - gui_scale_px(16 + 76), g.manual_y + (ROW_H - bh) / 2,
-				     gui_scale_px(76), bh, zh ? "更改" : "Change", 0,
+				     gui_scale_px(76), bh, gui_l("Change", "更改"), 0,
 				     settings_in_rect(cursor_x, cursor_y,
 						      x + wd - gui_scale_px(92),
 						      g.manual_y + (ROW_H - bh) / 2,
 						      gui_scale_px(76), bh));
 	}
 
-	draw_settings_section_label(x + 4, g.sync_lbl + 6, zh ? "同步时钟" : "Synchronize your clock");
+	draw_settings_section_label(x + 4, g.sync_lbl + 6, gui_l("Synchronize your clock", "同步时钟"));
 	{
 		int sh = gui_scale_px(146);
 
 		draw_settings_card(x, g.sync_y, wd, sh);
 		format_sync_time(s, buf, sizeof(buf), zh);
 		gfx_text_size_transparent(x + gui_scale_px(16), g.sync_y + gui_scale_px(14),
-					  zh ? "上次成功同步时间" : "Last successful time synchronization",
+					  gui_l("Last successful time synchronization", "上次成功同步时间"),
 					  gui_theme_muted(), FONT_PX_CAPTION);
 		{
 			int vw = gfx_text_width_size(buf, FONT_PX_CAPTION);
@@ -296,7 +295,7 @@ void paint_set_date_time(const struct window *w)
 						  gui_theme_text(), FONT_PX_CAPTION);
 		}
 		gfx_text_size_transparent(x + gui_scale_px(16), g.sync_y + gui_scale_px(42),
-					  zh ? "时间服务器" : "Time server",
+					  gui_l("Time server", "时间服务器"),
 					  gui_theme_muted(), FONT_PX_CAPTION);
 		{
 			const char *srv = "time.windows.com";
@@ -310,55 +309,55 @@ void paint_set_date_time(const struct window *w)
 		int by = g.sync_y + sh - bh - gui_scale_px(14);
 
 		draw_settings_button(x + gui_scale_px(16), by, bw, bh,
-				     zh ? "更改设置..." : "Change settings...", 0,
+				     gui_l("Change settings...", "更改设置..."), 0,
 				     settings_in_rect(cursor_x, cursor_y, x + gui_scale_px(16), by, bw, bh));
 		int sw = gui_scale_px(92);
 		draw_settings_button(x + wd - sw - gui_scale_px(16), by, sw, bh,
-				     zh ? "立即同步" : "Sync now", 1,
+				     gui_l("Sync now", "立即同步"), 1,
 				     settings_in_rect(cursor_x, cursor_y,
 						      x + wd - sw - gui_scale_px(16), by, sw, bh));
 	}
 
-	draw_settings_section_label(x + 4, g.tz_lbl + 6, zh ? "时区" : "Time zone");
+	draw_settings_section_label(x + 4, g.tz_lbl + 6, gui_l("Time zone", "时区"));
 	draw_settings_card(x, g.tz_y, wd, ROW_H * 3);
 	{
 		char tz[128];
 
 		io_locale_tz_label(s->timezone_index, zh, tz, sizeof(tz));
-		draw_settings_link_row(x, g.tz_y, wd, ROW_H, zh ? "时区" : "Time zone",
-				       zh ? "选择所在的时区" : "Select your time zone", tz,
+		draw_settings_link_row(x, g.tz_y, wd, ROW_H, gui_l("Time zone", "时区"),
+				       gui_l("Select your time zone", "选择所在的时区"), tz,
 				       settings_in_rect(cursor_x, cursor_y, x, g.tz_y, wd, ROW_H));
 		draw_settings_toggle_row(x, g.tz_y + ROW_H, wd, ROW_H,
-					 zh ? "自动设置时区" : "Set time zone automatically",
-					 zh ? "根据网络位置选择时区" : "Determine the time zone from your location",
+					 gui_l("Set time zone automatically", "自动设置时区"),
+					 gui_l("Determine the time zone from your location", "根据网络位置选择时区"),
 					 s->auto_timezone,
 					 settings_in_rect(cursor_x, cursor_y, x, g.tz_y + ROW_H, wd, ROW_H));
 		draw_settings_toggle_row(x, g.tz_y + ROW_H * 2, wd, ROW_H,
-					 zh ? "自动调整为夏令时" : "Adjust for daylight saving time automatically",
-					 zh ? "在实行夏令时的地区自动切换" : "Automatically switch clocks where DST applies",
+					 gui_l("Adjust for daylight saving time automatically", "自动调整为夏令时"),
+					 gui_l("Automatically switch clocks where DST applies", "在实行夏令时的地区自动切换"),
 					 s->dst_auto,
 					 settings_in_rect(cursor_x, cursor_y, x, g.tz_y + ROW_H * 2, wd, ROW_H));
 		group_lines(x, g.tz_y, wd, 3, ROW_H);
 	}
 
 	draw_settings_section_label(x + 4, g.extra_lbl + 6,
-				    zh ? "在任务栏中显示其他日历" : "Show additional calendars in the taskbar");
+				    gui_l("Show additional calendars in the taskbar", "在任务栏中显示其他日历"));
 	draw_settings_card(x, g.extra_y, wd, ROW_H);
 	draw_settings_link_row(x, g.extra_y, wd, ROW_H,
-			       zh ? "在任务栏中显示其他日历" : "Show additional calendars in the taskbar",
-			       zh ? "可选择显示农历或 UTC 时间" : "Display the Chinese lunar calendar or UTC",
+			       gui_l("Show additional calendars in the taskbar", "在任务栏中显示其他日历"),
+			       gui_l("Display the Chinese lunar calendar or UTC", "可选择显示农历或 UTC 时间"),
 			       extra_cal_label(s->extra_calendar, zh),
 			       settings_in_rect(cursor_x, cursor_y, x, g.extra_y, wd, ROW_H));
 
-	draw_settings_section_label(x + 4, g.rel_lbl + 6, zh ? "相关设置" : "Related settings");
+	draw_settings_section_label(x + 4, g.rel_lbl + 6, gui_l("Related settings", "相关设置"));
 	int lh = gui_scale_px(56);
 
 	draw_settings_card(x, g.rel_y, wd, lh * 2);
 	draw_settings_link_row(x, g.rel_y, wd, lh,
-			       zh ? "其他日期、时间和区域设置" : "Additional date, time & regional settings",
+			       gui_l("Additional date, time & regional settings", "其他日期、时间和区域设置"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, g.rel_y, wd, lh));
 	draw_settings_link_row(x, g.rel_y + lh, wd, lh,
-			       zh ? "日期和时间属性" : "Date and Time properties",
+			       gui_l("Date and Time properties", "日期和时间属性"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, g.rel_y + lh, wd, lh));
 	group_lines(x, g.rel_y, wd, 2, lh);
 }
@@ -483,22 +482,22 @@ void paint_set_region(const struct window *w)
 	rg_layout(b, &g);
 	io_locale_local_rtc(&t);
 
-	draw_settings_section_label(x + 4, g.r_lbl + 6, zh ? "国家或地区" : "Country or region");
+	draw_settings_section_label(x + 4, g.r_lbl + 6, gui_l("Country or region", "国家或地区"));
 	draw_settings_card(x, g.r_y, wd, ROW_H);
 	io_locale_region_label(s->region_index, zh, val, sizeof(val));
-	draw_settings_link_row(x, g.r_y, wd, ROW_H, zh ? "国家或地区" : "Country or region",
-			       zh ? "选择后将匹配对应的时区和格式" : "Choosing a country matches its time zone and format",
+	draw_settings_link_row(x, g.r_y, wd, ROW_H, gui_l("Country or region", "国家或地区"),
+			       gui_l("Choosing a country matches its time zone and format", "选择后将匹配对应的时区和格式"),
 			       val, settings_in_rect(cursor_x, cursor_y, x, g.r_y, wd, ROW_H));
 
-	draw_settings_section_label(x + 4, g.f_lbl + 6, zh ? "区域格式" : "Regional format");
+	draw_settings_section_label(x + 4, g.f_lbl + 6, gui_l("Regional format", "区域格式"));
 	draw_settings_card(x, g.f_y, wd, ROW_H);
-	snprintf(val, sizeof(val), "%s: %s", zh ? "推荐" : "Recommended",
+	snprintf(val, sizeof(val), "%s: %s", gui_l("Recommended", "推荐"),
 		 settings_region_format_name(s, zh));
-	draw_settings_link_row(x, g.f_y, wd, ROW_H, zh ? "区域格式" : "Regional format",
-			       zh ? "系统用于显示日期、时间和数字的格式" : "Format used for dates, times and numbers",
+	draw_settings_link_row(x, g.f_y, wd, ROW_H, gui_l("Regional format", "区域格式"),
+			       gui_l("Format used for dates, times and numbers", "系统用于显示日期、时间和数字的格式"),
 			       val, settings_in_rect(cursor_x, cursor_y, x, g.f_y, wd, ROW_H));
 
-	draw_settings_section_label(x + 4, g.d_lbl + 6, zh ? "区域格式数据" : "Regional format data");
+	draw_settings_section_label(x + 4, g.d_lbl + 6, gui_l("Regional format data", "区域格式数据"));
 	draw_settings_card(x, g.d_y, wd, gui_scale_px(232));
 	{
 		struct io_rtc now;
@@ -510,16 +509,16 @@ void paint_set_region(const struct window *w)
 		io_locale_format_short_time(&now, st, sizeof(st));
 		io_locale_format_long_time(&now, lt, sizeof(lt));
 		const char *labels[6] = {
-			zh ? "日历" : "Calendar",
-			zh ? "一周的第一天" : "First day of week",
-			zh ? "短日期" : "Short date",
-			zh ? "长日期" : "Long date",
-			zh ? "短时间" : "Short time",
-			zh ? "长时间" : "Long time"
+			gui_l("Calendar", "日历"),
+			gui_l("First day of week", "一周的第一天"),
+			gui_l("Short date", "短日期"),
+			gui_l("Long date", "长日期"),
+			gui_l("Short time", "短时间"),
+			gui_l("Long time", "长时间")
 		};
 		const char *vals[6] = {
-			zh ? "公历" : "Gregorian calendar",
-			s->first_day == 0 ? (zh ? "星期日" : "Sunday") : (zh ? "星期一" : "Monday"),
+			gui_l("Gregorian calendar", "公历"),
+			s->first_day == 0 ? (gui_l("Sunday", "星期日")) : (gui_l("Monday", "星期一")),
 			sd, ld, st, lt
 		};
 
@@ -535,20 +534,20 @@ void paint_set_region(const struct window *w)
 		int bx = x + wd - bw - gui_scale_px(16);
 		int by = g.d_y + gui_scale_px(232) - bh - gui_scale_px(12);
 
-		draw_settings_button(bx, by, bw, bh, zh ? "更改数据格式" : "Change formats", 0,
+		draw_settings_button(bx, by, bw, bh, gui_l("Change formats", "更改数据格式"), 0,
 				     settings_in_rect(cursor_x, cursor_y, bx, by, bw, bh));
 	}
 
-	draw_settings_section_label(x + 4, g.rel_lbl + 6, zh ? "相关设置" : "Related settings");
+	draw_settings_section_label(x + 4, g.rel_lbl + 6, gui_l("Related settings", "相关设置"));
 	draw_settings_card(x, g.rel_y, wd, lh * 3);
 	draw_settings_link_row(x, g.rel_y, wd, lh,
-			       zh ? "其他日期、时间和区域设置" : "Additional date, time & regional settings",
+			       gui_l("Additional date, time & regional settings", "其他日期、时间和区域设置"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, g.rel_y, wd, lh));
 	draw_settings_link_row(x, g.rel_y + lh, wd, lh,
-			       zh ? "管理语言设置" : "Administrative language settings",
+			       gui_l("Administrative language settings", "管理语言设置"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, g.rel_y + lh, wd, lh));
 	draw_settings_link_row(x, g.rel_y + lh * 2, wd, lh,
-			       zh ? "区域属性（格式/管理）" : "Region properties (Formats/Administrative)",
+			       gui_l("Region properties (Formats/Administrative)", "区域属性（格式/管理）"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, g.rel_y + lh * 2, wd, lh));
 	group_lines(x, g.rel_y, wd, 3, lh);
 	(void)buf;
@@ -616,33 +615,33 @@ void paint_set_date_custom(const struct window *w)
 	draw_settings_card(x, tab_y, wd, gui_scale_px(36));
 	draw_settings_button(x + gui_scale_px(6), tab_y + gui_scale_px(4),
 			     gui_scale_px(96), gui_scale_px(28),
-			     zh ? "格式(F)" : "Formats", gui_set.sub_tab == 0, 0);
+			     gui_l("Formats", "格式(F)"), gui_set.sub_tab == 0, 0);
 	draw_settings_button(x + gui_scale_px(108), tab_y + gui_scale_px(4),
 			     gui_scale_px(96), gui_scale_px(28),
-			     zh ? "管理" : "Administrative", gui_set.sub_tab == 1, 0);
+			     gui_l("Administrative", "管理"), gui_set.sub_tab == 1, 0);
 	if (gui_set.sub_tab == 1) {
 		int lh = gui_scale_px(56);
 		int yy = tab_y + gui_scale_px(50);
 
-		draw_settings_section_label(x + 4, yy, zh ? "区域管理" : "Regional administration");
+		draw_settings_section_label(x + 4, yy, gui_l("Regional administration", "区域管理"));
 		yy += ROW_HDR;
 		draw_settings_card(x, yy, wd, lh * 3);
 		draw_settings_link_row(x, yy, wd, lh,
-				       zh ? "更改国家或地区" : "Change country or region",
-				       zh ? "返回到区域页面选择国家" : "Return to Region to choose a country",
+				       gui_l("Change country or region", "更改国家或地区"),
+				       gui_l("Return to Region to choose a country", "返回到区域页面选择国家"),
 				       0, settings_in_rect(cursor_x, cursor_y, x, yy, wd, lh));
 		draw_settings_link_row(x, yy + lh, wd, lh,
-				       zh ? "复制设置..." : "Copy settings...",
-				       zh ? "将当前格式复制给欢迎屏幕和系统帐户" : "Copy formats to welcome screen and system accounts",
+				       gui_l("Copy settings...", "复制设置..."),
+				       gui_l("Copy formats to welcome screen and system accounts", "将当前格式复制给欢迎屏幕和系统帐户"),
 				       0, settings_in_rect(cursor_x, cursor_y, x, yy + lh, wd, lh));
 		draw_settings_link_row(x, yy + lh * 2, wd, lh,
-				       zh ? "更改语言首选项" : "Change language preferences",
+				       gui_l("Change language preferences", "更改语言首选项"),
 				       0, 0, settings_in_rect(cursor_x, cursor_y, x, yy + lh * 2, wd, lh));
 		group_lines(x, yy, wd, 3, lh);
 		return;
 	}
 	y = tab_y + gui_scale_px(48);
-	draw_settings_section_label(x + 4, y + 4, zh ? "格式(F)" : "Format");
+	draw_settings_section_label(x + 4, y + 4, gui_l("Format", "格式(F)"));
 	y += ROW_HDR;
 	draw_settings_card(x, y, wd, gui_scale_px(54) * 5);
 	{
@@ -653,16 +652,16 @@ void paint_set_date_custom(const struct window *w)
 		for (int i = 0; i < 5; i++) {
 			int ry = y + i * gui_scale_px(54);
 			const char *labels[5] = {
-				zh ? "短日期" : "Short date", zh ? "长日期" : "Long date",
-				zh ? "短时间" : "Short time", zh ? "长时间" : "Long time",
-				zh ? "一周的第一天" : "First day of week"
+				gui_l("Short date", "短日期"), gui_l("Long date", "长日期"),
+				gui_l("Short time", "短时间"), gui_l("Long time", "长时间"),
+				gui_l("First day of week", "一周的第一天")
 			};
 			if (i == 0) io_locale_format_short_date(&t, v, sizeof(v));
 			else if (i == 1) io_locale_format_long_date(&t, v, sizeof(v));
 			else if (i == 2) io_locale_format_short_time(&t, v, sizeof(v));
 			else if (i == 3) io_locale_format_long_time(&t, v, sizeof(v));
 			else snprintf(v, sizeof(v), "%s", s->first_day == 0 ?
-				      (zh ? "星期日" : "Sunday") : (zh ? "星期一" : "Monday"));
+				      (gui_l("Sunday", "星期日")) : (gui_l("Monday", "星期一")));
 			draw_settings_link_row(x, ry, wd, gui_scale_px(54),
 					       labels[i], 0, v,
 					       settings_in_rect(cursor_x, cursor_y, x, ry, wd, gui_scale_px(54)));
@@ -682,7 +681,7 @@ void paint_set_date_custom(const struct window *w)
 		io_locale_format_long_time(&t, d, sizeof(d));
 		draw_settings_card(x, ey, wd, gui_scale_px(150));
 		gfx_text_bold_size_transparent(x + gui_scale_px(16), ey + gui_scale_px(12),
-					       zh ? "示例" : "Examples", gui_theme_text(),
+					       gui_l("Examples", "示例"), gui_theme_text(),
 					       FONT_PX_BODY);
 		gfx_text_size_transparent(x + gui_scale_px(16), ey + gui_scale_px(42),
 					  a, gui_theme_text(), FONT_PX_CAPTION);
@@ -696,10 +695,10 @@ void paint_set_date_custom(const struct window *w)
 	}
 	int bh = gui_scale_px(32);
 	draw_settings_button(x, y, gui_scale_px(150), bh,
-			     zh ? "重置为推荐格式" : "Reset to recommended", 0,
+			     gui_l("Reset to recommended", "重置为推荐格式"), 0,
 			     settings_in_rect(cursor_x, cursor_y, x, y, gui_scale_px(150), bh));
 	draw_settings_button(x + wd - gui_scale_px(84), y, gui_scale_px(84), bh,
-			     zh ? "确定" : "OK", 1,
+			     gui_l("OK", "确定"), 1,
 			     settings_in_rect(cursor_x, cursor_y, x + wd - gui_scale_px(84), y, gui_scale_px(84), bh));
 	(void)val;
 }
@@ -730,8 +729,7 @@ int click_set_date_custom(int x, int wy)
 			if (row == 0)
 				settings_goto(PAGE_REGION);
 			else if (row == 1)
-				settings_notify(gui_language_zh() ? "格式设置已复制到系统帐户" :
-						"Formats copied to system accounts");
+				settings_notify(gui_l("Formats copied to system accounts", "格式设置已复制到系统帐户"));
 			else
 				settings_goto(PAGE_LANGUAGE);
 			return 1;
@@ -756,7 +754,7 @@ int click_set_date_custom(int x, int wy)
 
 		settings_region_apply_recommended(s, s->region_index);
 		gui_settings_commit();
-		settings_notify(gui_language_zh() ? "已恢复推荐格式" : "Recommended formats restored");
+		settings_notify(gui_l("Recommended formats restored", "已恢复推荐格式"));
 		return 1;
 	}
 	if (settings_in_rect(x, ly, cx + cw - gui_scale_px(84), ey, gui_scale_px(84), bh)) {
@@ -775,9 +773,9 @@ void paint_set_date_advanced(const struct window *w)
 	struct iron_settings *s = gui_cfg();
 	int tw = gui_scale_px(132);
 	const char *tabs[3] = {
-		zh ? "日期和时间" : "Date & Time",
-		zh ? "附加时钟" : "Additional Clocks",
-		zh ? "Internet 时间" : "Internet Time"
+		gui_l("Date & Time", "日期和时间"),
+		gui_l("Additional Clocks", "附加时钟"),
+		gui_l("Internet Time", "Internet 时间")
 	};
 	int y;
 
@@ -798,20 +796,20 @@ void paint_set_date_advanced(const struct window *w)
 		char tz[128];
 
 		io_locale_tz_label(s->timezone_index, zh, tz, sizeof(tz));
-		draw_settings_link_row(x, y, wd, lh, zh ? "时区" : "Time zone", 0, tz,
+		draw_settings_link_row(x, y, wd, lh, gui_l("Time zone", "时区"), 0, tz,
 				       settings_in_rect(cursor_x, cursor_y, x, y, wd, lh));
-		draw_settings_link_row(x, y + lh, wd, lh, zh ? "日历" : "Calendar",
-				       zh ? "公历" : "Gregorian calendar", 0,
+		draw_settings_link_row(x, y + lh, wd, lh, gui_l("Calendar", "日历"),
+				       gui_l("Gregorian calendar", "公历"), 0,
 				       settings_in_rect(cursor_x, cursor_y, x, y + lh, wd, lh));
 		group_lines(x, y, wd, 2, lh);
 		y += lh * 2 + GAP;
 		int bh = gui_scale_px(32);
 
 		draw_settings_button(x, y, gui_scale_px(170), bh,
-				     zh ? "更改日期和时间..." : "Change date and time...", 0,
+				     gui_l("Change date and time...", "更改日期和时间..."), 0,
 				     settings_in_rect(cursor_x, cursor_y, x, y, gui_scale_px(170), bh));
 		draw_settings_button(x + wd - gui_scale_px(106), y, gui_scale_px(106), bh,
-				     zh ? "立即同步" : "Sync now", 1,
+				     gui_l("Sync now", "立即同步"), 1,
 				     settings_in_rect(cursor_x, cursor_y, x + wd - gui_scale_px(106), y, gui_scale_px(106), bh));
 	} else if (gui_set.sub_tab == 1) {
 		int lh = gui_scale_px(56);
@@ -819,8 +817,8 @@ void paint_set_date_advanced(const struct window *w)
 
 		draw_settings_card(x, y, wd, lh);
 		draw_settings_link_row(x, y, wd, lh,
-				       zh ? "在任务栏中显示其他日历" : "Show additional calendar in taskbar",
-				       zh ? "在任务栏时钟旁显示第二个日历" : "Display a second calendar in the taskbar",
+				       gui_l("Show additional calendar in taskbar", "在任务栏中显示其他日历"),
+				       gui_l("Display a second calendar in the taskbar", "在任务栏时钟旁显示第二个日历"),
 				       extra_cal_label(s->extra_calendar, zh),
 				       settings_in_rect(cursor_x, cursor_y, x, y, wd, lh));
 		y += lh + GAP;
@@ -830,12 +828,12 @@ void paint_set_date_advanced(const struct window *w)
 
 		io_rtc_read(&utc);
 		io_locale_local_rtc(&loc);
-		snprintf(val, sizeof(val), "%s", zh ? "附加时钟预览" : "Additional clock preview");
+		snprintf(val, sizeof(val), "%s", gui_l("Additional clock preview", "附加时钟预览"));
 		gfx_text_bold_size_transparent(x + gui_scale_px(16), y + gui_scale_px(12),
 					       val, gui_theme_text(), FONT_PX_BODY);
 		io_locale_format_long_time(&loc, tm, sizeof(tm));
 		io_locale_format_short_date(&loc, dt, sizeof(dt));
-		snprintf(val, sizeof(val), "%s  %s  %s", zh ? "本地" : "Local", dt, tm);
+		snprintf(val, sizeof(val), "%s  %s  %s", gui_l("Local", "本地"), dt, tm);
 		gfx_text_size_transparent(x + gui_scale_px(16), y + gui_scale_px(48),
 					  val, gui_theme_text(), FONT_PX_CAPTION);
 		io_locale_format_utc(&utc, dt, sizeof(dt));
@@ -845,18 +843,17 @@ void paint_set_date_advanced(const struct window *w)
 	} else {
 		draw_settings_card(x, y, wd, gui_scale_px(220));
 		gfx_text_size_transparent(x + gui_scale_px(18), y + gui_scale_px(16),
-					  zh ? "此计算机设置为自动与 Internet 时间服务器同步。" :
-					  "This computer is set to synchronize automatically with an Internet time server.",
+					  gui_l("This computer is set to synchronize automatically with an Internet time server.", "此计算机设置为自动与 Internet 时间服务器同步。"),
 					  gui_theme_text(), FONT_PX_CAPTION);
 		gfx_text_size_transparent(x + gui_scale_px(18), y + gui_scale_px(50),
-					  zh ? "服务器" : "Server", gui_theme_muted(), FONT_PX_CAPTION);
+					  gui_l("Server", "服务器"), gui_theme_muted(), FONT_PX_CAPTION);
 		gfx_text_size_transparent(x + gui_scale_px(150), y + gui_scale_px(50),
 					  "time.windows.com", gui_theme_text(), FONT_PX_CAPTION);
 		char last[96];
 
 		format_sync_time(s, last, sizeof(last), zh);
 		gfx_text_size_transparent(x + gui_scale_px(18), y + gui_scale_px(80),
-					  zh ? "上次成功同步时间" : "Last successful sync",
+					  gui_l("Last successful sync", "上次成功同步时间"),
 					  gui_theme_muted(), FONT_PX_CAPTION);
 		gfx_text_size_transparent(x + gui_scale_px(150), y + gui_scale_px(80),
 					  last, gui_theme_text(), FONT_PX_CAPTION);
@@ -864,14 +861,14 @@ void paint_set_date_advanced(const struct window *w)
 
 		draw_settings_button(x + gui_scale_px(18), y + gui_scale_px(172),
 				     gui_scale_px(128), bh,
-				     zh ? "更改设置(C)..." : "Change settings...", 0,
+				     gui_l("Change settings...", "更改设置(C)..."), 0,
 				     settings_in_rect(cursor_x, cursor_y,
 						      x + gui_scale_px(18),
 						      y + gui_scale_px(172),
 						      gui_scale_px(128), bh));
 		draw_settings_button(x + wd - gui_scale_px(112), y + gui_scale_px(172),
 				     gui_scale_px(96), bh,
-				     zh ? "立即同步" : "Sync now", 1,
+				     gui_l("Sync now", "立即同步"), 1,
 				     settings_in_rect(cursor_x, cursor_y,
 						      x + wd - gui_scale_px(112),
 						      y + gui_scale_px(172),

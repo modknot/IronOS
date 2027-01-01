@@ -13,7 +13,7 @@
 #include <ironos/io/types.h>
 
 #define CFG_MAGIC	"IRONCFG2"
-#define CFG_VERSION	2u
+#define CFG_VERSION	3u
 #define CFG_SLOT_SIZE	2048u
 #define CFG_DATA_OFF	32u
 #define CFG_CRC_OFF	(CFG_DATA_OFF + sizeof(struct iron_settings))

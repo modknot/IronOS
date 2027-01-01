@@ -80,8 +80,8 @@ void paint_clock(const struct window *w)
 		char line[64];
 
 		snprintf(line, sizeof(line), "%s  %s", sec,
-			 t.hour < 12 ? (zh ? "上午" : "AM") :
-			 (zh ? "下午" : "PM"));
+			 t.hour < 12 ? (gui_l("AM", "上午")) :
+			 (gui_l("PM", "下午")));
 		int tw = gfx_text_width_size(line, FONT_PX_BODY);
 
 		gfx_text_size(cx - tw / 2, y, line, COL_MUTED, COL_BODY,

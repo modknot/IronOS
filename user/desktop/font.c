@@ -25,6 +25,8 @@ extern const unsigned char font_noto_sans_mono_start[];
 extern const unsigned char font_noto_sans_mono_end[];
 extern const unsigned char font_noto_sans_sc_start[];
 extern const unsigned char font_noto_sans_sc_end[];
+extern const unsigned char font_noto_sans_kr_start[];
+extern const unsigned char font_noto_sans_kr_end[];
 
 static const int slot_sizes[FONT_SLOT_COUNT] = {
 	FONT_PX_CAPTION, FONT_PX_BODY, FONT_PX_TITLE,
@@ -40,6 +42,7 @@ struct glyph_cache {
 
 static struct ttf_face *faces[FONT_ROLE_COUNT];
 static struct ttf_face *cjk_face;
+static struct ttf_face *hangul_face;
 static struct glyph_cache cache[FONT_ROLE_COUNT][FONT_SLOT_COUNT]
 				[FONT_ASCII_COUNT];
 static struct glyph_cache cjk_cache[FONT_ROLE_COUNT][FONT_SLOT_COUNT]
@@ -176,6 +179,9 @@ int font_init(void)
 	cjk_face = font_ttf_open(font_noto_sans_sc_start,
 				 (u32)(font_noto_sans_sc_end -
 				       font_noto_sans_sc_start));
+	hangul_face = font_ttf_open(font_noto_sans_kr_start,
+				    (u32)(font_noto_sans_kr_end -
+					  font_noto_sans_kr_start));
 	font_initialized = 1;
 	cache_clear();
 	if (faces[FONT_ROLE_UI]) {
@@ -188,6 +194,8 @@ int font_init(void)
 		io_print("font: Noto Sans SC CJK active\n");
 	else
 		io_print("font: CJK face unavailable\n");
+	if (hangul_face && font_ttf_glyph_index(hangul_face, 0xd55c))
+		io_print("font: Noto Sans KR Hangul active\n");
 	return faces[FONT_ROLE_UI] ? 0 : -1;
 }
 
@@ -317,7 +325,7 @@ static struct glyph_cache *glyph_for_cp(int role, int slot, unsigned int cp)
 
 	if (cp >= FONT_ASCII_FIRST && cp <= FONT_ASCII_LAST)
 		return glyph_for_ascii(role, slot, (int)cp);
-	if (cp < 0x80 || !cjk_face)
+	if (cp < 0x80 || (!cjk_face && !hangul_face))
 		return 0;
 	if (role < 0 || role >= FONT_ROLE_COUNT)
 		role = FONT_ROLE_UI;
@@ -332,8 +340,11 @@ static struct glyph_cache *glyph_for_cp(int role, int slot, unsigned int cp)
 		io_mem_free(slot_cache->glyph.bitmap);
 	memset(slot_cache, 0, sizeof(*slot_cache));
 	px = font_px(slot_sizes[slot]);
-	if (!font_ttf_glyph_index(f, cp))
-		return 0;
+	if (!f || !font_ttf_glyph_index(f, cp)) {
+		f = hangul_face;
+		if (!f || !font_ttf_glyph_index(f, cp))
+			return 0;
+	}
 	if (font_ttf_glyph(f, cp, px, &slot_cache->glyph) < 0) {
 		memset(slot_cache, 0, sizeof(*slot_cache));
 		return 0;

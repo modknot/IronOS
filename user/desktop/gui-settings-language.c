@@ -34,21 +34,7 @@ static const char *display_lang_name(const struct iron_settings *s, int zh)
 
 static const char *pref_lang_native(int id)
 {
-	/* Native names come from the same language table through id. */
-	switch (id) {
-	case 0: return "简体中文";
-	case 1: return "繁體中文";
-	case 2: return "English (United States)";
-	case 3: return "English (United Kingdom)";
-	case 4: return "日本語";
-	case 5: return "한국어";
-	case 6: return "Deutsch";
-	case 7: return "Français";
-	case 8: return "Español";
-	case 9: return "Русский";
-	case 10: return "Português (Brasil)";
-	default: return "Italiano";
-	}
+	return settings_lang_native(id);
 }
 
 struct lg_geo {
@@ -113,18 +99,18 @@ void paint_set_language(const struct window *w)
 	draw_settings_card(x, g.ov_y, wd, ov_h);
 	{
 		const char *labels[5] = {
-			zh ? "Windows 显示语言" : "Windows display language",
-			zh ? "应用和网站" : "Apps & websites",
-			zh ? "区域格式" : "Regional format",
-			zh ? "键盘" : "Keyboard",
-			zh ? "语音" : "Speech"
+			gui_l("Windows display language", "Windows 显示语言"),
+			gui_l("Apps & websites", "应用和网站"),
+			gui_l("Regional format", "区域格式"),
+			gui_l("Keyboard", "键盘"),
+			gui_l("Speech", "语音")
 		};
 		const char *vals[5] = {
 			display_lang_name(s, zh),
 			display_lang_name(s, zh),
 			settings_region_format_name(s, zh),
-			zh ? "中文(简体) - 美式键盘" : "Chinese (Simplified) - US keyboard",
-			zh ? "未安装语音识别" : "Speech recognition not installed"
+			gui_l("Chinese (Simplified) - US keyboard", "中文(简体) - 美式键盘"),
+			gui_l("Speech recognition not installed", "未安装语音识别")
 		};
 		int clickable[5] = { 1, 1, 1, 1, 0 };
 
@@ -140,7 +126,7 @@ void paint_set_language(const struct window *w)
 	}
 
 	draw_settings_section_label(x + gui_scale_px(4), g.pref_lbl,
-				    zh ? "首选语言" : "Preferred languages");
+				    gui_l("Preferred languages", "首选语言"));
 	draw_settings_card(x, g.list_y, wd, g.rows * LG_ROW + gui_scale_px(54));
 	for (int i = 0; i < g.rows && i < s->preferred_lang_count; i++) {
 		int id = s->preferred_langs[i];
@@ -156,10 +142,10 @@ void paint_set_language(const struct window *w)
 		const char *sub = settings_lang_name(id, zh);
 		if (id == s->language_index)
 			snprintf(val, sizeof(val), "%s · %s", sub,
-				 zh ? "Windows 显示语言" : "Windows display language");
+				 gui_l("Windows display language", "Windows 显示语言"));
 		else if (!settings_lang_installed(id))
 			snprintf(val, sizeof(val), "%s · %s", sub,
-				 zh ? "语言包未安装" : "Language pack not installed");
+				 gui_l("Language pack not installed", "语言包未安装"));
 		else
 			snprintf(val, sizeof(val), "%s", sub);
 		gfx_text_size_transparent(x + gui_scale_px(16), ry + gui_scale_px(32),
@@ -169,14 +155,14 @@ void paint_set_language(const struct window *w)
 			int bh = gui_scale_px(26);
 
 			draw_settings_button(bx, by, gui_scale_px(48), bh,
-					     zh ? "移除" : "Remove", 0,
+					     gui_l("Remove", "移除"), 0,
 					     settings_in_rect(cursor_x, cursor_y, bx, by,
 							      gui_scale_px(48), bh));
 		}
 	}
 	if (s->preferred_lang_count < 1) {
 		gfx_text_size_transparent(x + gui_scale_px(16), g.list_y + gui_scale_px(16),
-					  zh ? "未添加语言" : "No languages added",
+					  gui_l("No languages added", "未添加语言"),
 					  gui_theme_muted(), FONT_PX_CAPTION);
 	}
 	lg_group_lines(x, g.list_y, wd, g.rows, LG_ROW);
@@ -194,24 +180,24 @@ void paint_set_language(const struct window *w)
 			 gui_scale_px(2), gui_scale_px(12), COL_ACCENT);
 		gfx_text_size_transparent(x + gui_scale_px(44),
 					  ay + (gui_scale_px(54) - font_line_height(FONT_PX_BODY)) / 2,
-					  zh ? "添加语言" : "Add a language",
+					  gui_l("Add a language", "添加语言"),
 					  COL_ACCENT, FONT_PX_BODY);
 	}
 
 	draw_settings_section_label(x + gui_scale_px(4), g.rel_lbl,
-				    zh ? "相关设置" : "Related settings");
+				    gui_l("Related settings", "相关设置"));
 	draw_settings_card(x, g.rel_y, wd, lh * 4);
 	draw_settings_link_row(x, g.rel_y, wd, lh,
-			       zh ? "管理语言设置" : "Administrative language settings",
+			       gui_l("Administrative language settings", "管理语言设置"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, g.rel_y, wd, lh));
 	draw_settings_link_row(x, g.rel_y + lh, wd, lh,
-			       zh ? "日期、时间和区域格式设置" : "Date, time & regional format settings",
+			       gui_l("Date, time & regional format settings", "日期、时间和区域格式设置"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, g.rel_y + lh, wd, lh));
 	draw_settings_link_row(x, g.rel_y + lh * 2, wd, lh,
-			       zh ? "拼写、键入和键盘设置" : "Spelling, typing & keyboard settings",
+			       gui_l("Spelling, typing & keyboard settings", "拼写、键入和键盘设置"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, g.rel_y + lh * 2, wd, lh));
 	draw_settings_link_row(x, g.rel_y + lh * 3, wd, lh,
-			       zh ? "同步你的设置" : "Sync your settings",
+			       gui_l("Sync your settings", "同步你的设置"),
 			       0, 0, settings_in_rect(cursor_x, cursor_y, x, g.rel_y + lh * 3, wd, lh));
 	lg_group_lines(x, g.rel_y, wd, 4, lh);
 }
@@ -237,8 +223,7 @@ int click_set_language(int x, int y)
 		else if (row == 3)
 			settings_goto(PAGE_LANG_KEYBOARD);
 		else
-			settings_notify(gui_language_zh() ? "未安装语音识别组件" :
-					"Speech recognition is not installed");
+			settings_notify(gui_l("Speech recognition is not installed", "未安装语音识别组件"));
 		return 1;
 	}
 	for (int i = 0; i < s->preferred_lang_count; i++) {
@@ -256,18 +241,15 @@ int click_set_language(int x, int y)
 				s->preferred_langs[j] = s->preferred_langs[j + 1];
 			s->preferred_lang_count--;
 			gui_settings_commit();
-			settings_notify(gui_language_zh() ? "已移除语言" : "Language removed");
+			settings_notify(gui_l("Language removed", "已移除语言"));
 			return 1;
 		}
 		s->language_index = (u8)id;
 		gui_settings_commit();
 		if (!settings_lang_installed(id))
-			settings_notify(gui_language_zh() ?
-					"该语言的界面翻译包尚未安装，文本将回退为英语" :
-					"Language pack not installed; text falls back to English");
+			settings_notify(gui_l("Language pack not installed; text falls back to English", "该语言的界面翻译包尚未安装，文本将回退为英语"));
 		else
-			settings_notify(gui_language_zh() ? "显示语言已更改" :
-					"Display language changed");
+			settings_notify(gui_l("Display language changed", "显示语言已更改"));
 		return 1;
 	}
 	if (ly >= g.add_y && ly < g.add_y + gui_scale_px(54)) {
@@ -319,83 +301,82 @@ void paint_set_lang_manage(const struct window *w)
 
 	(void)w;
 	if (gui_set.page == PAGE_LANG_MANAGE) {
-		draw_settings_section_label(x + 4, y, zh ? "Windows 显示语言" : "Windows display language");
+		draw_settings_section_label(x + 4, y, gui_l("Windows display language", "Windows 显示语言"));
 		y += gui_scale_px(28);
 		draw_settings_card(x, y, wd, rh);
-		draw_settings_link_row(x, y, wd, rh, zh ? "Windows 显示语言" : "Windows display language",
-				       zh ? "选择系统界面显示使用的语言" : "Choose the language used by the system UI",
+		draw_settings_link_row(x, y, wd, rh, gui_l("Windows display language", "Windows 显示语言"),
+				       gui_l("Choose the language used by the system UI", "选择系统界面显示使用的语言"),
 				       display_lang_name(s, zh),
 				       settings_in_rect(cursor_x, cursor_y, x, y, wd, rh));
 		y += rh + gui_scale_px(14);
-		draw_settings_section_label(x + 4, y, zh ? "相关设置" : "Related settings");
+		draw_settings_section_label(x + 4, y, gui_l("Related settings", "相关设置"));
 		y += gui_scale_px(28);
 		int lh = gui_scale_px(58);
 
 		draw_settings_card(x, y, wd, lh * 3);
 		draw_settings_link_row(x, y, wd, lh,
-				       zh ? "更改系统区域设置..." : "Change system locale...",
-				       zh ? "当前系统区域：中国 (zh-CN)" : "Current system locale: China (zh-CN)",
+				       gui_l("Change system locale...", "更改系统区域设置..."),
+				       gui_l("Current system locale: China (zh-CN)", "当前系统区域：中国 (zh-CN)"),
 				       0, settings_in_rect(cursor_x, cursor_y, x, y, wd, lh));
 		draw_settings_link_row(x, y + lh, wd, lh,
-				       zh ? "复制设置..." : "Copy settings...",
-				       zh ? "复制当前语言和格式到系统帐户" : "Copy language and formats to system accounts",
+				       gui_l("Copy settings...", "复制设置..."),
+				       gui_l("Copy language and formats to system accounts", "复制当前语言和格式到系统帐户"),
 				       0, settings_in_rect(cursor_x, cursor_y, x, y + lh, wd, lh));
 		draw_settings_link_row(x, y + lh * 2, wd, lh,
-				       zh ? "语言首选项" : "Language preferences",
-				       zh ? "返回首选语言页面" : "Back to preferred languages",
+				       gui_l("Language preferences", "语言首选项"),
+				       gui_l("Back to preferred languages", "返回首选语言页面"),
 				       0, settings_in_rect(cursor_x, cursor_y, x, y + lh * 2, wd, lh));
 		lg_group_lines(x, y, wd, 3, lh);
 	} else if (gui_set.page == PAGE_LANG_KEYBOARD) {
-		draw_settings_section_label(x + 4, y, zh ? "键盘与输入法" : "Keyboards & input");
+		draw_settings_section_label(x + 4, y, gui_l("Keyboards & input", "键盘与输入法"));
 		y += gui_scale_px(28);
 		snprintf(val, sizeof(val), "%s",
-			 zh ? "中文(简体，中国) · 美式键盘" : "Chinese (Simplified, China) · US keyboard");
+			 gui_l("Chinese (Simplified, China) · US keyboard", "中文(简体，中国) · 美式键盘"));
 		draw_settings_card(x, y, wd, gui_scale_px(54));
 		draw_settings_link_row(x, y, wd, gui_scale_px(54),
-				       zh ? "当前输入法" : "Current input method",
-				       val, zh ? "默认" : "Default", 0);
+				       gui_l("Current input method", "当前输入法"),
+				       val, gui_l("Default", "默认"), 0);
 		y += gui_scale_px(54) + gui_scale_px(14);
-		draw_settings_section_label(x + 4, y, zh ? "拼写和键入" : "Spelling & typing");
+		draw_settings_section_label(x + 4, y, gui_l("Spelling & typing", "拼写和键入"));
 		y += gui_scale_px(28);
 		admin_toggle_row(x, y, wd, rh,
-				 zh ? "显示文本建议" : "Show text suggestions",
-				 zh ? "键入时在候选栏显示建议" : "Show suggestions as you type",
+				 gui_l("Show text suggestions", "显示文本建议"),
+				 gui_l("Show suggestions as you type", "键入时在候选栏显示建议"),
 				 T_DEV_TYPING);
 		y += rh + gui_scale_px(8);
 		draw_settings_card(x, y, wd, rh);
 		draw_settings_link_row(x, y, wd, rh,
-				       zh ? "添加键盘" : "Add a keyboard",
-				       zh ? "添加其他输入语言" : "Add another input language",
+				       gui_l("Add a keyboard", "添加键盘"),
+				       gui_l("Add another input language", "添加其他输入语言"),
 				       0, settings_in_rect(cursor_x, cursor_y, x, y, wd, rh));
 		y += rh + gui_scale_px(8);
 		draw_settings_card(x, y, wd, rh);
 		draw_settings_link_row(x, y, wd, rh,
-				       zh ? "高级键盘设置" : "Advanced keyboard settings",
-				       zh ? "输入语言热键与替换默认输入法" : "Input language hotkeys and default method",
+				       gui_l("Advanced keyboard settings", "高级键盘设置"),
+				       gui_l("Input language hotkeys and default method", "输入语言热键与替换默认输入法"),
 				       0, settings_in_rect(cursor_x, cursor_y, x, y, wd, rh));
 	} else {
-		draw_settings_section_label(x + 4, y, zh ? "同步设置" : "Sync settings");
+		draw_settings_section_label(x + 4, y, gui_l("Sync settings", "同步设置"));
 		y += gui_scale_px(28);
 		admin_toggle_row(x, y, wd, rh,
-				 zh ? "同步你的设置" : "Sync your settings",
-				 zh ? "在登录的设备之间同步设置" : "Sync settings across signed-in devices",
+				 gui_l("Sync your settings", "同步你的设置"),
+				 gui_l("Sync settings across signed-in devices", "在登录的设备之间同步设置"),
 				 T_ACCT_SYNC);
 		y += rh + gui_scale_px(8);
 		admin_toggle_row(x, y, wd, rh,
-				 zh ? "剪贴板同步" : "Clipboard sync",
-				 zh ? "同步复制的文本和图片" : "Sync copied text and images",
+				 gui_l("Clipboard sync", "剪贴板同步"),
+				 gui_l("Sync copied text and images", "同步复制的文本和图片"),
 				 T_CLIP_SYNC);
 		y += rh + gui_scale_px(8);
 		admin_toggle_row(x, y, wd, rh,
-				 zh ? "共享体验" : "Shared experiences",
-				 zh ? "允许应用在设备间共享数据" : "Allow apps to share data across devices",
+				 gui_l("Shared experiences", "共享体验"),
+				 gui_l("Allow apps to share data across devices", "允许应用在设备间共享数据"),
 				 T_SHARED_SYNC);
 		y += rh + gui_scale_px(14);
 		draw_settings_card(x, y, wd, gui_scale_px(58));
 		draw_settings_link_row(x, y, wd, gui_scale_px(58),
-				       zh ? "同步状态" : "Sync status",
-				       zh ? "本地帐户使用本机设置；跨设备同步尚未接入云服务" :
-				       "Local accounts use on-device settings; cloud sync is not configured",
+				       gui_l("Sync status", "同步状态"),
+				       gui_l("Local accounts use on-device settings; cloud sync is not configured", "本地帐户使用本机设置；跨设备同步尚未接入云服务"),
 				       0, 0);
 	}
 }
@@ -424,8 +405,7 @@ int click_set_lang_manage(int x, int y)
 
 			if (row == 0) settings_goto(PAGE_REGION);
 			else if (row == 1)
-				settings_notify(zh ? "设置已复制到系统帐户" :
-						"Settings copied to system accounts");
+				settings_notify(gui_l("Settings copied to system accounts", "设置已复制到系统帐户"));
 			else settings_goto(PAGE_LANGUAGE);
 			return 1;
 		}
@@ -436,14 +416,12 @@ int click_set_lang_manage(int x, int y)
 			return 1;
 		y0 += rh + gui_scale_px(8);
 		if (settings_in_rect(x, ly, cx, y0, cw, rh)) {
-			settings_notify(zh ? "请在首选语言中添加语言包" :
-					"Add a language pack in Preferred languages");
+			settings_notify(gui_l("Add a language pack in Preferred languages", "请在首选语言中添加语言包"));
 			return 1;
 		}
 		y0 += rh + gui_scale_px(8);
 		if (settings_in_rect(x, ly, cx, y0, cw, rh)) {
-			settings_notify(zh ? "当前使用默认键盘布局：美式键盘" :
-					"Using default layout: US keyboard");
+			settings_notify(gui_l("Using default layout: US keyboard", "当前使用默认键盘布局：美式键盘"));
 			return 1;
 		}
 	} else {

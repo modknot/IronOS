@@ -191,7 +191,7 @@ static void format_taskbar_clock(char *tbuf, size_t tn, char *dbuf, size_t dn,
 		u32 up = (u32)io_uptime_seconds();
 
 		snprintf(tbuf, tn, "%02u:%02u", up / 3600, (up / 60) % 60);
-		snprintf(dbuf, dn, "%s", zh ? "运行时间" : "uptime");
+		snprintf(dbuf, dn, "%s", gui_l("uptime", "运行时间"));
 	}
 }
 

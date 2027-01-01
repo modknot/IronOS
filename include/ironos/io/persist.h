@@ -41,7 +41,7 @@ struct iron_settings {
 	u8 first_day;
 	u8 extra_calendar;
 	u8 preferred_lang_count;
-	u8 preferred_langs[12];
+	u8 preferred_langs[24];
 	u8 toggles[PERSIST_TOGGLE_COUNT];
 	u16 power_sleep_min;
 	u16 power_screen_min;

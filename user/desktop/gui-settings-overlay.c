@@ -8,6 +8,7 @@
 #include <ironos/io/types.h>
 #include <ironos/io/print.h>
 
+#include "gui-i18n.h"
 #include "gui-settings.h"
 
 #define OV_X_OFF	60
@@ -219,22 +220,22 @@ static const char *overlay_title(int kind)
 	int zh = gui_language_zh();
 
 	switch (kind) {
-	case OV_REGION: return zh ? "选择国家或地区" : "Choose a country or region";
-	case OV_TIMEZONE: return zh ? "选择时区" : "Choose a time zone";
-	case OV_EXTRA_CAL: return zh ? "任务栏其他日历" : "Additional taskbar calendar";
-	case OV_LANG_DISPLAY: return zh ? "Windows 显示语言" : "Windows display language";
-	case OV_LANG_ADD: return zh ? "添加语言" : "Add a language";
-	case OV_REGION_FORMAT: return zh ? "区域格式" : "Regional format";
-	case OV_SHORT_DATE: return zh ? "短日期格式" : "Short date format";
-	case OV_LONG_DATE: return zh ? "长日期格式" : "Long date format";
-	case OV_SHORT_TIME: return zh ? "短时间格式" : "Short time format";
-	case OV_LONG_TIME: return zh ? "长时间格式" : "Long time format";
-	case OV_FIRST_DAY: return zh ? "一周的第一天" : "First day of week";
-	case OV_SLEEP_SCREEN: return zh ? "屏幕关闭时间" : "Screen turn-off";
-	case OV_SLEEP: return zh ? "睡眠时间" : "Sleep after";
-	case OV_FOCUS_MODE: return zh ? "专注助手模式" : "Focus assist mode";
-	case OV_PROJECT_MODE: return zh ? "投影到此电脑" : "Projecting to this PC";
-	case OV_PAGE_SEARCH: return zh ? "搜索设置" : "Find a setting";
+	case OV_REGION: return gui_l("Choose a country or region", "选择国家或地区");
+	case OV_TIMEZONE: return gui_l("Choose a time zone", "选择时区");
+	case OV_EXTRA_CAL: return gui_l("Additional taskbar calendar", "任务栏其他日历");
+	case OV_LANG_DISPLAY: return gui_l("Windows display language", "Windows 显示语言");
+	case OV_LANG_ADD: return gui_l("Add a language", "添加语言");
+	case OV_REGION_FORMAT: return gui_l("Regional format", "区域格式");
+	case OV_SHORT_DATE: return gui_l("Short date format", "短日期格式");
+	case OV_LONG_DATE: return gui_l("Long date format", "长日期格式");
+	case OV_SHORT_TIME: return gui_l("Short time format", "短时间格式");
+	case OV_LONG_TIME: return gui_l("Long time format", "长时间格式");
+	case OV_FIRST_DAY: return gui_l("First day of week", "一周的第一天");
+	case OV_SLEEP_SCREEN: return gui_l("Screen turn-off", "屏幕关闭时间");
+	case OV_SLEEP: return gui_l("Sleep after", "睡眠时间");
+	case OV_FOCUS_MODE: return gui_l("Focus assist mode", "专注助手模式");
+	case OV_PROJECT_MODE: return gui_l("Projecting to this PC", "投影到此电脑");
+	case OV_PAGE_SEARCH: return gui_l("Find a setting", "搜索设置");
 	default: return "";
 	}
 }
@@ -264,10 +265,10 @@ static const char *overlay_item_label(int kind, int idx, char *buf, size_t n,
 		return buf;
 	case OV_EXTRA_CAL:
 		if (idx == 0)
-			return zh ? "不显示其他日历" : "None";
+			return gui_l("None", "不显示其他日历");
 		if (idx == 1)
-			return zh ? "简体中文(农历)" : "Chinese (Lunar)";
-		return zh ? "UTC 协调世界时" : "UTC";
+			return gui_l("Chinese (Lunar)", "简体中文(农历)");
+		return gui_l("UTC", "UTC 协调世界时");
 	case OV_LANG_DISPLAY:
 		snprintf(buf, n, "%s", settings_lang_name(settings_lang_id_at(idx), zh));
 		*selected = s->language_index == settings_lang_id_at(idx);
@@ -281,8 +282,8 @@ static const char *overlay_item_label(int kind, int idx, char *buf, size_t n,
 	}
 	case OV_REGION_FORMAT:
 		switch (idx) {
-		case 0: *selected = 1; return zh ? "推荐" : "Recommended";
-		case 1: return zh ? "中文格式 (yyyy/M/d)" : "Chinese (yyyy/M/d)";
+		case 0: *selected = 1; return gui_l("Recommended", "推荐");
+		case 1: return gui_l("Chinese (yyyy/M/d)", "中文格式 (yyyy/M/d)");
 		case 2: return "English (United States)";
 		case 3: return "English (United Kingdom)";
 		default: return "ISO (yyyy-MM-dd)";
@@ -293,11 +294,11 @@ static const char *overlay_item_label(int kind, int idx, char *buf, size_t n,
 		case 1: *selected = s->date_short == 1; return "yyyy-MM-dd";
 		case 2: *selected = s->date_short == 2; return "M/d/yyyy";
 		case 3: *selected = s->date_short == 3; return "dd/MM/yyyy";
-		default: *selected = s->date_short == 4; return zh ? "yyyy年M月d日" : "yyyy年M月d日";
+		default: *selected = s->date_short == 4; return gui_l("yyyy年M月d日", "yyyy年M月d日");
 		}
 	case OV_LONG_DATE:
 		switch (idx) {
-		case 0: *selected = s->date_long == 0; return zh ? "2027年1月1日" : "yyyy年M月d日";
+		case 0: *selected = s->date_long == 0; return gui_l("yyyy年M月d日", "2027年1月1日");
 		case 1: *selected = s->date_long == 1; return "January 1, 2027";
 		case 2: *selected = s->date_long == 2; return "2027-01-01";
 		default: *selected = s->date_long == 3; return "1 January 2027";
@@ -316,7 +317,7 @@ static const char *overlay_item_label(int kind, int idx, char *buf, size_t n,
 		}
 	case OV_FIRST_DAY:
 		*selected = s->first_day == idx;
-		return idx == 0 ? (zh ? "星期日" : "Sunday") : (zh ? "星期一" : "Monday");
+		return idx == 0 ? (gui_l("Sunday", "星期日")) : (gui_l("Monday", "星期一"));
 	case OV_SLEEP_SCREEN:
 	case OV_SLEEP: {
 		static const u16 mins[8] = { 1, 3, 5, 10, 15, 30, 60, 0 };
@@ -324,23 +325,23 @@ static const char *overlay_item_label(int kind, int idx, char *buf, size_t n,
 
 		*selected = cur == mins[idx];
 		if (mins[idx] == 0)
-			return zh ? "从不" : "Never";
-		snprintf(buf, n, zh ? "%u 分钟" : "%u minutes", mins[idx]);
+			return gui_l("Never", "从不");
+		snprintf(buf, n, gui_l("%u minutes", "%u 分钟"), mins[idx]);
 		return buf;
 	}
 	case OV_FOCUS_MODE:
 		*selected = s->focus_mode == idx;
-		if (idx == 0) return zh ? "关闭" : "Off";
-		if (idx == 1) return zh ? "仅优先通知" : "Priority only";
-		return zh ? "仅闹钟" : "Alarms only";
+		if (idx == 0) return gui_l("Off", "关闭");
+		if (idx == 1) return gui_l("Priority only", "仅优先通知");
+		return gui_l("Alarms only", "仅闹钟");
 	case OV_PROJECT_MODE:
 		*selected = s->project_mode == idx;
-		if (idx == 0) return zh ? "始终关闭" : "Always off";
-		if (idx == 1) return zh ? "首次连接时询问" : "Ask every time";
-		return zh ? "始终允许" : "Always allow";
+		if (idx == 0) return gui_l("Always off", "始终关闭");
+		if (idx == 1) return gui_l("Ask every time", "首次连接时询问");
+		return gui_l("Always allow", "始终允许");
 	case OV_PAGE_SEARCH:
-		snprintf(buf, n, "%s", zh ? settings_page_title_zh(idx) :
-			 settings_page_title_en(idx));
+		snprintf(buf, n, "%s", gui_l(settings_page_title_en(idx),
+			     settings_page_title_zh(idx)));
 		*selected = gui_set.page == idx;
 		return buf;
 	default:
@@ -410,10 +411,8 @@ void paint_settings_overlay(const struct window *w)
 			gfx_text_size_transparent(sx + gui_scale_px(28),
 						  sy + (sh - font_line_height(FONT_PX_CAPTION)) / 2,
 						  kind == OV_PAGE_SEARCH ?
-						  (zh ? "输入设置名称搜索（如 时间、语言、存储）" :
-						   "Search settings (e.g. time, language, storage)") :
-						  (zh ? "输入英文名称或代码搜索（如 United、DE、Asia/Shanghai）" :
-						  "Type to search (e.g. United, DE, Asia/Shanghai)"),
+						  (gui_l("Search settings (e.g. time, language, storage)", "输入设置名称搜索（如 时间、语言、存储）")) :
+						  (gui_l("Type to search (e.g. United, DE, Asia/Shanghai)", "输入英文名称或代码搜索（如 United、DE、Asia/Shanghai）")),
 						  gui_theme_muted(), FONT_PX_CAPTION);
 		}
 	}
@@ -428,7 +427,7 @@ void paint_settings_overlay(const struct window *w)
 		gui_set.overlay_scroll = gui_set.overlay_sel;
 
 	if (n == 0) {
-		const char *empty = zh ? "没有匹配的结果" : "No matching results";
+		const char *empty = gui_l("No matching results", "没有匹配的结果");
 
 		gfx_text_size_transparent(px + (pw - gfx_text_width_size(empty, FONT_PX_BODY)) / 2,
 					  py + ph / 2, empty,
@@ -523,12 +522,9 @@ static void overlay_apply(int kind, int idx)
 
 		s->language_index = (u8)id;
 		if (!settings_lang_installed(id))
-			settings_notify(gui_language_zh() ?
-				"该语言的界面翻译包尚未安装，文本将回退为英语" :
-				"Language pack not installed; text falls back to English");
+			settings_notify(gui_l("Language pack not installed; text falls back to English", "该语言的界面翻译包尚未安装，文本将回退为英语"));
 		else
-			settings_notify(gui_language_zh() ? "显示语言已更改" :
-					"Display language changed");
+			settings_notify(gui_l("Display language changed", "显示语言已更改"));
 		break;
 	}
 	case OV_LANG_ADD: {
@@ -538,9 +534,9 @@ static void overlay_apply(int kind, int idx)
 		for (int i = 0; i < s->preferred_lang_count; i++)
 			if (s->preferred_langs[i] == id)
 				found = 1;
-		if (!found && s->preferred_lang_count < 12) {
+		if (!found && s->preferred_lang_count < GUI_LANG_COUNT) {
 			s->preferred_langs[s->preferred_lang_count++] = (u8)id;
-			settings_notify(gui_language_zh() ? "已添加语言" : "Language added");
+			settings_notify(gui_l("Language added", "已添加语言"));
 		}
 		break;
 	}

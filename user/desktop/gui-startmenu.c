@@ -59,13 +59,13 @@ void draw_start_menu(void)
 			 gui_scale_px(5), gui_scale_px(2), gui_theme_muted());
 		gfx_text_size_transparent(sx + gui_scale_px(32),
 					  sy + (sh - font_line_height(FONT_PX_CAPTION)) / 2,
-					  zh ? "搜索应用、设置和文档" : "Search for apps, settings and documents",
+					  gui_l("Search for apps, settings and documents", "搜索应用、设置和文档"),
 					  gui_theme_muted(), FONT_PX_CAPTION);
 	}
 
 	gfx_text_bold_size_transparent(x + gui_scale_px(30),
 				       top + gui_scale_px(76),
-				       zh ? "已固定" : "Pinned",
+				       gui_l("Pinned", "已固定"),
 				       gui_theme_text(), FONT_PX_BODY);
 
 	/* Pinned app grid: 4 columns, icons above centered labels. */
@@ -97,7 +97,7 @@ void draw_start_menu(void)
 		int ry = top + gui_scale_px(376);
 
 		gfx_text_bold_size_transparent(x + gui_scale_px(30), ry,
-					       zh ? "推荐的项目" : "Recommended",
+					       gui_l("Recommended", "推荐的项目"),
 					       gui_theme_text(), FONT_PX_BODY);
 		static const int rec_apps[3] = { APP_TERMINAL, APP_FILES, APP_SETTINGS };
 		for (int k = 0; k < 3; k++) {
@@ -118,10 +118,10 @@ void draw_start_menu(void)
 						  gui_app_name(app),
 						  gui_theme_text(), FONT_PX_BODY);
 			gfx_text_size_transparent(tx + tw - gfx_text_width_size(
-							zh ? "最近使用" : "Recently added", FONT_PX_CAPTION) -
+							gui_l("Recently added", "最近使用"), FONT_PX_CAPTION) -
 						  gui_scale_px(8),
 						  ty + (th - font_line_height(FONT_PX_CAPTION)) / 2,
-						  zh ? "最近使用" : "Recently added",
+						  gui_l("Recently added", "最近使用"),
 						  gui_theme_muted(), FONT_PX_CAPTION);
 		}
 	}
@@ -138,7 +138,7 @@ void draw_start_menu(void)
 				  gui_theme_text(), FONT_PX_CAPTION);
 	gfx_text_size_transparent(x + gui_scale_px(64),
 				  top + START_H - gui_scale_px(39),
-				  zh ? "管理员" : "Administrator",
+				  gui_l("Administrator", "管理员"),
 				  gui_theme_text(), FONT_PX_BODY);
 	{
 		const char *ver = "IronOS " IRONOS_VERSION;
