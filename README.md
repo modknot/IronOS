@@ -622,13 +622,20 @@ the range is checked. `schedule()` loads `next->cr3` for a user task and
 after a timer IRQ preempts a blocking syscall. Network wait loops enable
 interrupts around the kernel call so jiffies advance.
 `SYS_EXIT` marks the task dead and the next `schedule()` reaps it, address
-space included.
+space included. Tasks also accumulate `cpu_ticks` while running and record
+`start_ms`; `sys_procs` exposes up to 128 entries with CPU time and resident
+page counts, shown by `ps` and `procs.apc`. `SYS_INPUT_INJECT` lets a root
+task inject key and absolute-pointer events into the shared input queue
+used by the desktop.
 
 ## Desktop
 
 `init.apc` starts `/bin/desktop.apc` as pid 2 and `/bin/sh.apc` as pid 3.
-The desktop opens with no windows. Six icons sit in the left column — Terminal, Files, System,
-Clock, Network, Settings — and the same six are pinned to the task bar.
+The desktop opens with no windows. Ten icons sit in the left columns —
+Terminal, Files, System, Clock, Network, Settings, Editor, Viewer, Packages
+and Calculator — and all ten are pinned to the task bar. Calculator has
+clickable buttons and accepts digits, `+ - * / . %`, Enter, Backspace and
+Escape from the keyboard while it is the front window.
 Click an icon; drag by the title bar; the caption minimize button hides the
 window and clicking its task-bar tile restores or hides it; the close button
 closes the window. Drag the bottom-right corner to resize a window; the
@@ -636,7 +643,7 @@ minimum size is 280x180 logical pixels. Keys go to the active editor when
 it is front-most (Ctrl+C copies the buffer to the system clipboard, Ctrl+V
 pastes) and otherwise to the terminal while it is open.
 
-The start button opens a menu with six pinned tiles plus a power tile. The
+The start button opens a menu with ten app tiles plus a power tile. The
 bar carries start, search, pins, network/volume and the RTC clock.
 
 Settings opens from its icon, its task-bar pin or the start-menu tile. It
@@ -681,6 +688,20 @@ The monitor can drive the PS/2 mouse with `mouse_move`/`mouse_button` and
 the keyboard with `sendkey`. The screenshots in `build/uefi/` came from
 this configuration with `TEST.TXT` and `WALL.BMP` on the FAT32 image.
 
+## Remote desktop
+
+`/bin/vnc.apc` (`user/apps/vnc.c`) is an RFB 3.8/3.3 server sharing the
+linear framebuffer with the desktop. It sends raw 64x32 tiles, converts
+pixels when the client asks for a different 32-bit pixel format, supports
+both security type None and VNC authentication (DES challenge-response,
+password up to 8 characters stored in `/iron/cfg/vnc.pass`), and feeds
+remote keyboard and pointer events through `SYS_INPUT_INJECT`. The shell
+command is `vnc [on [port]|off|passwd <password>]`; the default port is
+5900. `scripts/vnc_probe.py` in `ci-install.sh` performs a real RFB
+handshake, full-frame update, key/pointer injection and reconnect. VNC
+authentication transmits the challenge response without encryption, so use
+it only on a trusted LAN or through a tunnel.
+
 ## Where this has actually run
 
 - BIOSTAR B85S1, SATA MBR disk with two NTFS partitions, RTL8168 at PCI
@@ -698,9 +719,10 @@ The ones worth knowing:
 
 ```
 ls    cd     cat    echo >   stat   free   uptime
+cp    mv     du     mkdir    rm     touch  sync   df
 date  vmm    slab   disk     fatls  fatcat fatput
 net   ping   ping6  dns      dns6   route  fw     dhcp
-tcp   tcpstream  udp  hda    beep     volume play   sync   df
+tcp   tcpstream  udp  hda    beep   volume play   vnc
 clip  audit  boottime  hw   pkg    run    user   kill
 sleep  guiperf  reboot  poweroff
 ```
@@ -730,7 +752,7 @@ user/init/       /bin/init.apc launcher
 user/shell/      /bin/sh.apc commands, package manager, repository, fetch
 user/desktop/    /bin/desktop.apc compositor, windows, panels, fonts, wallpaper
 user/lib/        user-side pkgdb, mexi, settings, log, data, TLS/crypto helpers
-user/apps/       built-in edit.apc, files.apc, procs.apc
+user/apps/       built-in edit.apc, files.apc, procs.apc, vnc.apc
 assets/initramfs/ assembles the embedded built-in .apc payload
 lib/             freestanding string and formatting
 rust/kernel/     page and slab allocator, VMM, global allocator, string

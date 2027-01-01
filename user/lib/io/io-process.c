@@ -98,6 +98,8 @@ long io_wait(long pid, unsigned int *code)
 
 long io_process_list(struct io_proc_info *out, size_t max)
 {
+	if (out && max)
+		memset(out, 0, max * sizeof(*out));
 	return ironos_procs((struct ironos_proc_info *)out, max);
 }
 

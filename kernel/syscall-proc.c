@@ -302,36 +302,36 @@ long sys_msync_file(struct task *task, u64 fd, u64 addr, u64 length,
 
 long sys_procs(struct task *task, u64 addr, u64 max)
 {
-	struct user_proc_block blocks[128];
+	struct user_proc_block blk;
 	struct task *t;
 	u64 cr3 = read_cr3();
 	size_t count = 0;
-	size_t i;
+	u64 i;
 
 	(void)task;
 	if (max > 128)
 		max = 128;
 	if (!max)
 		return 0;
-	if (!user_range_mapped(cr3, addr,
-			       max * sizeof(struct user_proc_block)))
-		return -EFAULT;
+	for (i = 0; i < max; i++)
+		if (!user_range_mapped(cr3, addr + i * sizeof(blk),
+				       sizeof(blk)))
+			return -EFAULT;
 	for (t = task_first(); t && count < max; t = task_next(t)) {
-		memset(&blocks[count], 0, sizeof(blocks[count]));
-		blocks[count].pid = t->pid;
-		blocks[count].parent_pid = t->parent_pid;
-		blocks[count].state = t->state;
-		blocks[count].flags = t->flags;
-		memcpy(blocks[count].name, t->name, TASK_NAME_LEN);
-		blocks[count].name[TASK_NAME_LEN - 1] = '\0';
-		blocks[count].cpu_ticks = t->cpu_ticks;
-		blocks[count].start_ms = t->start_ms;
-		blocks[count].rss_pages = user_image_resident_pages(t);
+		memset(&blk, 0, sizeof(blk));
+		blk.pid = t->pid;
+		blk.parent_pid = t->parent_pid;
+		blk.state = t->state;
+		blk.flags = t->flags;
+		memcpy(blk.name, t->name, TASK_NAME_LEN);
+		blk.name[TASK_NAME_LEN - 1] = '\0';
+		blk.cpu_ticks = t->cpu_ticks;
+		blk.start_ms = t->start_ms;
+		blk.rss_pages = user_image_resident_pages(t);
+		memcpy((void *)(uintptr_t)(addr + count * sizeof(blk)), &blk,
+		       sizeof(blk));
 		count++;
 	}
-	if (count)
-		memcpy((void *)(uintptr_t)addr, blocks,
-		       count * sizeof(struct user_proc_block));
 	return (long)count;
 }
 

@@ -546,10 +546,12 @@ int ironos_main(int argc, char **argv)
 		  password[0] ? " with password" : " without password",
 		  fb_w, fb_h);
 	for (;;) {
-		long cfd = ironos_net_accept(listener, 1000);
+		long cfd = ironos_net_accept(listener, 20);
 
-		if (cfd < 0)
+		if (cfd < 0) {
+			ironos_sleep(10);
 			continue;
+		}
 		rt_puts("vnc: client connected\n");
 		(void)handle_client(cfd, password);
 		ironos_net_close(cfd);

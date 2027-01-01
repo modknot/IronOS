@@ -33,12 +33,12 @@ static int procs_dump(void)
 	for (i = 0; i < count; i++) {
 		struct io_proc_info *p = &list[i];
 
-		rt_printf("%5lu %5lu %s %8llu %9llu %s\n",
+		rt_printf("%5lu %5lu %s %8lu %9lu %s\n",
 			  (unsigned long)p->pid,
 			  (unsigned long)p->parent_pid,
 			  procs_state(p->state),
-			  (unsigned long long)p->cpu_ticks,
-			  (unsigned long long)p->rss_pages * 4UL,
+			  (unsigned long)p->cpu_ticks,
+			  (unsigned long)p->rss_pages * 4UL,
 			  p->name);
 	}
 	rt_printf("procs: %ld tasks\n", count);
