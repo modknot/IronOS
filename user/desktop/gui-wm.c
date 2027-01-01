@@ -49,6 +49,9 @@ static int cached_hover_zone;
 static int cached_hover_anim = -1;
 static int rendered_cursor_x = -1;
 static int rendered_cursor_y = -1;
+static int lock_scene_valid;
+static int lock_rendered_x = -1;
+static int lock_rendered_y = -1;
 static struct gui_perf_stats perf;
 
 static void layout(void);
@@ -353,6 +356,71 @@ void gui_redraw_cursor(void)
 	}
 	rendered_cursor_x = cursor_x;
 	rendered_cursor_y = cursor_y;
+	perf.cursor_frames++;
+}
+
+/*
+ * Gate screens (lock, sign-in, first-boot setup) replace the desktop scene
+ * while the desktop cache stays frozen.  gui_lock_present() snapshots the
+ * freshly painted scene into scene_cache before compositing the pointer, so
+ * pointer motion can reuse the same restore/draw/present path as the
+ * desktop without repainting the blurred card.
+ */
+void gui_lock_present(void)
+{
+	int w = (int)gfx_width();
+	int h = (int)gfx_height();
+
+	if (alloc_caches() == 0) {
+		copy_rows(scene_cache, gfx_back_buffer(), 0, 0, w, h);
+		draw_cursor();
+		gfx_present();
+		lock_rendered_x = cursor_x;
+		lock_rendered_y = cursor_y;
+		lock_scene_valid = 1;
+		return;
+	}
+	draw_cursor();
+	gfx_present();
+	lock_scene_valid = 0;
+	lock_rendered_x = -1;
+	lock_rendered_y = -1;
+}
+
+void gui_lock_redraw_cursor(void)
+{
+	int m = cursor_rect_margin();
+	int ox;
+	int oy;
+	int ow = CURSOR_MASK_SIZE + m * 2;
+	int oh = CURSOR_MASK_SIZE + m * 2;
+
+	if (!lock_scene_valid || lock_rendered_x < 0) {
+		gui_lock_paint();
+		return;
+	}
+	if (lock_rendered_x == cursor_x && lock_rendered_y == cursor_y)
+		return;
+
+	ox = lock_rendered_x - m;
+	oy = lock_rendered_y - m;
+	clamp_rect(&ox, &oy, &ow, &oh);
+	if (ow > 0 && oh > 0) {
+		copy_rows(gfx_back_buffer(), scene_cache, ox, oy, ow, oh);
+		gfx_present_rect(ox, oy, ow, oh);
+	}
+	ox = cursor_x - m;
+	oy = cursor_y - m;
+	ow = CURSOR_MASK_SIZE + m * 2;
+	oh = CURSOR_MASK_SIZE + m * 2;
+	clamp_rect(&ox, &oy, &ow, &oh);
+	if (ow > 0 && oh > 0) {
+		copy_rows(gfx_back_buffer(), scene_cache, ox, oy, ow, oh);
+		draw_cursor();
+		gfx_present_rect(ox, oy, ow, oh);
+	}
+	lock_rendered_x = cursor_x;
+	lock_rendered_y = cursor_y;
 	perf.cursor_frames++;
 }
 

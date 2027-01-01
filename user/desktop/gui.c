@@ -79,7 +79,7 @@ static void gui_paint_dirty(void)
 	int sh = (int)gfx_height();
 
 	if (gui_is_locked()) {
-		gui_lock_paint();
+		gui_lock_redraw_cursor();
 		return;
 	}
 	if (dirty & DIRTY_FULL) {
@@ -212,9 +212,10 @@ void gui_run(void)
 
 				dirty = 0;
 				if (pending & DIRTY_FULL) {
-					gui_redraw();
 					if (gui_is_locked())
 						gui_lock_paint();
+					else
+						gui_redraw();
 				} else {
 					u32 saved = dirty;
 

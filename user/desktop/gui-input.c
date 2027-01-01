@@ -167,10 +167,41 @@ void gui_mouse_wheel(s8 wheel)
 		gui_settings_scroll(wheel);
 }
 
+static u8 lock_prev_buttons;
+
+/*
+ * Pointer events keep flowing while a gate screen owns the display: the
+ * pointer moves over the card and a left click is forwarded as a hit test.
+ * Wheel motion is ignored on gates.
+ */
+static void gui_lock_mouse(int nx, int ny, u32 buttons_raw)
+{
+	u8 buttons = (u8)(buttons_raw & 0xff);
+
+	if (nx < 0)
+		nx = 0;
+	if (ny < 0)
+		ny = 0;
+	if (nx > (int)gfx_width() - 1)
+		nx = (int)gfx_width() - 1;
+	if (ny > (int)gfx_height() - 1)
+		ny = (int)gfx_height() - 1;
+	if (nx != cursor_x || ny != cursor_y) {
+		cursor_x = nx;
+		cursor_y = ny;
+		gui_lock_pointer_moved();
+	}
+	if ((buttons & 1) && !(lock_prev_buttons & 1))
+		gui_lock_click(cursor_x, cursor_y);
+	lock_prev_buttons = buttons;
+}
+
 void gui_mouse_abs(int x, int y, u32 buttons_raw)
 {
-	if (gui_is_locked())
+	if (gui_is_locked()) {
+		gui_lock_mouse(x, y, buttons_raw);
 		return;
+	}
 	if (x < 0)
 		x = 0;
 	if (y < 0)
@@ -193,8 +224,10 @@ void gui_mouse_event(s8 dx, s8 dy, u32 buttons_raw)
 	int oldx = cursor_x;
 	int oldy = cursor_y;
 
-	if (gui_is_locked())
+	if (gui_is_locked()) {
+		gui_lock_mouse(cursor_x + dx, cursor_y + dy, buttons_raw);
 		return;
+	}
 	int old_hover_app = gui_hover_app;
 	int old_hover_zone = gui_hover_zone;
 	static u8 prev_buttons;

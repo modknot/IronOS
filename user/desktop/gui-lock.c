@@ -497,54 +497,207 @@ static void draw_status(int x, int y, int cw)
 	if (!notice[0])
 		return;
 	draw_centered(x, cw, y, notice, notice_ok ? 0x0f7b0f : 0xc42b1c, FONT_PX_BODY);
-	(void)x;
 }
 
-static void paint_login(int x, int y, int cw, int ch)
+/*
+ * Shared geometry for painting and pointer hit testing.  The gate buttons
+ * sit in the band between the status line and the keyboard hint.
+ */
+struct gate_rect {
+	int x;
+	int y;
+	int w;
+	int h;
+};
+
+struct gate_layout {
+	struct gate_rect card;
+	struct gate_rect user_field;
+	struct gate_rect pass_field;
+	struct gate_rect primary;
+	struct gate_rect secondary;
+};
+
+enum gate_button {
+	GB_NONE = 0,
+	GB_PRIMARY,
+	GB_SECONDARY,
+};
+
+static int gate_hover;
+
+static void gate_geometry(struct gate_layout *g)
 {
+	int sw = (int)gfx_width();
+	int sh = (int)gfx_height();
+	int cw;
+	int ch;
+	int x;
+	int y;
+	int left;
+	int w;
+	int yy;
+
+	memset(g, 0, sizeof(*g));
+	cw = gui_scale_px(460);
+	if (cw > sw - gui_scale_px(32))
+		cw = sw - gui_scale_px(32);
+	switch (mode) {
+	case GATE_LOGIN:
+		ch = 470;
+		break;
+	case GATE_SETUP_1:
+	case GATE_SETUP_2:
+		ch = 436;
+		break;
+	case GATE_LOCKED:
+		ch = 340;
+		break;
+	case GATE_UNAVAILABLE:
+		ch = 360;
+		break;
+	default:
+		ch = 340;
+		break;
+	}
+	ch = gui_scale_px(ch);
+	if (ch > sh - gui_scale_px(32))
+		ch = sh - gui_scale_px(32);
+	x = (sw - cw) / 2;
+	y = (sh - ch) / 2;
+	g->card.x = x;
+	g->card.y = y;
+	g->card.w = cw;
+	g->card.h = ch;
+
+	left = x + gui_scale_px(40);
+	w = cw - gui_scale_px(80);
+	yy = y + gui_scale_px(120);
+	switch (mode) {
+	case GATE_LOGIN:
+		g->user_field.x = left;
+		g->user_field.y = yy + gui_scale_px(92);
+		g->user_field.w = w;
+		g->user_field.h = gui_scale_px(40);
+		g->pass_field.x = left;
+		g->pass_field.y = yy + gui_scale_px(170);
+		g->pass_field.w = w;
+		g->pass_field.h = gui_scale_px(40);
+		break;
+	case GATE_SETUP_1:
+	case GATE_SETUP_2:
+		g->pass_field.x = left;
+		g->pass_field.y = yy + gui_scale_px(126);
+		g->pass_field.w = w;
+		g->pass_field.h = gui_scale_px(40);
+		break;
+	case GATE_LOCKED:
+		g->pass_field.x = left;
+		g->pass_field.y = yy + gui_scale_px(94);
+		g->pass_field.w = w;
+		g->pass_field.h = gui_scale_px(40);
+		break;
+	default:
+		break;
+	}
+	g->primary.x = x + cw - gui_scale_px(40) - gui_scale_px(120);
+	g->primary.y = y + ch - gui_scale_px(92);
+	g->primary.w = gui_scale_px(120);
+	g->primary.h = gui_scale_px(36);
+	g->secondary.x = left;
+	g->secondary.y = g->primary.y;
+	g->secondary.w = gui_scale_px(104);
+	g->secondary.h = gui_scale_px(36);
+}
+
+static int gate_rect_hit(const struct gate_rect *r, int x, int y)
+{
+	return r->w > 0 && r->h > 0 &&
+	       x >= r->x && x < r->x + r->w &&
+	       y >= r->y && y < r->y + r->h;
+}
+
+static int gate_hover_for(const struct gate_layout *g, int x, int y)
+{
+	if (gate_rect_hit(&g->primary, x, y))
+		return GB_PRIMARY;
+	if (mode == GATE_SETUP_2 && gate_rect_hit(&g->secondary, x, y))
+		return GB_SECONDARY;
+	return GB_NONE;
+}
+
+static void draw_gate_button(const struct gate_rect *r, const char *label,
+			     int primary, int hover)
+{
+	u32 fill = primary ? COL_ACCENT :
+		(hover ? gui_theme_control_hover() : gui_theme_card());
+	u32 fg = primary ? 0xffffff : gui_theme_text();
+	int tw = gfx_text_width_size(label, FONT_PX_CAPTION);
+
+	gui_fill_round_rect(r->x, r->y, r->w, r->h, FLUENT_RADIUS_CONTROL,
+			    primary && hover ?
+			    gui_color_lighten(COL_ACCENT, 10) : fill);
+	if (!primary)
+		gui_round_rect_outline(r->x, r->y, r->w, r->h,
+				       FLUENT_RADIUS_CONTROL,
+				       hover ? COL_ACCENT :
+				       gui_theme_active_stroke(), 1);
+	gfx_text_size_transparent(r->x + (r->w - tw) / 2,
+				  r->y + (r->h - font_line_height(FONT_PX_CAPTION)) / 2,
+				  label, fg, FONT_PX_CAPTION);
+}
+
+static void paint_login(const struct gate_layout *g)
+{
+	int x = g->card.x;
+	int y = g->card.y;
+	int cw = g->card.w;
+	int ch = g->card.h;
 	int left = x + gui_scale_px(40);
-	int w = cw - gui_scale_px(80);
 	int cx = x + cw / 2;
 	int yy = y + gui_scale_px(120);
+	const char *title = gui_l("Sign in", "登录");
 
 	draw_avatar(x, y, cw);
-	gfx_text_bold_size_transparent(cx - gfx_text_width_size(gui_l("Sign in", "登录"), FONT_PX_TITLE) / 2,
-				       yy, gui_l("Sign in", "登录"),
-				       gui_theme_text(), FONT_PX_TITLE);
+	gfx_text_bold_size_transparent(cx - gfx_text_width_size(title, FONT_PX_TITLE) / 2,
+				       yy, title, gui_theme_text(), FONT_PX_TITLE);
 	draw_centered(x, cw, yy + gui_scale_px(34),
 		      gui_l("Sign in to your IronOS desktop", "登录到 IronOS 桌面"),
 		      gui_theme_muted(), FONT_PX_CAPTION);
 
 	draw_label(left, yy + gui_scale_px(72), gui_l("User name", "用户名"));
-	draw_field(left, yy + gui_scale_px(92), w, username, username_len,
-		   0, focus == 0, failed && focus == 0);
+	draw_field(g->user_field.x, g->user_field.y, g->user_field.w, username,
+		   username_len, 0, focus == 0, failed && focus == 0);
 	draw_label(left, yy + gui_scale_px(150), gui_l("Password", "密码"));
-	draw_field(left, yy + gui_scale_px(170), w, password, password_len,
-		   1, focus == 1, failed && focus == 1);
+	draw_field(g->pass_field.x, g->pass_field.y, g->pass_field.w, password,
+		   password_len, 1, focus == 1, failed && focus == 1);
 
 	draw_status(x, yy + gui_scale_px(226), cw);
+	draw_gate_button(&g->primary, title, 1, gate_hover == GB_PRIMARY);
 	draw_centered(x, cw, y + ch - gui_scale_px(36),
 		      gui_l("Tab: switch field   Enter: continue",
 			    "Tab 切换输入框 · Enter 确认"),
 		      gui_theme_muted(), FONT_PX_CAPTION);
 }
 
-static void paint_setup(int x, int y, int cw, int ch, int step)
+static void paint_setup(const struct gate_layout *g, int step)
 {
+	int x = g->card.x;
+	int y = g->card.y;
+	int cw = g->card.w;
+	int ch = g->card.h;
 	int left = x + gui_scale_px(40);
-	int w = cw - gui_scale_px(80);
 	int cx = x + cw / 2;
 	int yy = y + gui_scale_px(120);
 	char stepbuf[64];
-	const char *buf;
-	u32 len;
+	const char *title;
 
 	draw_avatar(x, y, cw);
 	snprintf(stepbuf, sizeof(stepbuf),
 		 gui_l("First boot - step %d of 2", "首次启动 · 第 %d 步 / 共 2 步"),
 		 step);
-	const char *title = step == 1 ? gui_l("Set root password", "设置 root 密码") :
-			     gui_l("Confirm root password", "再次输入 root 密码");
+	title = step == 1 ? gui_l("Set root password", "设置 root 密码") :
+			    gui_l("Confirm root password", "再次输入 root 密码");
 	gfx_text_bold_size_transparent(cx - gfx_text_width_size(title, FONT_PX_TITLE) / 2,
 				       yy, title, gui_theme_text(), FONT_PX_TITLE);
 	draw_centered(x, cw, yy + gui_scale_px(34), stepbuf,
@@ -563,21 +716,25 @@ static void paint_setup(int x, int y, int cw, int ch, int step)
 		draw_label(left, yy + gui_scale_px(106),
 			   gui_l("New password (8 to 63 characters)",
 				 "新密码（8 到 63 个字符）"));
-		draw_field(left, yy + gui_scale_px(126), w, password,
-			   password_len, 1, 1, failed && !notice_ok);
+		draw_field(g->pass_field.x, g->pass_field.y, g->pass_field.w,
+			   password, password_len, 1, 1, failed && !notice_ok);
 		draw_status(x, yy + gui_scale_px(178), cw);
+		draw_gate_button(&g->primary, gui_l("Next", "下一步"), 1,
+				 gate_hover == GB_PRIMARY);
 		draw_centered(x, cw, y + ch - gui_scale_px(34),
 			      gui_l("Click window, type 8+ chars, Enter: continue",
 				    "点击窗口并用英文输入法输入，至少 8 位，Enter 继续"),
 			      gui_theme_muted(), FONT_PX_CAPTION);
 	} else {
-		buf = confirm;
-		len = confirm_len;
 		draw_label(left, yy + gui_scale_px(106),
 			   gui_l("Confirm password", "确认密码"));
-		draw_field(left, yy + gui_scale_px(126), w, buf, len, 1, 1,
-			   failed && !notice_ok);
+		draw_field(g->pass_field.x, g->pass_field.y, g->pass_field.w,
+			   confirm, confirm_len, 1, 1, failed && !notice_ok);
 		draw_status(x, yy + gui_scale_px(178), cw);
+		draw_gate_button(&g->secondary, gui_l("Back", "上一步"), 0,
+				 gate_hover == GB_SECONDARY);
+		draw_gate_button(&g->primary, gui_l("Finish", "完成"), 1,
+				 gate_hover == GB_PRIMARY);
 		draw_centered(x, cw, y + ch - gui_scale_px(34),
 			      gui_l("Click window · Enter: save · Esc: go back",
 				    "点击窗口并用英文输入法输入 · Enter 保存 · Esc 返回"),
@@ -585,16 +742,19 @@ static void paint_setup(int x, int y, int cw, int ch, int step)
 	}
 }
 
-static void paint_locked(int x, int y, int cw, int ch)
+static void paint_locked(const struct gate_layout *g)
 {
+	int x = g->card.x;
+	int y = g->card.y;
+	int cw = g->card.w;
+	int ch = g->card.h;
 	int left = x + gui_scale_px(40);
-	int w = cw - gui_scale_px(80);
 	int cx = x + cw / 2;
 	int yy = y + gui_scale_px(120);
+	const char *title = gui_l("IronOS locked", "IronOS 已锁定");
 	char line[96];
 
 	draw_avatar(x, y, cw);
-	const char *title = gui_l("IronOS locked", "IronOS 已锁定");
 	gfx_text_bold_size_transparent(cx - gfx_text_width_size(title, FONT_PX_TITLE) / 2,
 				       yy, title, gui_theme_text(), FONT_PX_TITLE);
 	snprintf(line, sizeof(line), gui_l("Sign in as %s", "登录身份：%s"),
@@ -602,22 +762,28 @@ static void paint_locked(int x, int y, int cw, int ch)
 	draw_centered(x, cw, yy + gui_scale_px(36), line,
 		      gui_theme_muted(), FONT_PX_CAPTION);
 	draw_label(left, yy + gui_scale_px(74), gui_l("Password", "密码"));
-	draw_field(left, yy + gui_scale_px(94), w, password, password_len,
-		   1, 1, failed);
+	draw_field(g->pass_field.x, g->pass_field.y, g->pass_field.w, password,
+		   password_len, 1, 1, failed);
 	draw_status(x, yy + gui_scale_px(146), cw);
+	draw_gate_button(&g->primary, gui_l("Unlock", "解锁"), 1,
+			 gate_hover == GB_PRIMARY);
 	draw_centered(x, cw, y + ch - gui_scale_px(34),
 		      gui_l("Type password and press Enter", "输入密码后按回车解锁"),
 		      gui_theme_muted(), FONT_PX_CAPTION);
 }
 
-static void paint_unavailable(int x, int y, int cw, int ch)
+static void paint_unavailable(const struct gate_layout *g)
 {
+	int x = g->card.x;
+	int y = g->card.y;
+	int cw = g->card.w;
+	int ch = g->card.h;
 	int cx = x + cw / 2;
 	int yy = y + gui_scale_px(120);
+	const char *title = gui_l("Authentication unavailable", "凭据服务不可用");
 	char buf[160];
 
 	draw_avatar(x, y, cw);
-	const char *title = gui_l("Authentication unavailable", "凭据服务不可用");
 	gfx_text_bold_size_transparent(cx - gfx_text_width_size(title, FONT_PX_TITLE) / 2,
 				       yy, title, gui_theme_text(), FONT_PX_TITLE);
 	draw_centered(x, cw, yy + gui_scale_px(38),
@@ -636,77 +802,126 @@ static void paint_unavailable(int x, int y, int cw, int ch)
 		      gui_l("The desktop stays locked until an account is set up.",
 			    "在设置账户密码之前，桌面保持锁定。"),
 		      gui_theme_muted(), FONT_PX_CAPTION);
+	draw_gate_button(&g->primary, gui_l("Retry", "重试"), 1,
+			 gate_hover == GB_PRIMARY);
 	draw_centered(x, cw, y + ch - gui_scale_px(34), "R / Enter: retry",
 		      gui_theme_muted(), FONT_PX_CAPTION);
 }
 
 void gui_lock_paint(void)
 {
-	int sw = (int)gfx_width();
-	int sh = (int)gfx_height();
-	int cw;
-	int ch;
-	int x;
-	int y;
+	struct gate_layout g;
 
-	gfx_set_clip(0, 0, sw, sh);
+	gfx_set_clip(0, 0, (int)gfx_width(), (int)gfx_height());
 	draw_wallpaper();
-	gfx_blend_fill(0, 0, sw, sh, 0x050d1c, 96);
+	gfx_blend_fill(0, 0, (int)gfx_width(), (int)gfx_height(), 0x050d1c, 96);
 
-	cw = gui_scale_px(460);
-	if (cw > sw - gui_scale_px(32))
-		cw = sw - gui_scale_px(32);
-	switch (mode) {
-	case GATE_LOGIN:
-		ch = 470;
-		break;
-	case GATE_SETUP_1:
-	case GATE_SETUP_2:
-		ch = 404;
-		break;
-	case GATE_LOCKED:
-		ch = 340;
-		break;
-	case GATE_UNAVAILABLE:
-		ch = 360;
-		break;
-	default:
-		ch = 340;
-		break;
-	}
-	ch = gui_scale_px(ch);
-	if (ch > sh - gui_scale_px(32))
-		ch = sh - gui_scale_px(32);
-	x = (sw - cw) / 2;
-	y = (sh - ch) / 2;
-
-	gfx_blur_area_round(x, y, cw, ch, gui_scale_px(12),
-			    gui_scale_px(12));
-	gui_blend_round_rect(x, y, cw, ch, gui_scale_px(12),
-			     gui_theme_card(), 244);
-	gui_acrylic_noise(x, y, cw, ch, gui_scale_px(12), 4);
-	gui_round_rect_outline(x, y, cw, ch, gui_scale_px(12),
-			       gui_theme_stroke(), 1);
-	gui_top_highlight(x, y, cw, gui_scale_px(12), 28);
+	gate_geometry(&g);
+	gate_hover = gate_hover_for(&g, cursor_x, cursor_y);
+	gfx_blur_area_round(g.card.x, g.card.y, g.card.w, g.card.h,
+			    gui_scale_px(12), gui_scale_px(12));
+	gui_blend_round_rect(g.card.x, g.card.y, g.card.w, g.card.h,
+			     gui_scale_px(12), gui_theme_card(), 244);
+	gui_acrylic_noise(g.card.x, g.card.y, g.card.w, g.card.h,
+			  gui_scale_px(12), 4);
+	gui_round_rect_outline(g.card.x, g.card.y, g.card.w, g.card.h,
+			       gui_scale_px(12), gui_theme_stroke(), 1);
+	gui_top_highlight(g.card.x, g.card.y, g.card.w, gui_scale_px(12), 28);
 
 	switch (mode) {
 	case GATE_LOGIN:
-		paint_login(x, y, cw, ch);
+		paint_login(&g);
 		break;
 	case GATE_SETUP_1:
-		paint_setup(x, y, cw, ch, 1);
+		paint_setup(&g, 1);
 		break;
 	case GATE_SETUP_2:
-		paint_setup(x, y, cw, ch, 2);
+		paint_setup(&g, 2);
 		break;
 	case GATE_LOCKED:
-		paint_locked(x, y, cw, ch);
+		paint_locked(&g);
 		break;
 	case GATE_UNAVAILABLE:
-		paint_unavailable(x, y, cw, ch);
+		paint_unavailable(&g);
 		break;
 	default:
 		break;
 	}
-	gfx_present();
+	gui_lock_present();
+}
+
+void gui_lock_pointer_moved(void)
+{
+	struct gate_layout g;
+	int hover;
+
+	if (!locked)
+		return;
+	gate_geometry(&g);
+	hover = gate_hover_for(&g, cursor_x, cursor_y);
+	if (hover != gate_hover) {
+		gate_hover = hover;
+		gui_mark_dirty();
+		return;
+	}
+	gui_mark_cursor_dirty();
+}
+
+void gui_lock_click(int x, int y)
+{
+	struct gate_layout g;
+
+	if (!locked)
+		return;
+	gate_geometry(&g);
+	switch (mode) {
+	case GATE_LOGIN:
+		if (gate_rect_hit(&g.user_field, x, y)) {
+			if (focus != 0) {
+				focus = 0;
+				gui_mark_dirty();
+			}
+			return;
+		}
+		if (gate_rect_hit(&g.pass_field, x, y)) {
+			if (focus != 1) {
+				focus = 1;
+				gui_mark_dirty();
+			}
+			return;
+		}
+		if (gate_rect_hit(&g.primary, x, y)) {
+			focus = 1;
+			submit_login();
+		}
+		return;
+	case GATE_SETUP_1:
+		if (gate_rect_hit(&g.primary, x, y))
+			submit_setup_1();
+		return;
+	case GATE_SETUP_2:
+		if (gate_rect_hit(&g.secondary, x, y)) {
+			clear_buf(confirm, &confirm_len);
+			mode = GATE_SETUP_1;
+			failed = 0;
+			set_notice(NULL, 0);
+			gui_mark_dirty();
+			return;
+		}
+		if (gate_rect_hit(&g.primary, x, y))
+			submit_setup_2();
+		return;
+	case GATE_LOCKED:
+		if (gate_rect_hit(&g.primary, x, y))
+			submit_lock();
+		return;
+	case GATE_UNAVAILABLE:
+		if (gate_rect_hit(&g.primary, x, y)) {
+			gui_login_init();
+			gui_mark_dirty();
+		}
+		return;
+	default:
+		return;
+	}
 }
