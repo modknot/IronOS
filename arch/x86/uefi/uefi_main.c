@@ -337,9 +337,8 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, SYSTEM_TABLE *st)
 			}
 		}
 
-		fb_clear(bg_rgb);
-		fb_puts("IronOS " IRONOS_VERSION "\n");
-		fb_puts("UEFI boot, taking over the machine\n");
+		fb_splash_show(4, "Starting UEFI loader");
+		console_register_panic(fb_splash_error);
 	}
 
 	handle_protocol = (FN_HANDLE_PROTOCOL)bs->HandleProtocol;
@@ -391,7 +390,8 @@ EFI_STATUS __attribute__((ms_abi)) EfiMain(EFI_HANDLE image, SYSTEM_TABLE *st)
 		serial_puts("\r\n");
 
 		if (er != 0) {
-			fb_puts("ExitBootServices failed\n");
+			serial_puts("ExitBootServices failed\r\n");
+			fb_splash_error("Firmware handoff failed (ExitBootServices)");
 			for (;;)
 				;
 		}

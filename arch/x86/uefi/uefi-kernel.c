@@ -51,6 +51,7 @@ void uefi_kernel_main(void)
 	char rustbuf[160];
 
 	boot_time_init();
+	fb_splash_show(12, "Starting kernel");
 	printk("\nIronOS " IRONOS_VERSION " (UEFI)\n");
 	printk("firmware is gone, kernel is running\n");
 
@@ -62,8 +63,10 @@ void uefi_kernel_main(void)
 		rust_mm_reserve_pages(kernel_image_start,
 				      (u32)((kernel_image_end - kernel_image_start + 4095) / 4096));
 	slab_init();
+	fb_splash_show(22, "Initializing memory");
 
 	setup_arch();
+	sched_early_init();
 	lapic_init();
 	smp_init();
 	smp_print_info();
@@ -75,17 +78,20 @@ void uefi_kernel_main(void)
 	xhci_init();
 	xhci_irq_setup();
 	boot_stage("input");
+	fb_splash_show(36, "Bringing up devices");
 	acpi_init();
 	nvme_init();
 	block_init();
 	part_scan();
 	part_print();
 	boot_stage("storage-scan");
+	fb_splash_show(50, "Scanning storage");
 	fat32_mount();
 	fat32_vfs_init();
 	exfat_mount();
 	usb_fat32_mount();
 	ext2_mount_all();
+	fb_splash_show(62, "Mounting filesystems");
 	persist_log_init();
 	{
 		char crash_buf[256];
@@ -103,6 +109,7 @@ void uefi_kernel_main(void)
 	net_init();
 	hda_init();
 	boot_stage("net-hda");
+	fb_splash_show(74, "Preparing system");
 
 	printk("total memory: %llu MiB, free: %llu KiB\n",
 	       (unsigned long long)(total_memory_bytes() >> 20),
@@ -118,6 +125,7 @@ void uefi_kernel_main(void)
 
 	printk("boot self-test: OK\n");
 	boot_stage("selftests");
+	fb_splash_show(86, "Checking kernel");
 
 	sched_init();
 	smp_start_aps();
@@ -134,6 +142,7 @@ void uefi_kernel_main(void)
 	if (procfs_init() < 0)
 		panic("procfs init failed");
 	boot_stage("sched-initramfs");
+	fb_splash_show(95, "Starting desktop");
 
 	/* The desktop owns the framebuffer from here on; kernel messages still
 	 * land in the VT ring and UART for the terminal panel and logs. */
@@ -148,6 +157,7 @@ void uefi_kernel_main(void)
 	persist_log_write("userland init started");
 	persist_boot_mark();
 	boot_stage("userspace");
+	fb_splash_show(100, "Starting desktop");
 	printk("boot: userspace started at %llu ms\n",
 	       (unsigned long long)boot_elapsed_ms());
 

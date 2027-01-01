@@ -318,16 +318,9 @@ static int ahci_submit(u64 lba, u32 count, void *buf, int is_write, int flush,
 
 static int ahci_wait_slot(int slot, int flush)
 {
-	struct task *task_first(void);
 	u32 i;
 	int ret = 0;
-	int early = !task_first();
 	u64 saved = ahci_flags_save();
-
-	/* Before sched_init the boot path runs with IF clear; open it briefly
-	 * so the MSI completion path is exercised instead of only polling. */
-	if (early)
-		__asm__ volatile("sti" ::: "memory");
 
 	for (i = 0; i < AHCI_SLOT_TIMEOUT; i++) {
 		u64 flags = ahci_flags_save();
@@ -363,8 +356,6 @@ static int ahci_wait_slot(int slot, int flush)
 	slot_free(slot);
 	ret = -1;
 out:
-	if (early)
-		__asm__ volatile("cli" ::: "memory");
 	ahci_flags_restore(saved);
 	return ret;
 }

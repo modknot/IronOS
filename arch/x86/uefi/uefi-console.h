@@ -32,5 +32,8 @@ void fb_clear(u32 rgb);
 void fb_putc(char ch);
 void fb_puts(const char *s);
 void fb_console_clear(void);
+void fb_splash_show(int percent, const char *label);
+void fb_splash_error(const char *msg);
+int fb_splash_is_active(void);
 
 #endif /* _IRONOS_UEFI_CONSOLE_H */

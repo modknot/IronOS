@@ -28,8 +28,10 @@ int ironos_main(int argc, char **argv)
 			desktop_pid = -1;
 		if (shell_pid > 0 && io_try_wait(shell_pid, &code) > 0)
 			shell_pid = -1;
-		if (desktop_pid < 0 && shell_pid < 0)
+		if (desktop_pid < 0)
 			desktop_pid = spawn_program("/bin/desktop.apc");
+		if (shell_pid < 0)
+			shell_pid = spawn_program("/bin/sh.apc");
 		io_sleep(100);
 	}
 }

@@ -455,17 +455,19 @@ static void task_reap(struct task *keep)
 	}
 }
 
-void sched_init(void)
+/*
+ * task_current() reaches sched_percpu through %gs.  Early boot code may run
+ * VFS permission checks before sched_init(), so install GS_BASE and a root
+ * main_task as soon as the kernel page table is active.
+ */
+void sched_early_init(void)
 {
 	memset(sched_percpu, 0, sizeof(sched_percpu));
 	sched_percpu[0].self = &sched_percpu[0];
 	wrmsr_cpu(MSR_GS_BASE, (u64)(uintptr_t)&sched_percpu[0]);
 	wrmsr_cpu(MSR_KERNEL_GS_BASE, 0);
-	fpu_enable();
-	fpu_default_init(&default_fpu);
-	memset(&main_task, 0, sizeof(main_task));
-	memcpy(&main_task.fpu, &default_fpu, sizeof(main_task.fpu));
 
+	memset(&main_task, 0, sizeof(main_task));
 	main_task.pid = 0;
 	main_task.tgid = 0;
 	main_signal.refs = 1;
@@ -493,6 +495,14 @@ void sched_init(void)
 	all_head = &main_task;
 	current = &main_task;
 	sched_percpu[0].idle = &main_task;
+}
+
+void sched_init(void)
+{
+	fpu_enable();
+	fpu_default_init(&default_fpu);
+	sched_early_init();
+	memcpy(&main_task.fpu, &default_fpu, sizeof(main_task.fpu));
 	kernel_cr3_save = kernel_pagetable_cr3();
 
 	printk("sched: round-robin scheduler up (%u ms slice)\n",

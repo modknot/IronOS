@@ -9,6 +9,8 @@ void console_write(const char *s, size_t len);
 void console_clear(void);
 void console_register_fb(void (*putc_fn)(char), void (*clear_fn)(void));
 void console_detach_fb(void);
+void console_register_panic(void (*fn)(const char *));
+void console_panic_screen(const char *msg);
 void console_register_dirty(void (*fn)(void));
 void console_disable_vga(void);
 

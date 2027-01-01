@@ -201,6 +201,14 @@ int vsnprintf(char *buf, size_t size, const char *fmt, va_list args)
 			emit_number(&o, v, 10, width, flags, 0, 0);
 			break;
 		}
+		case 'o': {
+			unsigned long long v = long_mode ? va_arg(args, unsigned long long)
+							 : is_long ? va_arg(args, unsigned long long)
+							 : (unsigned long long)va_arg(args, unsigned int);
+
+			emit_number(&o, v, 8, width, flags, 0, 0);
+			break;
+		}
 		case 'x':
 		case 'X': {
 			unsigned long long v = long_mode ? va_arg(args, unsigned long long)

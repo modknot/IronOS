@@ -124,6 +124,8 @@ void fb_putc(char ch)
 	u32 fgc = fb_pack(fg_rgb);
 	u32 bgc = fb_pack(bg_rgb);
 
+	if (fb_splash_is_active())
+		return;
 	if (ch == '\r') {
 		cur_col = 0;
 		return;
@@ -169,5 +171,7 @@ void fb_puts(const char *s)
 
 void fb_console_clear(void)
 {
+	if (fb_splash_is_active())
+		return;
 	fb_clear(bg_rgb);
 }

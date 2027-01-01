@@ -134,6 +134,7 @@ struct task {
 
 struct pt_regs;
 
+void sched_early_init(void);
 void sched_init(void);
 struct task *task_create(void (*fn)(void), const char *name);
 struct task *task_create_user(u64 cr3, u64 entry, u64 stack, u64 user_arg,

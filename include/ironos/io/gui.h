@@ -30,6 +30,7 @@ int gui_settings_save(void);
 int gui_settings_reset(void);
 const char *gui_settings_status(void);
 int gui_lock_screen(void);
+void gui_login_init(void);
 int gui_is_locked(void);
 int gui_lock_input(int c);
 void gui_lock_paint(void);

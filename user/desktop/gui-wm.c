@@ -196,6 +196,7 @@ void gui_wm_init(void)
 	gui_pkg_init();
 	wallpaper_init();
 	alloc_caches();
+	gui_login_init();
 
 	gui_mark_dirty();
 }

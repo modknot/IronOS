@@ -12,6 +12,7 @@ UEFI_C_SRCS := \
 	arch/x86/uefi/uefi_main.c \
 	arch/x86/uefi/uefi-kernel.c \
 	arch/x86/uefi/uefi-console.c \
+	arch/x86/uefi/uefi-splash.c \
 	arch/x86/kernel/setup.c \
 	arch/x86/kernel/smp.c \
 	arch/x86/kernel/traps.c \

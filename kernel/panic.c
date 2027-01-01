@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 #include <asm/io.h>
+#include <kernel/console.h>
 #include <kernel/printk.h>
 #include <kernel/types.h>
 #include <kernel/persist.h>
@@ -16,6 +17,7 @@ void panic(const char *fmt, ...)
 	va_end(args);
 
 	(void)persist_crash_write(buf);
+	console_panic_screen(buf);
 	printk("\nKERNEL PANIC: %s\n", buf);
 	printk("System halted.\n");
 

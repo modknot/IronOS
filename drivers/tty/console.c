@@ -14,6 +14,7 @@
 
 static void (*console_fb_putc)(char);
 static void (*console_fb_clear)(void);
+static void (*console_panic_fn)(const char *);
 static void (*console_dirty)(void);
 static volatile u32 console_generation;
 static int vga_off;
@@ -68,6 +69,17 @@ void console_detach_fb(void)
 {
 	console_fb_putc = 0;
 	console_fb_clear = 0;
+}
+
+void console_register_panic(void (*fn)(const char *))
+{
+	console_panic_fn = fn;
+}
+
+void console_panic_screen(const char *msg)
+{
+	if (console_panic_fn)
+		console_panic_fn(msg);
 }
 
 void console_register_dirty(void (*fn)(void))

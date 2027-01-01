@@ -857,8 +857,32 @@ void shell_init(void)
 		shell_auth_state = SHELL_AUTH_BLOCKED;
 }
 
+static void shell_refresh_setup_state(void)
+{
+	int status;
+
+	if (shell_auth_state != SHELL_AUTH_SETUP_PASSWORD &&
+	    shell_auth_state != SHELL_AUTH_SETUP_CONFIRM)
+		return;
+	status = io_auth_database_load();
+	if (status == 0) {
+		memset(auth_name, 0, sizeof(auth_name));
+		memset(auth_password, 0, sizeof(auth_password));
+		shell_auth_state = SHELL_AUTH_LOGIN_NAME;
+		io_print("\naccount setup is ready\n");
+		shell_print_prompt();
+	} else if (status != -ENOENT) {
+		auth_database_error = status;
+		shell_auth_state = SHELL_AUTH_BLOCKED;
+		io_print("\nauthentication unavailable (error %d); attach a writable ext2 volume\n",
+			 status);
+	}
+}
+
 void shell_run(void)
 {
+	u32 check_count = 0;
+
 	shell_begin();
 	(void)io_tty_set_foreground((uint32_t)io_getpid());
 	for (;;) {
@@ -866,6 +890,10 @@ void shell_run(void)
 		long n;
 		long i;
 
+		if (++check_count >= 20) {
+			check_count = 0;
+			shell_refresh_setup_state();
+		}
 		shell_job_tick();
 		if (shell_fg_pid) {
 			io_sleep(5);
