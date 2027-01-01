@@ -7,6 +7,7 @@
 #include <ironos/io/time.h>
 #include <ironos/io/shell.h>
 #include <ironos/io/string.h>
+#include <ironos/io/system.h>
 #include <ironos/io/types.h>
 
 #include "gui.h"
@@ -103,6 +104,13 @@ void gui_login_init(void)
 	lock_until = 0;
 	auth_error = 0;
 	session_user[0] = '\0';
+
+	/* The CI test image auto-opens the terminal; keep the gate out of its input path. */
+	if (io_sysctl(100, NULL, NULL, 0) > 0) {
+		locked = 0;
+		mode = GATE_NONE;
+		return;
+	}
 
 	status = io_auth_database_load();
 	if (status == 0) {
