@@ -125,10 +125,10 @@ boot_cycle() {
 		sleep 0.2
 	done
 	expect "login name:" 180
-	send_line root
+	send_line overlord
 	expect "password:" 60
 	send_line ironos123
-	expect "welcome, root" 120
+	expect "welcome, overlord" 120
 	expect "ironos:/ #" 60
 }
 

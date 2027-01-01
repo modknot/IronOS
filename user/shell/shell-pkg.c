@@ -62,7 +62,7 @@ void cmd_install(struct io_node *cwd, int argc, char **argv)
 	int ret;
 
 	if (io_auth_cred()->uid != 0) {
-		io_print("install: requires root\n");
+		io_print("install: requires overlord\n");
 		return;
 	}
 	if (argc < 2 || argc > 3 ||
@@ -307,7 +307,7 @@ void cmd_pkg(struct io_node *cwd, int argc, char **argv)
 	if (argc == 3 && !strcmp(argv[1], "rollback") &&
 	    package_name_valid(argv[2])) {
 		if (io_auth_cred()->uid != 0) {
-			io_print("pkg: rollback requires root\n");
+			io_print("pkg: rollback requires overlord\n");
 			return;
 		}
 		ret = pkg_rollback_restore(argv[2]);
@@ -322,7 +322,7 @@ void cmd_pkg(struct io_node *cwd, int argc, char **argv)
 		io_print("  formats: only app and lib records; no scripts or hooks\n");
 		io_print("  paths: single file names, no directories or dot entries\n");
 		io_print("  modes: apps 0755, libraries 0644, label public_content_t\n");
-		io_print("  privilege: install/remove/repo changes require root\n");
+		io_print("  privilege: install/remove/repo changes require overlord\n");
 		io_print("  integrity: CRC32 payload, Ed25519 metadata, SHA-256 fetch\n");
 		return;
 	}
@@ -334,7 +334,7 @@ void cmd_pkg(struct io_node *cwd, int argc, char **argv)
 	if (argc == 3 && !strcmp(argv[1], "remove") &&
 	    package_name_valid(argv[2])) {
 		if (io_auth_cred()->uid != 0) {
-			io_print("pkg: remove requires root\n");
+			io_print("pkg: remove requires overlord\n");
 			return;
 		}
 		ret = package_remove(argv[2]);
@@ -361,7 +361,7 @@ void cmd_pkg(struct io_node *cwd, int argc, char **argv)
 		return;
 	}
 	if (io_auth_cred()->uid != 0) {
-		io_print("pkg: remove requires root\n");
+		io_print("pkg: remove requires overlord\n");
 		return;
 	}
 	snprintf(path, sizeof(path), "/iron/%s/%s",

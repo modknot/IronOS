@@ -615,7 +615,7 @@ static int install_archive(struct io_node *cwd, const char *archive_path)
 	int ret;
 
 	if (io_auth_cred()->uid != 0) {
-		io_print("pkg: install requires root\n");
+		io_print("pkg: install requires overlord\n");
 		return -EPERM;
 	}
 	source = io_fs_lookup(archive_path, cwd);

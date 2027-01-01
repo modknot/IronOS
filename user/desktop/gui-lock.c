@@ -106,8 +106,8 @@ void gui_login_init(void)
 
 	status = io_auth_database_load();
 	if (status == 0) {
-		strcpy(username, "root");
-		username_len = 4;
+		strcpy(username, IO_AUTH_ROOT_NAME);
+		username_len = (u32)strlen(username);
 		focus = 1;
 	} else if (status == -ENOENT) {
 		mode = GATE_SETUP_1;
@@ -242,8 +242,8 @@ static void submit_setup_2(void)
 		if (ret == -EEXIST) {
 			clear_secrets();
 			mode = GATE_LOGIN;
-			strcpy(username, "root");
-			username_len = 4;
+			strcpy(username, IO_AUTH_ROOT_NAME);
+			username_len = (u32)strlen(username);
 			focus = 1;
 			failed = 0;
 			set_notice(gui_l("Account already exists. Sign in.",
@@ -258,14 +258,14 @@ static void submit_setup_2(void)
 	}
 	clear_secrets();
 	mode = GATE_LOGIN;
-	strcpy(username, "root");
-	username_len = 4;
+	strcpy(username, IO_AUTH_ROOT_NAME);
+	username_len = (u32)strlen(username);
 	focus = 1;
 	attempts = 0;
 	lock_until = 0;
 	failed = 0;
-	set_notice(gui_l("Root password saved. Sign in.",
-			 "root 密码已设置，请输入密码登录"), 1);
+	set_notice(gui_l("Overlord password saved. Sign in.",
+			 "overlord 密码已设置，请输入密码登录"), 1);
 	gui_mark_dirty();
 }
 
@@ -696,8 +696,8 @@ static void paint_setup(const struct gate_layout *g, int step)
 	snprintf(stepbuf, sizeof(stepbuf),
 		 gui_l("First boot - step %d of 2", "首次启动 · 第 %d 步 / 共 2 步"),
 		 step);
-	title = step == 1 ? gui_l("Set root password", "设置 root 密码") :
-			    gui_l("Confirm root password", "再次输入 root 密码");
+	title = step == 1 ? gui_l("Set overlord password", "设置 overlord 密码") :
+			    gui_l("Confirm overlord password", "再次输入 overlord 密码");
 	gfx_text_bold_size_transparent(cx - gfx_text_width_size(title, FONT_PX_TITLE) / 2,
 				       yy, title, gui_theme_text(), FONT_PX_TITLE);
 	draw_centered(x, cw, yy + gui_scale_px(34), stepbuf,
@@ -758,7 +758,7 @@ static void paint_locked(const struct gate_layout *g)
 	gfx_text_bold_size_transparent(cx - gfx_text_width_size(title, FONT_PX_TITLE) / 2,
 				       yy, title, gui_theme_text(), FONT_PX_TITLE);
 	snprintf(line, sizeof(line), gui_l("Sign in as %s", "登录身份：%s"),
-		 username[0] ? username : "root");
+		 username[0] ? username : IO_AUTH_ROOT_NAME);
 	draw_centered(x, cw, yy + gui_scale_px(36), line,
 		      gui_theme_muted(), FONT_PX_CAPTION);
 	draw_label(left, yy + gui_scale_px(74), gui_l("Password", "密码"));

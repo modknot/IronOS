@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
+#include <ironos/io/auth.h>
 #include <ironos/io/gfx.h>
 #include <ironos/io/gui.h>
 #include <ironos/io/locale-data.h>
@@ -466,7 +467,7 @@ void paint_settings(const struct window *w)
 				  gui_l("Administrator", "管理员"),
 				  gui_theme_text(), FONT_PX_BODY);
 	gfx_text_size_transparent(w->x + gui_scale_px(58),
-				  body_top + gui_scale_px(42), "root",
+				  body_top + gui_scale_px(42), IO_AUTH_ROOT_NAME,
 				  gui_theme_muted(), FONT_PX_CAPTION);
 
 	{

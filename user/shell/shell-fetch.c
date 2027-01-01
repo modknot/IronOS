@@ -506,7 +506,7 @@ int pkg_fetch_to(const char *url, const char *sha256_text,
 	int final_ok = 0;
 
 	if (io_auth_cred()->uid != 0) {
-		io_print("pkg: fetch requires root\n");
+		io_print("pkg: fetch requires overlord\n");
 		return -EPERM;
 	}
 	memset(&parsed, 0, sizeof(parsed));

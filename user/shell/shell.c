@@ -291,13 +291,13 @@ void shell_run_argv(int argc, char **argv)
 		shell_clear_credentials();
 		io_print("logged out\n");
 	} else if (!strcmp(argv[0], "su")) {
-		const char *target = argc > 1 ? argv[1] : "root";
+		const char *target = argc > 1 ? argv[1] : IO_AUTH_ROOT_NAME;
 
 		if (strlen(target) > IO_AUTH_NAME_MAX) {
 			io_print("su: invalid account name\n");
 		} else if (io_auth_cred()->uid == 0 &&
-			   !strcmp(target, "root")) {
-			io_print("already root\n");
+			   !strcmp(target, IO_AUTH_ROOT_NAME)) {
+			io_print("already overlord\n");
 		} else {
 			strncpy(auth_target, target, sizeof(auth_target) - 1);
 			shell_auth_state = SHELL_AUTH_SU_PASSWORD;
@@ -320,12 +320,12 @@ void shell_run_argv(int argc, char **argv)
 			shell_join_args(argc, argv, 1, sudo_command,
 					sizeof(sudo_command));
 			shell_auth_state = SHELL_AUTH_SUDO_PASSWORD;
-			io_print("root password: ");
+			io_print("overlord password: ");
 		}
 	} else if (!strcmp(argv[0], "useradd")) {
 		if (argc != 2 || io_auth_cred()->uid != 0 ||
 		    strlen(argv[1]) > IO_AUTH_NAME_MAX) {
-			io_print("usage: useradd <name> (root only)\n");
+			io_print("usage: useradd <name> (overlord only)\n");
 		} else {
 			strncpy(auth_pending_user, argv[1],
 				sizeof(auth_pending_user) - 1);
@@ -334,7 +334,7 @@ void shell_run_argv(int argc, char **argv)
 		}
 	} else if (!strcmp(argv[0], "userdel")) {
 		if (argc != 2 || io_auth_cred()->uid != 0) {
-			io_print("usage: userdel <name> (root only; home is retained)\n");
+			io_print("usage: userdel <name> (overlord only; home is retained)\n");
 		} else {
 			int ret = io_auth_delete_user(argv[1]);
 
@@ -435,29 +435,29 @@ void shell_run_argv(int argc, char **argv)
 		if (io_auth_cred()->uid == 0)
 			cmd_fatls();
 		else
-			io_print("fatls: requires root\n");
+			io_print("fatls: requires overlord\n");
 	} else if (!strcmp(argv[0], "fatcat")) {
 		if (io_auth_cred()->uid == 0)
 			cmd_fatcat(shell_cwd, argc, argv);
 		else
-			io_print("fatcat: requires root\n");
+			io_print("fatcat: requires overlord\n");
 	}
 	else if (!strcmp(argv[0], "fatput")) {
 		if (io_auth_cred()->uid == 0)
 			cmd_fatput(argc, argv);
 		else
-			io_print("fatput: requires root\n");
+			io_print("fatput: requires overlord\n");
 	}
 	else if (!strcmp(argv[0], "fatfs")) {
 		if (io_auth_cred()->uid == 0)
 			cmd_fatfs();
 		else
-			io_print("fatfs: requires root\n");
+			io_print("fatfs: requires overlord\n");
 	} else if (!strcmp(argv[0], "ntfsw")) {
 		if (io_auth_cred()->uid == 0)
 			cmd_ntfsw();
 		else
-			io_print("ntfsw: requires root\n");
+			io_print("ntfsw: requires overlord\n");
 	}
 	else if (!strcmp(argv[0], "settings"))
 		cmd_settings(argc, argv);
@@ -523,7 +523,7 @@ void shell_run_argv(int argc, char **argv)
 		if (io_auth_cred()->uid == 0)
 			cmd_reboot();
 		else
-			io_print("reboot: requires root\n");
+			io_print("reboot: requires overlord\n");
 	} else if (!strcmp(argv[0], "audit")) {
 		cmd_audit(argc, argv);
 	} else if (!strcmp(argv[0], "clip")) {
@@ -536,12 +536,12 @@ void shell_run_argv(int argc, char **argv)
 		if (io_auth_cred()->uid == 0)
 			cmd_poweroff();
 		else
-			io_print("poweroff: requires root\n");
+			io_print("poweroff: requires overlord\n");
 	} else if (!strcmp(argv[0], "suspend")) {
 		if (io_auth_cred()->uid == 0)
 			cmd_suspend();
 		else
-			io_print("suspend: requires root\n");
+			io_print("suspend: requires overlord\n");
 	}
 	else
 		io_print("%s: command not found\n", argv[0]);
@@ -583,10 +583,10 @@ static void shell_print_prompt(void)
 		       auth_database_error);
 		return;
 	case SHELL_AUTH_SETUP_PASSWORD:
-		io_print("first boot: set root password (8-63 chars): ");
+		io_print("first boot: set overlord password (8-63 chars): ");
 		return;
 	case SHELL_AUTH_SETUP_CONFIRM:
-		io_print("confirm root password: ");
+		io_print("confirm overlord password: ");
 		return;
 	case SHELL_AUTH_LOGIN_NAME:
 		io_print("login name: ");
@@ -598,7 +598,7 @@ static void shell_print_prompt(void)
 		io_print("password for %s: ", auth_target);
 		return;
 	case SHELL_AUTH_SUDO_PASSWORD:
-		io_print("root password: ");
+		io_print("overlord password: ");
 		return;
 	case SHELL_AUTH_USERADD_PASSWORD:
 		io_print("new password for %s: ", auth_pending_user);
@@ -657,10 +657,10 @@ static void shell_process_line(char *line)
 		if (ret < 0) {
 			auth_database_error = ret;
 			shell_auth_state = SHELL_AUTH_BLOCKED;
-			io_print("could not save root credentials: %d\n", ret);
+			io_print("could not save overlord credentials: %d\n", ret);
 		} else {
 			shell_auth_state = SHELL_AUTH_LOGIN_NAME;
-			io_print("root password saved\n");
+			io_print("overlord password saved\n");
 		}
 		break;
 	case SHELL_AUTH_LOGIN_NAME:
@@ -696,7 +696,7 @@ static void shell_process_line(char *line)
 		}
 		break;
 	case SHELL_AUTH_SUDO_PASSWORD:
-		ret = shell_authenticate("root", line, &credentials);
+		ret = shell_authenticate(IO_AUTH_ROOT_NAME, line, &credentials);
 		if (ret < 0) {
 			io_print("sudo: authentication failed\n");
 		} else {
@@ -705,7 +705,7 @@ static void shell_process_line(char *line)
 
 			shell_set_credentials(&credentials);
 			memcpy(original_name, auth_name, sizeof(auth_name));
-			strcpy(auth_name, "root");
+			strcpy(auth_name, IO_AUTH_ROOT_NAME);
 			shell_auth_state = SHELL_AUTHENTICATED;
 			argc = shell_tokenize(sudo_command, argv, SHELL_ARG_MAX);
 			shell_run_argv(argc, argv);

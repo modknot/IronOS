@@ -289,7 +289,7 @@ void cmd_mexi_create(struct io_node *cwd, const char *name,
 	int ret;
 
 	if (io_auth_cred()->uid != 0) {
-		io_print("pkg: create requires root\n");
+		io_print("pkg: create requires overlord\n");
 		return;
 	}
 	if (!package_component_valid(name, sizeof(header.package_name)) ||

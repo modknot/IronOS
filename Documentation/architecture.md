@@ -185,8 +185,8 @@ non-admin MAC access; `CAP_MAC_ADMIN` remains available for recovery.
 
 The shell requires a mounted ext2 volume at `/iron`; BIOS and UEFI boot paths
 scan the disk for one and do not format disks automatically. First boot
-prompts for a root password and persists a fixed-size account database at
-`/iron/cfg/ironauth.bin` (root-owned, mode 0600, `system_conf_t`). Passwords use PBKDF2-HMAC-SHA-256 with 100,000 rounds
+prompts for an overlord password and persists a fixed-size account database at
+`/iron/cfg/ironauth.bin` (overlord-owned, mode 0600, `system_conf_t`). Passwords use PBKDF2-HMAC-SHA-256 with 100,000 rounds
 and a 128-bit RDRAND salt. If the CPU cannot provide RDRAND, account setup
 fails rather than using a weak fallback. The shell provides `login`, `logout`,
 `su [name]`, `sudo <command>`, `useradd <name>` and `passwd`; it hides password

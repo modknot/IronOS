@@ -105,7 +105,7 @@ backups, and `/iron/users` user home directories.
 
 Programs are x86-64 ELF64 `ET_DYN` images named `.apc`; shared libraries keep
 `.so`. Package archives are named `.mexi` and begin with the 8-byte magic
-`MEXI\r\n\x1a\n`. As root:
+`MEXI\r\n\x1a\n`. As overlord:
 
 ```
 install /iron/work/libdemo.so lib
@@ -132,7 +132,7 @@ resolves missing exact-version dependencies recursively; `pkg search [text]`,
 `pkg info <name>` and `pkg upgrade` read or refresh that index. Upgrades that
 would downgrade an installed package, replace a dependency another package
 pins to a different version, or break an installed dependant are rejected
-before any file is replaced. Installation and removal are root-only.
+before any file is replaced. Installation and removal are overlord-only.
 
 MEXI version 3 is current; version 1 and version 2 archives are still accepted.
 Archives carry package name/version metadata, dependency entries and per-file
@@ -223,7 +223,7 @@ pages (64 KiB). `PIPE` returns a connected read/write pair with a
 1024-byte ring buffer; reads and writes block while full or empty, and a
 closed writer gives EOF or `EPIPE`. `DUP2` duplicates a handle over another
 number, while `PROCS` fills an array of `struct ironos_proc_info` and `KILL`
-sends signal 0..31 to a task (signal 0 checks existence); non-root tasks may
+sends signal 0..31 to a task (signal 0 checks existence); non-overlord tasks may
 only signal tasks with the same uid. A delivered signal sets exit code
 `128 + signal` and wakes a sleeping task. `CONSOLE_READ` blocks for one
 newline-terminated foreground input line and returns `-EINTR` when the job is
@@ -367,7 +367,7 @@ mode. The firmware starts `SETUP.EFI`:
    the last two sectors of the ESP.
 5. Remove the installation medium and boot the disk. The boot manager loads
    slot A, the kernel mounts the ext2 partition at `/iron` and the FAT32 ESP
-   at `/disk`, and the first boot asks for a root password.
+   at `/disk`, and the first boot asks for an overlord password.
 
 The disk needs at least 129 MiB; 128 MiB is rejected without touching the
 disk. On disks larger than the 32-bit MBR sector limit, the installer caps
@@ -624,7 +624,7 @@ interrupts around the kernel call so jiffies advance.
 `SYS_EXIT` marks the task dead and the next `schedule()` reaps it, address
 space included. Tasks also accumulate `cpu_ticks` while running and record
 `start_ms`; `sys_procs` exposes up to 128 entries with CPU time and resident
-page counts, shown by `ps` and `procs.apc`. `SYS_INPUT_INJECT` lets a root
+page counts, shown by `ps` and `procs.apc`. `SYS_INPUT_INJECT` lets an overlord
 task inject key and absolute-pointer events into the shared input queue
 used by the desktop.
 

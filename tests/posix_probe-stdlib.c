@@ -279,21 +279,21 @@ void test_termios_passwd_getopt(void)
 	      "ioctl bad fd");
 
 	pw = getpwuid(0);
-	CHECK(pw && strcmp(pw->pw_name, "root") == 0 &&
+	CHECK(pw && strcmp(pw->pw_name, "overlord") == 0 &&
 	      strcmp(pw->pw_shell, "/bin/sh") == 0 &&
-	      getpwnam("root") == pw, 526, "getpwuid root");
+	      getpwnam("overlord") == pw, 526, "getpwuid overlord");
 	CHECK(getpwnam("no-such-user") == 0, 527, "getpwnam missing");
 	CHECK(getpwuid_r(getuid(), &(struct passwd){0}, buf, sizeof(buf),
 			 &pw) == 0 && pw && pw->pw_uid == getuid(), 528,
 	      "getpwuid_r");
 	gr = getgrgid(0);
-	CHECK(gr && strcmp(gr->gr_name, "root") == 0 &&
-	      getgrnam("root") == gr, 529, "getgrgid root");
+	CHECK(gr && strcmp(gr->gr_name, "overlord") == 0 &&
+	      getgrnam("overlord") == gr, 529, "getgrgid overlord");
 	{
 		gid_t groups[4];
 		int ng = 4;
 
-		CHECK(getgrouplist("root", 0, groups, &ng) == 1 &&
+		CHECK(getgrouplist("overlord", 0, groups, &ng) == 1 &&
 		      ng == 1 && groups[0] == 0, 530, "getgrouplist");
 	}
 

@@ -258,7 +258,7 @@ static const struct ctrl_def page_apps[] = {
 
 static const struct ctrl_def page_accounts[] = {
 	HDR("Your info", "你的信息"),
-	INFO("Administrator", "管理员", "Local account: root", "本地帐户：root"),
+	INFO("Administrator", "管理员", "Local account: overlord", "本地帐户：overlord"),
 	HDR("Account settings", "帐户设置"),
 	TGL(T_ACCT_SYNC, "Sync your settings", "同步你的设置",
 	    "Back up preferences on linked devices", "在关联设备上备份首选项"),

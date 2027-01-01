@@ -6,6 +6,7 @@
 
 #define AUTH_NAME_MAX 15
 #define AUTH_PASSWORD_MAX 63
+#define AUTH_ROOT_NAME "overlord"
 
 int auth_database_load(void);
 int auth_root_setup(const char *password);

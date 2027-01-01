@@ -114,7 +114,7 @@ int authsys_escalate(const char *password)
 
 	if (!password)
 		return -EINVAL;
-	ret = auth_login("root", password, &cred);
+	ret = auth_login(AUTH_ROOT_NAME, password, &cred);
 	if (ret < 0)
 		return ret;
 	current = security_current_cred();

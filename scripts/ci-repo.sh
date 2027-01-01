@@ -187,10 +187,10 @@ expect() {
 }
 
 expect "login name:" 180
-send_line root
+send_line overlord
 expect "password:" 60
 send_line ironos123
-expect "welcome, root" 120
+expect "welcome, overlord" 120
 expect "ironos:/ #" 60
 
 guest_cmd "pkg repo add http://10.0.2.2:8010 $pub" 'repository configured' 20

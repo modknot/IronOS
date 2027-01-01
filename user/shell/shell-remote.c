@@ -78,7 +78,7 @@ void cmd_vnc(int argc, char **argv)
 		int has_pass;
 
 		if (io_auth_cred()->uid != 0) {
-			io_print("vnc: requires root\n");
+			io_print("vnc: requires overlord\n");
 			return;
 		}
 		pid = vnc_find_pid();
@@ -115,7 +115,7 @@ void cmd_vnc(int argc, char **argv)
 		long pid = vnc_find_pid();
 
 		if (io_auth_cred()->uid != 0) {
-			io_print("vnc: requires root\n");
+			io_print("vnc: requires overlord\n");
 			return;
 		}
 		if (pid <= 0) {
@@ -135,7 +135,7 @@ void cmd_vnc(int argc, char **argv)
 		const char *pw;
 
 		if (io_auth_cred()->uid != 0) {
-			io_print("vnc: requires root\n");
+			io_print("vnc: requires overlord\n");
 			return;
 		}
 		if (argc < 3) {

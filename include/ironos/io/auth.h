@@ -10,6 +10,7 @@ extern "C" {
 
 #define IO_AUTH_NAME_MAX 15
 #define IO_AUTH_PASSWORD_MAX 63
+#define IO_AUTH_ROOT_NAME "overlord"
 #define IO_CRED_GROUP_MAX 8
 #define IO_CRED_DOMAIN_MAX 32
 #define IO_CRED_LABEL_MAX 64

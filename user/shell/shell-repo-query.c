@@ -68,7 +68,7 @@ int pkg_repo_install(const char *name, const char *version)
 	int cached = 0;
 
 	if (io_auth_cred()->uid != 0) {
-		io_print("pkg: install requires root\n");
+		io_print("pkg: install requires overlord\n");
 		return -EPERM;
 	}
 	ret = load_config(&config);

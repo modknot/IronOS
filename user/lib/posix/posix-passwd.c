@@ -22,9 +22,9 @@ static void fill_pw(uid_t uid)
 	strcpy(pw_passwd, "x");
 	strcpy(pw_shell, "/bin/sh");
 	if (uid == 0) {
-		strcpy(pw_name, "root");
-		strcpy(pw_gecos, "root");
-		strcpy(pw_dir, "/root");
+		strcpy(pw_name, "overlord");
+		strcpy(pw_gecos, "overlord");
+		strcpy(pw_dir, "/overlord");
 	} else if (uid == me) {
 		strcpy(pw_name, "user");
 		strcpy(pw_gecos, "IronOS User");
@@ -55,7 +55,7 @@ struct passwd *getpwnam(const char *name)
 
 	if (!name)
 		return 0;
-	if (strcmp(name, "root") == 0)
+	if (strcmp(name, "overlord") == 0)
 		return getpwuid(0);
 	if (strcmp(name, "user") == 0 || strcmp(name, "nobody") == 0)
 		return getpwuid(strcmp(name, "nobody") == 0 ? (uid_t)65534 : me);
@@ -141,7 +141,7 @@ static void fill_gr(gid_t gid)
 	memset(&gr, 0, sizeof(gr));
 	strcpy(gr_passwd, "x");
 	if (gid == 0)
-		strcpy(gr_name, "root");
+		strcpy(gr_name, "overlord");
 	else if (gid == getgid())
 		strcpy(gr_name, "users");
 	else
@@ -162,7 +162,7 @@ struct group *getgrnam(const char *name)
 {
 	if (!name)
 		return 0;
-	if (strcmp(name, "root") == 0)
+	if (strcmp(name, "overlord") == 0)
 		return getgrgid(0);
 	if (strcmp(name, "users") == 0)
 		return getgrgid(getgid());

@@ -412,7 +412,14 @@ static int locate_database(void)
 		status = -EINVAL;
 		goto out;
 	}
-	if (strcmp(database.accounts[0].name, "root") ||
+	if (database.accounts[0].uid == 0 &&
+	    !strcmp(database.accounts[0].name, "root")) {
+		memset(database.accounts[0].name, 0,
+		       sizeof(database.accounts[0].name));
+		strcpy(database.accounts[0].name, AUTH_ROOT_NAME);
+		migrate_legacy = 1;
+	}
+	if (strcmp(database.accounts[0].name, AUTH_ROOT_NAME) ||
 	    database.accounts[0].uid != 0) {
 		status = -EINVAL;
 		goto out;
@@ -584,7 +591,7 @@ int auth_root_setup(const char *password)
 	database.count = 1;
 	database.next_uid = 1000;
 	root = &database.accounts[0];
-	strcpy(root->name, "root");
+	strcpy(root->name, AUTH_ROOT_NAME);
 	root->uid = 0;
 	root->gid = 0;
 	status = create_password_hash(password, root);
@@ -636,7 +643,7 @@ int auth_add_user(const char *name, const char *password)
 	int ret;
 
 	if (!security_has_cap(CAP_SETUID) || !valid_username(name) ||
-	    !strcmp(name, "root") || !valid_password(password))
+	    !strcmp(name, AUTH_ROOT_NAME) || !valid_password(password))
 		return -EPERM;
 	ret = locate_database();
 	if (ret < 0)
@@ -677,7 +684,7 @@ int auth_delete_user(const char *name)
 
 	if (!security_has_cap(CAP_SETUID) || !valid_username(name))
 		return -EPERM;
-	if (!strcmp(name, "root"))
+	if (!strcmp(name, AUTH_ROOT_NAME))
 		return -EPERM;
 	ret = locate_database();
 	if (ret < 0)

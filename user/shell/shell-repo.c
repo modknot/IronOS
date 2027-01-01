@@ -735,7 +735,7 @@ void cmd_pkg_repo(struct io_node *cwd, int argc, char **argv)
 
 	(void)cwd;
 	if (io_auth_cred()->uid != 0) {
-		io_print("pkg: repository management requires root\n");
+		io_print("pkg: repository management requires overlord\n");
 		return;
 	}
 	if ((argc == 4 || argc == 5) && !strcmp(argv[1], "add")) {

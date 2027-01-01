@@ -309,15 +309,15 @@ expect() {
 	fi
 }
 
-expect "first boot: set root password" 180
+expect "first boot: set overlord password" 180
 send_line ironos123
-expect "confirm root password" 60
+expect "confirm overlord password" 60
 send_line ironos123
 expect "login name:" 120
-send_line root
+send_line overlord
 expect "password:" 60
 send_line ironos123
-expect "welcome, root" 120
+expect "welcome, overlord" 120
 expect "ironos:/ #" 60
 for app in init sh desktop edit files procs vnc; do
 	if [[ "$buf" != *"initramfs: /bin/$app.apc "* ]]; then

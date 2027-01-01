@@ -384,8 +384,8 @@ int main(void)
 	assert(!memcmp(content, shadow_data, sizeof(content)));
 	assert(auth_root_setup("root-test-password") == 0);
 	assert(auth_database_load() == 0);
-	assert(auth_login("root", "wrong-password", &credentials) == -EACCES);
-	assert(auth_login("root", "root-test-password", &credentials) == 0);
+	assert(auth_login("overlord", "wrong-password", &credentials) == -EACCES);
+	assert(auth_login("overlord", "root-test-password", &credentials) == 0);
 	assert(credentials.uid == 0 && (credentials.caps & CAP_SETUID));
 	assert(auth_add_user("alice", "alice-test-password") == 0);
 	assert(auth_add_user("bob", "bob-test-password") == 0);
@@ -416,7 +416,7 @@ int main(void)
 	*security_current_cred() = credentials;
 	assert(vfs_unlink(ramfs_root(), "/iron/work/alice-file") == -EPERM);
 	assert(vfs_lookup_path("/iron/users/alice/docs", ramfs_root()) == NULL);
-	assert(auth_login("root", "root-test-password", &credentials) == 0);
+	assert(auth_login("overlord", "root-test-password", &credentials) == 0);
 	*security_current_cred() = credentials;
 	assert(auth_login("alice", "alice-new-password", &credentials) == 0);
 	*security_current_cred() = credentials;
@@ -435,7 +435,7 @@ int main(void)
 	assert(vfs_unlink(ramfs_root(), "/iron/work/alice-file") == 0);
 	assert(vfs_lookup_path("/iron/work/alice-file", ramfs_root()) == NULL);
 	assert(vfs_rmdir(ramfs_root(), "/iron/users/alice/docs") == 0);
-	assert(auth_login("root", "root-test-password", &credentials) == 0);
+	assert(auth_login("overlord", "root-test-password", &credentials) == 0);
 	*security_current_cred() = credentials;
 	{
 		struct inode *dir;
@@ -510,13 +510,13 @@ int main(void)
 	assert(vfs_truncate(policy_inode, sizeof(policy_text) - 1) == 0);
 	security_init();
 	assert(security_policy_ready());
-	assert(auth_delete_user("root") == -EPERM);
+	assert(auth_delete_user("overlord") == -EPERM);
 	assert(auth_delete_user("bob") == 0);
 	assert(auth_login("bob", "bob-test-password", &credentials) == -EACCES);
 	assert(auth_add_user("carol", "carol-test-password") == 0);
 	assert(auth_login("carol", "carol-test-password", &credentials) == 0);
 	assert(credentials.uid == 1002);
-	assert(auth_login("root", "root-test-password", &credentials) == 0);
+	assert(auth_login("overlord", "root-test-password", &credentials) == 0);
 	*security_current_cred() = credentials;
 	auth_file = vfs_lookup_path("/iron/cfg/ironauth.bin", ramfs_root());
 	assert(auth_file);
@@ -537,7 +537,23 @@ int main(void)
 	assert(auth_database_load() == 0);
 	assert(auth_login("carol", "carol-test-password", &credentials) == 0);
 	assert(credentials.uid == 1002);
-	assert(auth_login("root", "root-test-password", &credentials) == 0);
+	assert(auth_login("overlord", "root-test-password", &credentials) == 0);
+	*security_current_cred() = credentials;
+	memset(&current_database, 0, sizeof(current_database));
+	assert(vfs_read(auth_file, &current_database, sizeof(current_database), 0) ==
+	       sizeof(current_database));
+	strcpy(current_database.accounts[0].name, "root");
+	current_database.crc = crc32_buf(&current_database,
+					 offsetof(struct test_auth_database_v2, crc));
+	assert(vfs_write(auth_file, &current_database, sizeof(current_database),
+			 0) == sizeof(current_database));
+	assert(auth_database_load() == 0);
+	assert(auth_login("root", "root-test-password", &credentials) == -EACCES);
+	assert(auth_login("overlord", "root-test-password", &credentials) == 0);
+	memset(&current_database, 0, sizeof(current_database));
+	assert(vfs_read(auth_file, &current_database, sizeof(current_database), 0) ==
+	       sizeof(current_database));
+	assert(!strcmp(current_database.accounts[0].name, "overlord"));
 	*security_current_cred() = credentials;
 	assert(auth_add_user("dave", "dave-test-password") == 0);
 	assert(auth_login("dave", "dave-test-password", &credentials) == 0);
