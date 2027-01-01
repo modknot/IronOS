@@ -3,44 +3,126 @@
 #include <ironos/io/gfx.h>
 #include <ironos/io/font.h>
 #include <ironos/io/gui.h>
+#include <ironos/io/locale.h>
+#include <ironos/io/locale-data.h>
 #include <ironos/io/persist.h>
 #include <ironos/io/print.h>
 #include <ironos/io/string.h>
 #include <ironos/io/types.h>
 
 #include "gui.h"
+#include "gui-settings.h"
 
 enum {
-	ACCENT_ICE = 0,
+	ACCENT_BLUE = 0,
 	ACCENT_VIOLET,
 	ACCENT_MINT,
 	ACCENT_COUNT
 };
 
-static int language_zh = 1;
-static int theme_dark = 1;
-static int clock_24h = 1;
-static int wallpaper_aurora = 1;
-static int accent = ACCENT_ICE;
-static int animations = 1;
-static char settings_status[96] =
-	"Settings load from /disk/SETTINGS.CFG at boot";
+static struct iron_settings cfg;
+static int cfg_ready;
+static char settings_status[128] = "Settings load from /iron/cfg/settings.bin at boot";
+
+struct iron_settings *gui_cfg(void)
+{
+	if (!cfg_ready) {
+		gui_cfg_defaults(&cfg);
+		cfg_ready = 1;
+	}
+	return &cfg;
+}
+
+void gui_cfg_defaults(struct iron_settings *s)
+{
+	int cn = io_locale_find_region_code("CN");
+
+	memset(s, 0, sizeof(*s));
+	s->language_zh = 1;
+	s->language_index = 0;
+	s->theme_dark = 0;
+	s->clock_24h = 1;
+	s->wallpaper_aurora = 1;
+	s->accent = ACCENT_BLUE;
+	s->animations = 1;
+	s->scale = 0;
+	s->region_index = (u16)(cn >= 0 ? cn : 0);
+	s->timezone_index = (u16)io_locale_region_tz(s->region_index);
+	s->auto_time = 1;
+	s->auto_timezone = 1;
+	s->dst_auto = 1;
+	s->date_short = IO_DATE_SHORT_YMDSLASH;
+	s->date_long = IO_DATE_LONG_CN;
+	s->time_short = IO_TIME_SHORT_HM;
+	s->time_long = IO_TIME_LONG_HMS;
+	s->first_day = IO_FIRSTDAY_MONDAY;
+	s->extra_calendar = IO_EXTRA_CAL_NONE;
+	s->preferred_lang_count = 1;
+	s->preferred_langs[0] = 0;
+	s->toggles[T_NOTIF_MASTER] = 1;
+	s->toggles[T_NOTIF_BANNER] = 1;
+	s->toggles[T_NOTIF_ACTION] = 1;
+	s->toggles[T_NOTIF_TIPS] = 1;
+	s->toggles[T_FOCUS_RULE_TIME] = 1;
+	s->toggles[T_STORAGE_SENSE] = 1;
+	s->toggles[T_MULTI_SNAP] = 1;
+	s->toggles[T_MULTI_DESKTOP] = 1;
+	s->toggles[T_MULTI_TIMELINE] = 1;
+	s->toggles[T_PROJECT_NOTIFY] = 1;
+	s->toggles[T_CLIP_HISTORY] = 1;
+	s->toggles[T_OPT_TERMINAL] = 1;
+	s->toggles[T_OPT_EDITOR] = 1;
+	s->toggles[T_OPT_VIEWER] = 1;
+	s->toggles[T_OPT_CALC] = 1;
+	s->toggles[T_OPT_PKG] = 1;
+	s->toggles[T_OPT_NETTOOLS] = 1;
+	s->toggles[T_SEARCH_HIGHLIGHTS] = 1;
+	s->toggles[T_PRIV_GENERAL] = 1;
+	s->toggles[T_PRIV_DIAG] = 1;
+	s->toggles[T_PRIV_ACCOUNT] = 1;
+	s->toggles[T_DEV_MOUSE] = 1;
+	s->toggles[T_DEV_TYPING] = 1;
+	s->toggles[T_DEV_USB] = 1;
+	s->toggles[T_PERS_DESKTOP_ICONS] = 1;
+	s->toggles[T_ACCT_SYNC] = 1;
+	s->toggles[T_UPD_AUTO] = 1;
+	s->power_screen_min = 10;
+	s->power_sleep_min = 30;
+	s->focus_mode = 0;
+	s->multitask_mode = 1;
+	s->project_mode = 0;
+}
 
 const char *gui_l(const char *en, const char *zh)
 {
-	return language_zh ? zh : en;
+	return gui_cfg()->language_index == 0 ? zh : en;
 }
 
 int gui_language_zh(void)
 {
-	return language_zh;
+	return gui_cfg()->language_index == 0;
+}
+
+int gui_language_index(void)
+{
+	return gui_cfg()->language_index;
+}
+
+void gui_set_language_index(int index)
+{
+	struct iron_settings *s = gui_cfg();
+
+	if (index < 0)
+		index = 0;
+	s->language_index = (u8)index;
+	s->language_zh = (u8)(index == 0 ? 1 : 0);
+	gui_desktop_invalidate();
+	gui_mark_dirty();
 }
 
 void gui_set_language(int zh)
 {
-	language_zh = zh ? 1 : 0;
-	gui_desktop_invalidate();
-	gui_mark_dirty();
+	gui_set_language_index(zh ? 0 : 2);
 }
 
 const char *gui_app_name(int app)
@@ -73,14 +155,15 @@ const char *gui_app_name(int app)
 
 int gui_theme_is_dark(void)
 {
-	return theme_dark;
+	return gui_cfg()->theme_dark;
 }
 
 void gui_set_theme(int dark)
 {
 	int i;
+	struct iron_settings *s = gui_cfg();
 
-	theme_dark = dark ? 1 : 0;
+	s->theme_dark = (u8)(dark ? 1 : 0);
 	for (i = 0; i < APP_COUNT; i++) {
 		if (gui_apps[i].win)
 			gui_apps[i].win->title_bg = COL_TITLE;
@@ -92,29 +175,38 @@ void gui_set_theme(int dark)
 
 int gui_clock_is_24h(void)
 {
-	return clock_24h;
+	return gui_cfg()->clock_24h;
 }
 
 void gui_toggle_clock(void)
 {
-	clock_24h = !clock_24h;
+	struct iron_settings *s = gui_cfg();
+
+	s->clock_24h = s->clock_24h ? 0 : 1;
+	s->time_short = s->clock_24h ? IO_TIME_SHORT_HM : IO_TIME_SHORT_12H;
+	s->time_long = s->clock_24h ? IO_TIME_LONG_HMS : IO_TIME_LONG_12H;
+	gui_cfg_apply();
 	gui_mark_dirty();
 }
 
 void gui_set_clock(int on)
 {
-	clock_24h = on ? 1 : 0;
+	struct iron_settings *s = gui_cfg();
+
+	s->clock_24h = (u8)(on ? 1 : 0);
 	gui_mark_dirty();
 }
 
 int gui_wallpaper_is_aurora(void)
 {
-	return wallpaper_aurora;
+	return gui_cfg()->wallpaper_aurora;
 }
 
 void gui_set_wallpaper(int aurora)
 {
-	wallpaper_aurora = aurora ? 1 : 0;
+	struct iron_settings *s = gui_cfg();
+
+	s->wallpaper_aurora = (u8)(aurora ? 1 : 0);
 	wallpaper_rebuild();
 	gui_desktop_invalidate();
 	gui_mark_dirty();
@@ -122,12 +214,12 @@ void gui_set_wallpaper(int aurora)
 
 int gui_animations_enabled(void)
 {
-	return animations;
+	return gui_cfg()->animations;
 }
 
 void gui_set_animations(int on)
 {
-	animations = on ? 1 : 0;
+	gui_cfg()->animations = (u8)(on ? 1 : 0);
 	gui_mark_dirty();
 }
 
@@ -142,6 +234,7 @@ void gui_set_ui_scale(int percent)
 		percent = 100;
 	if (percent > 125)
 		percent = 125;
+	gui_cfg()->scale = (u8)(percent >= 125 ? 1 : 0);
 	gfx_set_ui_scale(percent);
 	font_set_scale(percent);
 	gui_relayout();
@@ -150,23 +243,27 @@ void gui_set_ui_scale(int percent)
 
 void gui_cycle_accent(void)
 {
-	accent = (accent + 1) % ACCENT_COUNT;
+	struct iron_settings *s = gui_cfg();
+
+	s->accent = (u8)((s->accent + 1) % ACCENT_COUNT);
 	gui_desktop_invalidate();
 	gui_mark_dirty();
 }
 
 void gui_set_accent(int index)
 {
+	struct iron_settings *s = gui_cfg();
+
 	if (index < 0 || index >= ACCENT_COUNT)
 		return;
-	accent = index;
+	s->accent = (u8)index;
 	gui_desktop_invalidate();
 	gui_mark_dirty();
 }
 
 int gui_accent_index(void)
 {
-	return accent;
+	return gui_cfg()->accent;
 }
 
 const char *gui_settings_status(void)
@@ -174,57 +271,100 @@ const char *gui_settings_status(void)
 	return settings_status;
 }
 
+void gui_settings_set_status(const char *text)
+{
+	snprintf(settings_status, sizeof(settings_status), "%s",
+		 text ? text : "");
+}
+
+void gui_cfg_apply(void)
+{
+	struct iron_settings *s = gui_cfg();
+	struct io_locale_state ls;
+
+	s->language_zh = (u8)(s->language_index == 0 ? 1 : 0);
+	s->clock_24h = (u8)(s->time_short != IO_TIME_SHORT_12H ? 1 : 0);
+	ls.timezone = s->timezone_index;
+	ls.dst_auto = s->dst_auto;
+	ls.date_short = s->date_short;
+	ls.date_long = s->date_long;
+	ls.time_short = s->time_short;
+	ls.time_long = s->time_long;
+	ls.first_day = s->first_day;
+	ls.extra_calendar = s->extra_calendar;
+	io_locale_configure(&ls);
+	gui_set_theme(s->theme_dark);
+	for (int i = 0; i < APP_COUNT; i++) {
+		if (gui_apps[i].win)
+			gui_apps[i].win->title_bg = COL_TITLE;
+	}
+	gui_set_ui_scale(s->scale ? 125 : 100);
+	gui_desktop_invalidate();
+	gui_mark_dirty();
+}
+
 int gui_settings_load(void)
 {
-	struct iron_settings s;
+	struct iron_settings loaded;
 	int r;
 
-	r = persist_settings_load(&s);
-	if (r < 0) {
+	gui_cfg_defaults(&cfg);
+	cfg_ready = 1;
+	r = persist_settings_load(&loaded);
+	if (r == 0) {
+		if (loaded.language_index > 11)
+			loaded.language_index = 0;
+		if (loaded.timezone_index >= (u16)io_timezone_count)
+			loaded.timezone_index = 0;
+		if (loaded.region_index >= (u16)io_region_count)
+			loaded.region_index = 0;
+		if (loaded.preferred_lang_count > 12)
+			loaded.preferred_lang_count = 12;
+		cfg = loaded;
+		snprintf(settings_status, sizeof(settings_status),
+			 "Loaded from /iron/cfg/settings.bin");
+	} else {
+		io_print("settings: no valid slot, using defaults\n");
 		snprintf(settings_status, sizeof(settings_status),
 			 "No saved settings; defaults in use");
-		io_print("settings: no valid slot, using defaults\n");
-		return -1;
 	}
-
-	gui_set_language(s.language_zh);
-	gui_set_theme(s.theme_dark);
-	gui_set_clock(s.clock_24h);
-	gui_set_wallpaper(s.wallpaper_aurora);
-	gui_set_accent(s.accent);
-	gui_set_animations(s.animations);
-	gui_set_ui_scale(s.scale ? 125 : 100);
-
-	snprintf(settings_status, sizeof(settings_status),
-		 "Loaded from /disk/SETTINGS.CFG");
-	return 0;
+	gui_cfg_apply();
+	return r;
 }
 
 int gui_settings_save(void)
 {
-	struct iron_settings s;
+	struct iron_settings *s = gui_cfg();
 	int r;
 
-	memset(&s, 0, sizeof(s));
-	s.language_zh = (u8)(language_zh ? 1 : 0);
-	s.theme_dark = (u8)(theme_dark ? 1 : 0);
-	s.clock_24h = (u8)(clock_24h ? 1 : 0);
-	s.wallpaper_aurora = (u8)(wallpaper_aurora ? 1 : 0);
-	s.accent = (u8)accent;
-	s.animations = (u8)(animations ? 1 : 0);
-	s.scale = (u8)(gui_scale_is_large() ? 1 : 0);
-
-	r = persist_settings_save(&s);
+	s->language_zh = (u8)(s->language_index == 0 ? 1 : 0);
+	r = persist_settings_save(s);
 	if (r < 0) {
 		snprintf(settings_status, sizeof(settings_status),
-			 "Save failed: /disk is not writable");
+			 "Save failed: configuration volume is not writable");
 		io_print("settings: save failed\n");
 		return -1;
 	}
-
 	snprintf(settings_status, sizeof(settings_status),
-		 "Saved to /disk/SETTINGS.CFG");
+		 "Saved to /iron/cfg/settings.bin");
 	return 0;
+}
+
+int gui_settings_commit(void)
+{
+	int r;
+
+	gui_cfg_apply();
+	r = gui_settings_save();
+	gui_mark_dirty();
+	return r;
+}
+
+void gui_settings_reset_defaults(void)
+{
+	gui_cfg_defaults(&cfg);
+	gui_cfg_apply();
+	gui_settings_save();
 }
 
 int gui_settings_reset(void)
@@ -233,13 +373,7 @@ int gui_settings_reset(void)
 
 	if (r < 0)
 		return -1;
-	gui_set_language(1);
-	gui_set_theme(1);
-	gui_set_clock(1);
-	gui_set_wallpaper(1);
-	gui_set_accent(0);
-	gui_set_animations(1);
-	gui_set_ui_scale(100);
+	gui_settings_reset_defaults();
 	snprintf(settings_status, sizeof(settings_status),
 		 "Defaults restored; file erased");
 	return 0;
@@ -251,85 +385,87 @@ u32 gui_accent_color(void)
 		0x60cdff, 0xc58cff, 0x59d99a
 	};
 	static const u32 light[ACCENT_COUNT] = {
-		0x0f6cbd, 0x7b3fc4, 0x0e7a4a
+		0x0067c0, 0x7b3fc4, 0x0e7a4a
 	};
+	struct iron_settings *s = gui_cfg();
 
-	return theme_dark ? dark[accent] : light[accent];
+	return s->theme_dark ? dark[s->accent % ACCENT_COUNT] :
+			       light[s->accent % ACCENT_COUNT];
 }
 
 u32 gui_theme_surface(void)
 {
-	return theme_dark ? FLUENT_DARK_SURFACE : 0xf3f3f3;
+	return gui_cfg()->theme_dark ? FLUENT_DARK_SURFACE : 0xf3f3f3;
 }
 
 u32 gui_theme_layer(void)
 {
-	return theme_dark ? FLUENT_DARK_LAYER : 0xeaeaea;
+	return gui_cfg()->theme_dark ? FLUENT_DARK_LAYER : 0xeaeaea;
 }
 
 u32 gui_theme_card(void)
 {
-	return theme_dark ? FLUENT_DARK_CARD : 0xffffff;
+	return gui_cfg()->theme_dark ? FLUENT_DARK_CARD : 0xffffff;
 }
 
 u32 gui_theme_title(void)
 {
-	return theme_dark ? FLUENT_DARK_TITLE : 0xf7f7f7;
+	return gui_cfg()->theme_dark ? FLUENT_DARK_TITLE : 0xf3f3f3;
 }
 
 u32 gui_theme_stroke(void)
 {
-	return theme_dark ? FLUENT_DARK_STROKE : 0xcfcfcf;
+	return gui_cfg()->theme_dark ? FLUENT_DARK_STROKE : 0xe5e5e5;
 }
 
 u32 gui_theme_divider(void)
 {
-	return theme_dark ? FLUENT_DARK_DIVIDER : 0xdcdcdc;
+	return gui_cfg()->theme_dark ? FLUENT_DARK_DIVIDER : 0xe0e0e0;
 }
 
 u32 gui_theme_text(void)
 {
-	return theme_dark ? FLUENT_DARK_TEXT : 0x1a1a1a;
+	return gui_cfg()->theme_dark ? FLUENT_DARK_TEXT : 0x1a1a1a;
 }
 
 u32 gui_theme_muted(void)
 {
-	return theme_dark ? FLUENT_DARK_TEXT_SECONDARY : 0x5f5f5f;
+	return gui_cfg()->theme_dark ? FLUENT_DARK_TEXT_SECONDARY : 0x5c5c5c;
 }
 
 u32 gui_theme_active_stroke(void)
 {
-	return theme_dark ? 0x5c5c5c : 0x9a9a9a;
+	return gui_cfg()->theme_dark ? 0x5c5c5c : 0xb8b8b8;
 }
 
 u32 gui_theme_wall_text(void)
 {
-	return theme_dark ? 0xffffff : 0x1a2333;
+	return gui_cfg()->theme_dark ? 0xffffff : 0xffffff;
 }
 
 u32 gui_theme_wall_shadow(void)
 {
-	return theme_dark ? 0x0a1018 : 0xd7e0ea;
+	return gui_cfg()->theme_dark ? 0x0a1018 : 0x163355;
 }
 
 u32 gui_theme_hover_tint(void)
 {
-	return theme_dark ? 0xffffff : 0x000000;
+	return gui_cfg()->theme_dark ? 0xffffff : 0x000000;
 }
 
 u32 gui_theme_tile_tint(void)
 {
-	return theme_dark ? 0xffffff : 0xffffff;
+	return 0xffffff;
 }
 
 u32 gui_theme_control_fill(void)
 {
-	return theme_dark ? 0x2f2f2f : 0xffffff;
+	return gui_cfg()->theme_dark ? 0x2f2f2f : 0xffffff;
 }
 
 u32 gui_theme_control_hover(void)
 {
-	return theme_dark ? 0x3a3a3a : 0xe8e8e8;
+	return gui_cfg()->theme_dark ? 0x3a3a3a : 0xe8e8e8;
 }
 
 u32 gui_theme_control_selected(void)

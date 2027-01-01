@@ -213,6 +213,96 @@ static void glow(u32 *buf, int w, int h, int cx, int cy, int radius,
 	}
 }
 
+static void bloom_petal(u32 *buf, int w, int h, int cx, int cy, int rx,
+			int ry, int cosA, int sinA, u32 color, u8 max_alpha)
+{
+	int x0 = cx - (rx > ry ? rx : ry) - 2;
+	int x1 = cx + (rx > ry ? rx : ry) + 2;
+	int y0 = cy - (rx > ry ? rx : ry) - 2;
+	int y1 = cy + (rx > ry ? rx : ry) + 2;
+
+	if (x0 < 0) x0 = 0;
+	if (y0 < 0) y0 = 0;
+	if (x1 >= w) x1 = w - 1;
+	if (y1 >= h) y1 = h - 1;
+	if (rx <= 0 || ry <= 0)
+		return;
+	for (int y = y0; y <= y1; y++) {
+		int dy = y - cy;
+
+		for (int x = x0; x <= x1; x++) {
+			int dx = x - cx;
+			long xr = ((long)dx * cosA + (long)dy * sinA) >> 8;
+			long yr = (-(long)dx * sinA + (long)dy * cosA) >> 8;
+			long d = (xr * xr * 256) / ((long)rx * rx) +
+				 (yr * yr * 256) / ((long)ry * ry);
+
+			if (d >= 256)
+				continue;
+			/* Soft feathered edge: alpha falls smoothly to zero. */
+			u8 a = (u8)((long)max_alpha * (256 - d) / 256);
+			a = (u8)((long)a * (long)a / 255);
+			blend_buf(buf + (u64)y * w + x, color, a);
+		}
+	}
+}
+
+static void render_bloom(u32 *buf, int w, int h, int dark)
+{
+	static const int a1c[7] = { 252, 136, -96, -250, -190, 36, 226 };
+	static const int a1s[7] = { 44, 217, 237, 53, -171, -254, -120 };
+	static const u32 col1[7] = {
+		0x2a78e0, 0x2366cf, 0x345fd8, 0x2d55c8, 0x3c58d0,
+		0x226ed8, 0x2e66d0
+	};
+	static const int a2c[7] = { 212, 27, -196, -246, -88, 150, 256 };
+	static const int a2s[7] = { 143, 255, 165, -71, -241, -207, 9 };
+	static const u32 col2[7] = {
+		0x62ccff, 0x4db8ff, 0x7ad8ff, 0x55c2ff, 0x49b0ff,
+		0x6ad2ff, 0x58c4ff
+	};
+	int fcx = w * 54 / 100;
+	int fcy = h * 51 / 100;
+	int rx = w * 30 / 100;
+	int ry = w * 10 / 100;
+	int off = w * 15 / 100;
+
+	/* Deep cobalt backdrop glow behind the folded bloom. */
+	for (int y = 0; y < h; y++) {
+		u32 c = lerp_color(dark ? 0x061024 : 0x071126,
+				   dark ? 0x0a224b : 0x0b2652, y, h - 1);
+
+		for (int x = 0; x < w; x++)
+			buf[(u64)y * w + x] = c;
+	}
+	glow(buf, w, h, fcx, fcy, w * 56 / 100, 0x1458b8, dark ? 115 : 105);
+	glow(buf, w, h, fcx - w * 12 / 100, fcy + h * 8 / 100,
+	     w * 42 / 100, 0x103b86, 78);
+	/* Outer translucent ribbon petals. */
+	for (int i = 0; i < 7; i++) {
+		int cs = a1c[i], sn = a1s[i];
+		int pcx = fcx + ((cs * off) >> 8);
+		int pcy = fcy + ((sn * off) >> 8);
+
+		bloom_petal(buf, w, h, pcx, pcy, rx, ry, cs, sn,
+			    col1[i], 150);
+	}
+	/* Inner bright folds offset between the outer petals. */
+	for (int i = 0; i < 7; i++) {
+		int cs = a2c[i], sn = a2s[i];
+		int off2 = w * 10 / 100;
+		int pcx = fcx + ((cs * off2) >> 8);
+		int pcy = fcy + ((sn * off2) >> 8);
+
+		bloom_petal(buf, w, h, pcx, pcy, w * 21 / 100,
+			    w * 55 / 1000, cs, sn, col2[i], 140);
+	}
+	/* Soft luminous core. */
+	glow(buf, w, h, fcx - w * 3 / 100, fcy - h * 2 / 100,
+	     w * 14 / 100, 0x9fe4ff, 120);
+	glow(buf, w, h, fcx, fcy, w * 6 / 100, 0xffffff, 90);
+}
+
 void wallpaper_rebuild(void)
 {
 	int w = (int)gfx_width();
@@ -256,23 +346,7 @@ void wallpaper_rebuild(void)
 	}
 
 	if (aurora) {
-		if (dark) {
-			glow(proc_pixels, w, h, w * 32 / 100, h * 36 / 100,
-			     w * 46 / 100, 0x3a2f86, 88);
-			glow(proc_pixels, w, h, w * 72 / 100, h * 28 / 100,
-			     w * 38 / 100, 0x146d78, 72);
-			glow(proc_pixels, w, h, w * 52 / 100, h * 62 / 100,
-			     w * 58 / 100, 0x173a66, 70);
-			glow(proc_pixels, w, h, w * 55 / 100, h * 88 / 100,
-			     w * 42 / 100, 0x1d3f77, 52);
-		} else {
-			glow(proc_pixels, w, h, w * 32 / 100, h * 36 / 100,
-			     w * 46 / 100, 0xc9dcff, 72);
-			glow(proc_pixels, w, h, w * 72 / 100, h * 28 / 100,
-			     w * 38 / 100, 0xc7f0f2, 62);
-			glow(proc_pixels, w, h, w * 55 / 100, h * 82 / 100,
-			     w * 42 / 100, 0xe7d8ff, 52);
-		}
+		render_bloom(proc_pixels, w, h, dark);
 	}
 
 	proc_w = w;

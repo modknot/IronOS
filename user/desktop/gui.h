@@ -18,33 +18,32 @@ int gui_scale_px(int value);
 #define TITLE_H		(gui_scale_px(32))
 #define TASKBAR_H	(gui_scale_px(48))
 
-/* Desktop icon grid: a single column on the left, like Windows. */
+/* Desktop icon grid. */
 #define ICON_X		(gui_scale_px(16))
-#define ICON_Y		(gui_scale_px(44))
+#define ICON_Y		(gui_scale_px(20))
 #define ICON_TILE_W	(gui_scale_px(92))
 #define ICON_TILE_H	(gui_scale_px(96))
 #define ICON_ART	(gui_scale_px(48))
 
-/* Bottom task bar geometry. */
-#define TB_START_X	(gui_scale_px(8))
+/* Bottom task bar geometry (centered Windows 11 layout). */
 #define TB_START_W	(gui_scale_px(40))
-#define TB_SEARCH_X	(gui_scale_px(56))
-#define TB_SEARCH_W	(gui_scale_px(168))
-#define TB_PIN_X	(gui_scale_px(240))
-#define TB_PIN_STEP	(gui_scale_px(48))
-#define TB_PIN_W	(gui_scale_px(48))
+#define TB_SEARCH_W	(gui_scale_px(150))
+#define TB_PIN_W	(gui_scale_px(40))
+#define TB_PIN_STEP	(gui_scale_px(44))
+
+int gui_taskbar_start_x(void);
+int gui_taskbar_search_x(void);
+int gui_taskbar_pin_x(int i);
 
 /* Start menu geometry. */
 #define START_W		(gui_scale_px(560))
 #define START_H		(gui_scale_px(600))
-#define START_X		(gui_scale_px(8))
 #define START_GAP	(gui_scale_px(8))
-#define START_TILE_W	(gui_scale_px(160))
-#define START_TILE_H	(gui_scale_px(88))
-#define START_COLS	3
-#define START_TILE_GAP	(gui_scale_px(12))
-#define START_TILES_X	(gui_scale_px(24))
-#define START_TILES_Y	(gui_scale_px(92))
+#define START_RADIUS	(gui_scale_px(FLUENT_RADIUS_OVERLAY))
+
+int gui_start_panel_x(void);
+int gui_start_panel_top(void);
+int gui_start_tile_rect(int idx, int *x, int *y, int *w, int *h);
 
 #define APP_COUNT 10
 #define APP_TERMINAL	0
@@ -61,7 +60,6 @@ int gui_scale_px(int value);
 /* Fluent 2 geometry tokens: controls use 6, overlays 12, cards 10. */
 #define RADIUS_SM       (gui_scale_px(FLUENT_RADIUS_CONTROL))
 #define WIN_RADIUS      (gui_scale_px(FLUENT_RADIUS_OVERLAY))
-#define START_RADIUS    (gui_scale_px(FLUENT_RADIUS_OVERLAY))
 #define TASKBAR_RADIUS  (gui_scale_px(FLUENT_RADIUS_OVERLAY))
 #define TILE_RADIUS     (gui_scale_px(FLUENT_RADIUS_TILE))
 
@@ -102,6 +100,8 @@ u32 gui_accent_color(void);
 const char *gui_l(const char *en, const char *zh);
 const char *gui_app_name(int app);
 int gui_language_zh(void);
+int gui_language_index(void);
+void gui_set_language_index(int index);
 void gui_set_language(int zh);
 int gui_theme_is_dark(void);
 void gui_set_theme(int dark);
@@ -196,6 +196,7 @@ void gui_set_display_count(int count);
 void gui_desktop_invalidate(void);
 void gui_relayout(void);
 void gui_fill_circle(int cx, int cy, int r, u32 color);
+void gui_ring(int cx, int cy, int r, int t, u32 color);
 void gui_circle_outline(int cx, int cy, int r, u32 color);
 
 /* Animation state and clock (gui-anim.c). */
@@ -242,6 +243,8 @@ void draw_start_menu(void);
 void draw_cursor(void);
 void draw_app_icon(int app, int x, int y, int size);
 int gui_settings_click(int x, int y);
+void gui_settings_scroll(s8 wheel);
+int gui_settings_key(char c);
 
 int wallpaper_init(void);
 void wallpaper_draw(void);

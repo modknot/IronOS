@@ -393,45 +393,46 @@ int gui_lock_input(int c)
 	return 1;
 }
 
-static void draw_header(int x, int y, int cw, const char *subtitle)
+static void draw_centered(int x, int cw, int y, const char *text, u32 color, int px)
 {
-	int accent = 0x60cdff;
-	int left = x + gui_scale_px(36);
-	int top = y + gui_scale_px(28);
-	int box = gui_scale_px(38);
-	int iw = gfx_text_width_size("I", FONT_PX_TITLE);
-	int lh = font_line_height(FONT_PX_TITLE);
+	int tw = gfx_text_width_size(text, px);
 
-	gui_fill_round_rect(left, top, box, box, gui_scale_px(10), 0x2f7df6);
-	gfx_text_bold_size_transparent(left + (box - iw) / 2,
-				       top + (box - lh) / 2, "I",
-				       0xffffff, FONT_PX_TITLE);
-	gfx_text_bold_size_transparent(left + box + gui_scale_px(12),
-				       top - gui_scale_px(1), "IronOS",
-				       0xf5f8ff, FONT_PX_SUBTITLE);
-	gfx_text_size_transparent(left + box + gui_scale_px(13),
-				  top + gui_scale_px(26), subtitle,
-				  0x91a6c1, FONT_PX_CAPTION);
-	gfx_fill(x + gui_scale_px(1), y + gui_scale_px(84),
-		 cw - gui_scale_px(2), 1, 0x2c3e55);
-	(void)accent;
+	gfx_text_size_transparent(x + (cw - tw) / 2, y, text, color, px);
+}
+
+static void draw_avatar(int x, int y, int cw)
+{
+	int cx = x + cw / 2;
+	int cy = y + gui_scale_px(66);
+	int r = gui_scale_px(34);
+
+	gui_fill_circle(cx, cy, r, gui_accent_color());
+	gui_fill_circle(cx, cy - gui_scale_px(8), gui_scale_px(11), 0xffffff);
+	gui_fill_round_rect(cx - gui_scale_px(17), cy + gui_scale_px(7),
+			    gui_scale_px(34), gui_scale_px(22),
+			    gui_scale_px(11), 0xffffff);
 }
 
 static void draw_field(int x, int y, int w, const char *text, u32 len,
 		       int mask, int focused, int error)
 {
-	int h = gui_scale_px(42);
-	int pad = gui_scale_px(14);
+	int h = gui_scale_px(40);
+	int pad = gui_scale_px(13);
 	int lh = font_line_height(FONT_PX_BODY);
 	int ty = y + (h - lh) / 2;
 	u32 i;
 
-	gui_fill_round_rect(x, y, w, h, gui_scale_px(8), 0x0c1521);
-	gui_round_rect_outline(x, y, w, h, gui_scale_px(8),
-			       error ? 0xd86a6a :
-			       (focused ? 0x60cdff : 0x33475e), 1);
+	gui_fill_round_rect(x, y, w, h, FLUENT_RADIUS_CONTROL,
+			    gui_theme_surface());
+	gui_round_rect_outline(x, y, w, h, FLUENT_RADIUS_CONTROL,
+			       error ? 0xc42b1c :
+			       (focused ? COL_ACCENT : gui_theme_active_stroke()),
+			       focused ? 2 : 1);
+	gfx_blend_fill(x + pad, y + h - 1, w - pad * 2, 1,
+		       error ? 0xc42b1c :
+		       (focused ? COL_ACCENT : gui_theme_muted()), 90);
 	if (mask) {
-		int cx = x + pad;
+		int cx = x + pad + gui_scale_px(4);
 		int cy = y + h / 2;
 		u32 maxdots = (u32)((w - pad * 2 - gui_scale_px(16)) /
 				    gui_scale_px(12));
@@ -440,12 +441,12 @@ static void draw_field(int x, int y, int w, const char *text, u32 len,
 			len = maxdots;
 		for (i = 0; i < len; i++)
 			gui_fill_circle(cx + (int)i * gui_scale_px(12), cy,
-					gui_scale_px(3), 0xe8f1ff);
+					gui_scale_px(3), gui_theme_text());
 		if (focused) {
 			int caret = cx + (int)len * gui_scale_px(12);
 
 			gfx_fill(caret, y + gui_scale_px(10), 2,
-				 h - gui_scale_px(20), 0x60cdff);
+				 h - gui_scale_px(20), COL_ACCENT);
 		}
 	} else {
 		const char *shown = len ? text : "";
@@ -453,130 +454,114 @@ static void draw_field(int x, int y, int w, const char *text, u32 len,
 
 		if (len)
 			gfx_text_size_transparent(x + pad, ty, shown,
-						  0xf2f7ff, FONT_PX_BODY);
+						  gui_theme_text(), FONT_PX_BODY);
 		else
 			gfx_text_size_transparent(x + pad, ty,
-						  gui_l("User name",
-							"用户名"),
-						  0x5d718a, FONT_PX_BODY);
+						  gui_l("User name", "用户名"),
+						  gui_theme_muted(), FONT_PX_BODY);
 		if (focused) {
 			int caret = x + pad + tw + gui_scale_px(2);
 
 			if (caret > x + w - pad)
 				caret = x + w - pad;
 			gfx_fill(caret, y + gui_scale_px(10), 2,
-				 h - gui_scale_px(20), 0x60cdff);
+				 h - gui_scale_px(20), COL_ACCENT);
 		}
 	}
 }
 
 static void draw_label(int x, int y, const char *text)
 {
-	gfx_text_size_transparent(x, y, text, 0xa9bdd6, FONT_PX_CAPTION);
+	gfx_text_size_transparent(x, y, text, gui_theme_muted(), FONT_PX_CAPTION);
 }
 
 static void draw_status(int x, int y, int cw)
 {
-	const char *text;
-
 	if (!notice[0])
 		return;
-	text = notice;
-	gfx_text_size_transparent(x + (cw - gfx_text_width_size(
-				     text, FONT_PX_BODY)) / 2, y, text,
-				  notice_ok ? 0x7fda9c : 0xff8f8f,
-				  FONT_PX_BODY);
+	draw_centered(x, cw, y, notice, notice_ok ? 0x0f7b0f : 0xc42b1c, FONT_PX_BODY);
+	(void)x;
 }
 
 static void paint_login(int x, int y, int cw, int ch)
 {
 	int left = x + gui_scale_px(40);
 	int w = cw - gui_scale_px(80);
-	int yy = y + gui_scale_px(112);
-	int lh_body = font_line_height(FONT_PX_BODY);
+	int cx = x + cw / 2;
+	int yy = y + gui_scale_px(120);
 
-	draw_header(x, y, cw, gui_l("Sign in to your desktop",
-				    "登录到桌面"));
-	gfx_text_bold_size_transparent(left, yy,
-				       gui_l("Sign in", "登录"),
-				       0xf5f8ff, FONT_PX_SUBTITLE);
-	gfx_text_size_transparent(left, yy + gui_scale_px(30),
-				  gui_l("Enter your user name and password",
-					"输入用户名和密码，进入 IronOS 桌面"),
-				  0x8ea3bd, FONT_PX_CAPTION);
+	draw_avatar(x, y, cw);
+	gfx_text_bold_size_transparent(cx - gfx_text_width_size(gui_l("Sign in", "登录"), FONT_PX_TITLE) / 2,
+				       yy, gui_l("Sign in", "登录"),
+				       gui_theme_text(), FONT_PX_TITLE);
+	draw_centered(x, cw, yy + gui_scale_px(34),
+		      gui_l("Sign in to your IronOS desktop", "登录到 IronOS 桌面"),
+		      gui_theme_muted(), FONT_PX_CAPTION);
 
-	draw_label(left, yy + gui_scale_px(60),
-		   gui_l("User name", "用户名"));
-	draw_field(left, yy + gui_scale_px(80), w, username, username_len,
+	draw_label(left, yy + gui_scale_px(72), gui_l("User name", "用户名"));
+	draw_field(left, yy + gui_scale_px(92), w, username, username_len,
 		   0, focus == 0, failed && focus == 0);
-
-	draw_label(left, yy + gui_scale_px(138),
-		   gui_l("Password", "密码"));
-	draw_field(left, yy + gui_scale_px(158), w, password, password_len,
+	draw_label(left, yy + gui_scale_px(150), gui_l("Password", "密码"));
+	draw_field(left, yy + gui_scale_px(170), w, password, password_len,
 		   1, focus == 1, failed && focus == 1);
 
-	draw_status(x, yy + gui_scale_px(214), cw);
-	gfx_text_size_transparent(left,
-				  y + ch - gui_scale_px(38),
-				  gui_l("Tab: switch field   Enter: continue",
-					"Tab 切换输入框 · Enter 确认"),
-				  0x7087a3, FONT_PX_CAPTION);
-	(void)lh_body;
+	draw_status(x, yy + gui_scale_px(226), cw);
+	draw_centered(x, cw, y + ch - gui_scale_px(36),
+		      gui_l("Tab: switch field   Enter: continue",
+			    "Tab 切换输入框 · Enter 确认"),
+		      gui_theme_muted(), FONT_PX_CAPTION);
 }
 
 static void paint_setup(int x, int y, int cw, int ch, int step)
 {
 	int left = x + gui_scale_px(40);
 	int w = cw - gui_scale_px(80);
-	int yy = y + gui_scale_px(112);
+	int cx = x + cw / 2;
+	int yy = y + gui_scale_px(120);
 	char stepbuf[64];
 	const char *buf;
 	u32 len;
 
-	snprintf(stepbuf, sizeof(stepbuf), gui_l("First boot - step %d of 2",
-						"首次启动 · 第 %d 步 / 共 2 步"),
+	draw_avatar(x, y, cw);
+	snprintf(stepbuf, sizeof(stepbuf),
+		 gui_l("First boot - step %d of 2", "首次启动 · 第 %d 步 / 共 2 步"),
 		 step);
-	draw_header(x, y, cw, stepbuf);
-	gfx_text_bold_size_transparent(left, yy,
-				       step == 1 ?
-				       gui_l("Set root password",
-					     "设置 root 密码") :
-				       gui_l("Confirm root password",
-					     "再次输入 root 密码"),
-				       0xf5f8ff, FONT_PX_SUBTITLE);
-	gfx_text_size_transparent(left, yy + gui_scale_px(30),
-				  step == 1 ?
-				  gui_l("This account owns the system and /iron permissions",
-					"该账户拥有系统管理权限，凭据保存在 /iron") :
-				  gui_l("Type the same password again",
-					"请再次输入刚才设置的密码"),
-				  0x8ea3bd, FONT_PX_CAPTION);
+	const char *title = step == 1 ? gui_l("Set root password", "设置 root 密码") :
+			     gui_l("Confirm root password", "再次输入 root 密码");
+	gfx_text_bold_size_transparent(cx - gfx_text_width_size(title, FONT_PX_TITLE) / 2,
+				       yy, title, gui_theme_text(), FONT_PX_TITLE);
+	draw_centered(x, cw, yy + gui_scale_px(34), stepbuf,
+		      gui_theme_muted(), FONT_PX_CAPTION);
+	draw_centered(x, cw, yy + gui_scale_px(56),
+		      step == 1 ?
+		      gui_l("This account owns the system and /iron permissions",
+			    "该账户拥有系统管理权限，凭据保存在 /iron") :
+		      gui_l("Type the same password again", "请再次输入刚才设置的密码"),
+		      gui_theme_muted(), FONT_PX_CAPTION);
 
 	if (step == 1) {
-		draw_label(left, yy + gui_scale_px(64),
+		draw_label(left, yy + gui_scale_px(88),
 			   gui_l("New password (8 to 63 characters)",
 				 "新密码（8 到 63 个字符）"));
-		draw_field(left, yy + gui_scale_px(86), w, password,
+		draw_field(left, yy + gui_scale_px(108), w, password,
 			   password_len, 1, 1, failed && !notice_ok);
-		draw_status(x, yy + gui_scale_px(146), cw);
-		gfx_text_size_transparent(left,
-					  y + ch - gui_scale_px(38),
-					  gui_l("Enter: continue (minimum 8 characters)",
-						"输入至少 8 个字符，按 Enter 继续"),
-					  0x7087a3, FONT_PX_CAPTION);
+		draw_status(x, yy + gui_scale_px(160), cw);
+		draw_centered(x, cw, y + ch - gui_scale_px(34),
+			      gui_l("Enter: continue (minimum 8 characters)",
+				    "输入至少 8 个字符，按 Enter 继续"),
+			      gui_theme_muted(), FONT_PX_CAPTION);
 	} else {
 		buf = confirm;
 		len = confirm_len;
-		draw_label(left, yy + gui_scale_px(64),
+		draw_label(left, yy + gui_scale_px(88),
 			   gui_l("Confirm password", "确认密码"));
-		draw_field(left, yy + gui_scale_px(86), w, buf, len, 1, 1,
+		draw_field(left, yy + gui_scale_px(108), w, buf, len, 1, 1,
 			   failed && !notice_ok);
-		draw_status(x, yy + gui_scale_px(146), cw);
-		gfx_text_size_transparent(left,
-					  y + ch - gui_scale_px(38),
-					  gui_l("Enter: save   Esc: go back",
-						"Enter 保存 · Esc 返回上一步"),
-					  0x7087a3, FONT_PX_CAPTION);
+		draw_status(x, yy + gui_scale_px(160), cw);
+		draw_centered(x, cw, y + ch - gui_scale_px(34),
+			      gui_l("Enter: save   Esc: go back",
+				    "Enter 保存 · Esc 返回上一步"),
+			      gui_theme_muted(), FONT_PX_CAPTION);
 	}
 }
 
@@ -584,56 +569,55 @@ static void paint_locked(int x, int y, int cw, int ch)
 {
 	int left = x + gui_scale_px(40);
 	int w = cw - gui_scale_px(80);
-	int yy = y + gui_scale_px(112);
+	int cx = x + cw / 2;
+	int yy = y + gui_scale_px(120);
 	char line[96];
 
-	draw_header(x, y, cw, gui_l("Desktop locked", "桌面已锁定"));
-	gfx_text_bold_size_transparent(left, yy,
-				       gui_l("IronOS locked", "IronOS 已锁定"),
-				       0xf5f8ff, FONT_PX_SUBTITLE);
+	draw_avatar(x, y, cw);
+	const char *title = gui_l("IronOS locked", "IronOS 已锁定");
+	gfx_text_bold_size_transparent(cx - gfx_text_width_size(title, FONT_PX_TITLE) / 2,
+				       yy, title, gui_theme_text(), FONT_PX_TITLE);
 	snprintf(line, sizeof(line), gui_l("Sign in as %s", "登录身份：%s"),
 		 username[0] ? username : "root");
-	gfx_text_size_transparent(left, yy + gui_scale_px(32), line,
-				  0x8ea3bd, FONT_PX_CAPTION);
-	draw_field(left, yy + gui_scale_px(62), w, password, password_len,
+	draw_centered(x, cw, yy + gui_scale_px(36), line,
+		      gui_theme_muted(), FONT_PX_CAPTION);
+	draw_label(left, yy + gui_scale_px(74), gui_l("Password", "密码"));
+	draw_field(left, yy + gui_scale_px(94), w, password, password_len,
 		   1, 1, failed);
-	draw_status(x, yy + gui_scale_px(122), cw);
-	gfx_text_size_transparent(left,
-				  y + ch - gui_scale_px(38),
-				  gui_l("Type password and press Enter",
-					"输入密码后按回车解锁"),
-				  0x7087a3, FONT_PX_CAPTION);
+	draw_status(x, yy + gui_scale_px(146), cw);
+	draw_centered(x, cw, y + ch - gui_scale_px(34),
+		      gui_l("Type password and press Enter", "输入密码后按回车解锁"),
+		      gui_theme_muted(), FONT_PX_CAPTION);
 }
 
 static void paint_unavailable(int x, int y, int cw, int ch)
 {
-	int left = x + gui_scale_px(40);
-	int yy = y + gui_scale_px(112);
+	int cx = x + cw / 2;
+	int yy = y + gui_scale_px(120);
 	char buf[160];
 
-	draw_header(x, y, cw, gui_l("Authentication unavailable",
-				    "凭据服务不可用"));
-	gfx_text_bold_size_transparent(left, yy,
-				       gui_l("Need a writable ext2 volume",
-					     "需要可写的 ext2 数据卷"),
-				       0xf5f8ff, FONT_PX_SUBTITLE);
-	snprintf(buf, sizeof(buf), gui_l("Mount /iron is not available (error %d).",
-					 "未找到挂载点 /iron（错误码 %d）。"),
-		 auth_error);
-	gfx_text_size_transparent(left, yy + gui_scale_px(38), buf,
-				  0xd5e2f2, FONT_PX_BODY);
-	gfx_text_size_transparent(left, yy + gui_scale_px(64),
-				  gui_l("Attach an ext2 data disk, then press R to retry.",
-					"请附加一个 ext2 数据盘，然后按 R 重试。"),
-				  0x8ea3bd, FONT_PX_BODY);
-	gfx_text_size_transparent(left, yy + gui_scale_px(90),
-				  gui_l("The desktop stays locked until an account is set up.",
-					"在设置账户密码之前，桌面保持锁定。"),
-				  0x8ea3bd, FONT_PX_CAPTION);
-	gfx_text_size_transparent(left,
-				  y + ch - gui_scale_px(38),
-				  "R / Enter: retry",
-				  0x7087a3, FONT_PX_CAPTION);
+	draw_avatar(x, y, cw);
+	const char *title = gui_l("Authentication unavailable", "凭据服务不可用");
+	gfx_text_bold_size_transparent(cx - gfx_text_width_size(title, FONT_PX_TITLE) / 2,
+				       yy, title, gui_theme_text(), FONT_PX_TITLE);
+	draw_centered(x, cw, yy + gui_scale_px(38),
+		      gui_l("Need a writable ext2 volume", "需要可写的 ext2 数据卷"),
+		      gui_theme_muted(), FONT_PX_BODY);
+	snprintf(buf, sizeof(buf),
+		 gui_l("Mount /iron is not available (error %d).",
+		       "未找到挂载点 /iron（错误码 %d）。"), auth_error);
+	draw_centered(x, cw, yy + gui_scale_px(68), buf,
+		      gui_theme_text(), FONT_PX_BODY);
+	draw_centered(x, cw, yy + gui_scale_px(96),
+		      gui_l("Attach an ext2 data disk, then press R to retry.",
+			    "请附加一个 ext2 数据盘，然后按 R 重试。"),
+		      gui_theme_muted(), FONT_PX_BODY);
+	draw_centered(x, cw, yy + gui_scale_px(124),
+		      gui_l("The desktop stays locked until an account is set up.",
+			    "在设置账户密码之前，桌面保持锁定。"),
+		      gui_theme_muted(), FONT_PX_CAPTION);
+	draw_centered(x, cw, y + ch - gui_scale_px(34), "R / Enter: retry",
+		      gui_theme_muted(), FONT_PX_CAPTION);
 }
 
 void gui_lock_paint(void)
@@ -647,29 +631,27 @@ void gui_lock_paint(void)
 
 	gfx_set_clip(0, 0, sw, sh);
 	draw_wallpaper();
-	gfx_blend_fill(0, 0, sw, sh, 0x060b14, 112);
+	gfx_blend_fill(0, 0, sw, sh, 0x050d1c, 96);
 
-	cw = gui_scale_px(500);
+	cw = gui_scale_px(460);
 	if (cw > sw - gui_scale_px(32))
 		cw = sw - gui_scale_px(32);
 	switch (mode) {
 	case GATE_LOGIN:
-		ch = 430;
+		ch = 470;
 		break;
 	case GATE_SETUP_1:
-		ch = 370;
-		break;
 	case GATE_SETUP_2:
-		ch = 370;
+		ch = 360;
 		break;
 	case GATE_LOCKED:
-		ch = 330;
+		ch = 340;
 		break;
 	case GATE_UNAVAILABLE:
-		ch = 330;
+		ch = 360;
 		break;
 	default:
-		ch = 330;
+		ch = 340;
 		break;
 	}
 	ch = gui_scale_px(ch);
@@ -678,13 +660,14 @@ void gui_lock_paint(void)
 	x = (sw - cw) / 2;
 	y = (sh - ch) / 2;
 
-	gui_draw_shadow(x - gui_scale_px(8), y + gui_scale_px(10),
-			cw + gui_scale_px(16), ch, gui_scale_px(18),
-			gui_scale_px(22), 110);
-	gui_fill_round_rect(x, y, cw, ch, gui_scale_px(18), 0x172334);
-	gui_round_rect_outline(x, y, cw, ch, gui_scale_px(18), 0x354a63, 1);
-	gfx_fill(x + gui_scale_px(18), y + 1, cw - gui_scale_px(36), 1,
-		 0x4e6a8c);
+	gfx_blur_area_round(x, y, cw, ch, gui_scale_px(12),
+			    gui_scale_px(12));
+	gui_blend_round_rect(x, y, cw, ch, gui_scale_px(12),
+			     gui_theme_card(), 244);
+	gui_acrylic_noise(x, y, cw, ch, gui_scale_px(12), 4);
+	gui_round_rect_outline(x, y, cw, ch, gui_scale_px(12),
+			       gui_theme_stroke(), 1);
+	gui_top_highlight(x, y, cw, gui_scale_px(12), 28);
 
 	switch (mode) {
 	case GATE_LOGIN:

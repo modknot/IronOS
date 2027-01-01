@@ -123,20 +123,21 @@ void draw_notify_bell(int taskbar_y, int width)
 	int sw = (int)gfx_width();
 	int bx = sw - gui_scale_px(150);
 	int by = taskbar_y + gui_scale_px(12);
+	int cx = bx + gui_scale_px(18);
+	int cy = by + gui_scale_px(8);
 	u32 c = gui_theme_muted();
-	int i;
+	int r = gui_scale_px(6);
 
-	/* Bell body: flared dome plus clapper and handle. */
-	for (i = 0; i < gui_scale_px(14); i++) {
-		int half = gui_scale_px(5 + (i > 9 ? 3 : 0));
-
-		gfx_fill(bx + gui_scale_px(16) - half, by + i,
-			 half * 2, 1, c);
-	}
-	gfx_fill(bx + gui_scale_px(15), by - gui_scale_px(3),
-		 gui_scale_px(2), gui_scale_px(3), c);
-	gfx_fill(bx + gui_scale_px(14), by + gui_scale_px(14),
-		 gui_scale_px(4), gui_scale_px(3), c);
+	/* Rounded Fluent bell silhouette: dome, skirt and clapper. */
+	gui_fill_circle(cx, cy, r, c);
+	gfx_fill(cx - r, cy, r * 2, gui_scale_px(12), c);
+	gfx_fill(cx - r - gui_scale_px(1), cy + gui_scale_px(11),
+		 r * 2 + gui_scale_px(2), 1, c);
+	gui_fill_round_rect(cx - r - gui_scale_px(2),
+			    cy + gui_scale_px(10),
+			    r * 2 + gui_scale_px(4),
+			    gui_scale_px(3), gui_scale_px(1), c);
+	gui_fill_circle(cx, cy + gui_scale_px(16), gui_scale_px(2), c);
 	if (unread > 0) {
 		char badge[8];
 

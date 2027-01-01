@@ -14,6 +14,7 @@
 #include <ironos/io/usb.h>
 
 #include "gui.h"
+#include "gui-settings.h"
 
 int gui_keyboard_filter(char c);
 
@@ -158,6 +159,12 @@ void gui_run(void)
 				gui_ime_toggle();
 				continue;
 			}
+			if (top_win == &set_win && set_win.visible) {
+				if (!gui_settings_key((char)c))
+					top_win = &set_win;
+				gui_mark_dirty();
+				continue;
+			}
 			if (gui_ime_key((char)c)) {
 				gui_mark_dirty();
 				continue;
@@ -191,6 +198,8 @@ void gui_run(void)
 			}
 		}
 
+		if (set_win.visible)
+			settings_tick();
 		gui_anim_tick();
 		if (gui_anim_active())
 			gui_mark_dirty();
@@ -246,6 +255,7 @@ int ironos_main(int argc, char **argv)
 	}
 	gui_init();
 	(void)gui_settings_load();
+	settings_reset_state();
 	persist_log_init();
 	persist_log_write("desktop initialised");
 	gui_run();

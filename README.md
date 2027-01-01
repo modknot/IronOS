@@ -646,13 +646,20 @@ pastes) and otherwise to the terminal while it is open.
 The start button opens a menu with ten app tiles plus a power tile. The
 bar carries start, search, pins, network/volume and the RTC clock.
 
-Settings opens from its icon, its task-bar pin or the start-menu tile. It
-exposes language (中文/English), dark/light theme, 100%/125% density,
-24/12-hour clock, aurora/solid wallpaper and accent. Changes apply on click;
-language covers window captions, desktop labels, bar, menu and panel copy,
-not shell command output. Settings are persisted to `/disk/SETTINGS.CFG` on every change and loaded at
-boot; if no writable disk is mounted the desktop reports the save failure and
-keeps the in-memory values. The shell command `lock` covers the desktop with a
+The desktop defaults to the light Fluent theme, centered task bar and a
+procedural blue Bloom wallpaper. Settings opens from its icon, its task-bar
+pin or the start-menu tile. The home page has eleven categories; System has
+thirteen subpages; Time & language contains Date & time, Region and Language
+pages plus the legacy Date and Time properties and regional format dialogs.
+Time & date accepts 313 IANA time zones, 249 countries and regions, 12/24-hour
+and short/long date formats, first day of week, taskbar lunar or UTC calendar
+and manual date/time entry. Language switches the interface between Chinese
+and English; other display languages save the preference and fall back to
+English because their translation packs and glyphs are not installed.
+Changes apply on click and are persisted to `/iron/cfg/settings.bin` (dual
+2048-byte slots with CRC, falling back to `/disk/SETTINGS.CFG`); if no
+writable disk is mounted the desktop reports the save failure and keeps the
+in-memory values. The shell command `lock` covers the desktop with a
 password prompt for the active account; mouse input is ignored until the
 password is accepted. Without an active logged-in account `lock` refuses.
 

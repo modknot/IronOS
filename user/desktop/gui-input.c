@@ -76,7 +76,9 @@ static int point_in_start_button(int x, int y)
 {
 	int h = (int)gfx_height();
 
-	return x >= TB_START_X && x < TB_START_X + TB_START_W &&
+	int sx = gui_taskbar_start_x();
+
+	return x >= sx && x < sx + TB_START_W &&
 	       y >= h - TASKBAR_H + gui_scale_px(4) &&
 	       y < h - gui_scale_px(4);
 }
@@ -85,7 +87,9 @@ static int point_in_search(int x, int y)
 {
 	int h = (int)gfx_height();
 
-	return x >= TB_SEARCH_X && x < TB_SEARCH_X + TB_SEARCH_W &&
+	int sx = gui_taskbar_search_x();
+
+	return x >= sx && x < sx + TB_SEARCH_W &&
 	       y >= h - TASKBAR_H + gui_scale_px(8) &&
 	       y < h - TASKBAR_H + gui_scale_px(40);
 }
@@ -99,7 +103,7 @@ static int taskbar_app_at(int x, int y)
 		return -1;
 
 	for (i = 0; i < APP_COUNT; i++) {
-		int ax = TB_PIN_X + i * TB_PIN_STEP;
+		int ax = gui_taskbar_pin_x(i);
 
 		if (x >= ax && x < ax + TB_PIN_W)
 			return i;
@@ -128,23 +132,16 @@ static int desktop_icon_at(int x, int y)
 
 int gui_start_tile_at(int x, int y)
 {
-	int h = (int)gfx_height();
-	int anim = gui_start_progress();
-	int top = h - TASKBAR_H - START_H - START_GAP +
-		      (100 - anim) * gui_scale_px(12) / 100;
 	int i;
 
-	for (i = 0; i < APP_COUNT + 1; i++) {
-		int col = i % START_COLS;
-		int row = i / START_COLS;
-		int tx = START_X + START_TILES_X + col * (START_TILE_W + START_TILE_GAP);
-		int ty = top + START_TILES_Y + row * (START_TILE_H + START_TILE_GAP);
+	for (i = 0; i < APP_COUNT + 4; i++) {
+		int tx, ty, tw, th;
 
-		if (x >= tx && x < tx + START_TILE_W &&
-		    y >= ty && y < ty + START_TILE_H)
+		if (!gui_start_tile_rect(i, &tx, &ty, &tw, &th))
+			continue;
+		if (x >= tx && x < tx + tw && y >= ty && y < ty + th)
 			return i;
 	}
-
 	return -1;
 }
 
@@ -166,6 +163,8 @@ void gui_mouse_wheel(s8 wheel)
 		gui_viewer_scroll(wheel);
 	else if (w->app == APP_PACKAGES)
 		gui_pkg_scroll(wheel);
+	else if (w->app == APP_SETTINGS)
+		gui_settings_scroll(wheel);
 }
 
 void gui_mouse_abs(int x, int y, u32 buttons_raw)
@@ -278,10 +277,20 @@ void gui_mouse_event(s8 dx, s8 dy, u32 buttons_raw)
 			int tile = gui_start_tile_at(cursor_x, cursor_y);
 
 			if (tile >= 0) {
-				if (tile < APP_COUNT)
+				if (tile < APP_COUNT) {
 					gui_launch_app(tile);
-				else
+				} else if (tile == APP_COUNT) {
 					io_power(IO_POWER_OFF);
+				} else {
+					static const int rec[3] = {
+						APP_TERMINAL, APP_FILES,
+						APP_SETTINGS
+					};
+					int k = tile - (APP_COUNT + 1);
+
+					if (k >= 0 && k < 3)
+						gui_launch_app(rec[k]);
+				}
 			}
 			gui_start_set_open(0);
 			prev_buttons = buttons;
@@ -290,19 +299,18 @@ void gui_mouse_event(s8 dx, s8 dy, u32 buttons_raw)
 		}
 
 		{
-			int icon = desktop_icon_at(cursor_x, cursor_y);
-
-			if (icon >= 0) {
-				gui_launch_app(icon);
-				prev_buttons = buttons;
-				gui_mark_dirty();
-				return;
-			}
-		}
-
-		{
 			struct window *w = hit(cursor_x, cursor_y);
 
+			if (!w) {
+				int icon = desktop_icon_at(cursor_x, cursor_y);
+
+				if (icon >= 0) {
+					gui_launch_app(icon);
+					prev_buttons = buttons;
+					gui_mark_dirty();
+					return;
+				}
+			}
 			if (w) {
 				top_win = w;
 				if (point_in_close(w, cursor_x, cursor_y)) {

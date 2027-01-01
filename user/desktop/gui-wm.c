@@ -11,6 +11,7 @@
 #include <ironos/io/types.h>
 
 #include "gui.h"
+#include "gui-settings.h"
 #include "gui-cursor-mask.h"
 
 struct window term_win;
@@ -427,8 +428,10 @@ static void layout(void)
 	net_win.w = gui_scale_px(660);
 	net_win.h = gui_scale_px(440);
 
-	set_win.w = gui_scale_px(600);
-	set_win.h = gui_scale_is_large() ? gui_scale_px(528) : gui_scale_px(600);
+	set_win.w = gui_scale_px(SET_WIN_W);
+	set_win.h = gui_scale_px(SET_WIN_H);
+	if (set_win.w > w - m * 2)
+		set_win.w = w - m * 2;
 	if (set_win.h > h - TASKBAR_H - m * 2)
 		set_win.h = h - TASKBAR_H - m * 2;
 	set_win.x = (w - set_win.w) / 2;
