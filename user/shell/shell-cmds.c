@@ -237,11 +237,11 @@ void cmd_help(void)
 	io_print("  run <program> [args...]  launch an IronOS program (.apc ELF)\n");
 	io_print("  stat <path>     show inode information\n");
 	io_print("  chmod <mode> <path>  change permission bits\n");
-	io_print("  chown <uid[:gid]> <path>  change owner/group\n");
+	io_print("  chown <uid[:gid]> <path>  change owner/group (overlord)\n");
 	io_print("  id              show current credentials\n");
 	io_print("  umask [mode]    show or set creation mask\n");
-	io_print("  label <path> [type]  show or set MAC label\n");
-	io_print("  policy status|load <file>  manage MAC policy\n");
+	io_print("  label <path> [type]  show or set MAC label (set: overlord)\n");
+	io_print("  policy status|load <file>  manage MAC policy (load: overlord)\n");
 	io_print("  login/logout   authenticate or end the current session\n");
 	io_print("  exit           end the current session\n");
 	io_print("  su [name]      switch account after password verification\n");
@@ -254,25 +254,26 @@ void cmd_help(void)
 	io_print("  date            show RTC date and time\n");
 	io_print("  vmm             show paging state and run a map test\n");
 	io_print("  disk            show block device and fat32 volume\n");
-	io_print("  fatls           list the fat32 root directory\n");
-	io_print("  fatcat <file>   print a fat32 file\n");
-	io_print("  fatput <file> <text>  create or overwrite a fat32 file\n");
-	io_print("  fatfs           run fat32 mkdir/write/unlink self-test\n");
-	io_print("  ntfsw           overwrite a file under /c through NTFS write\n");
-	io_print("  settings [save|load|reset]  persistent desktop settings\n");
+	io_print("  fatls           list the fat32 root directory (overlord)\n");
+	io_print("  fatcat <file>   print a fat32 file (overlord)\n");
+	io_print("  fatput <file> <text>  create or overwrite a fat32 file (overlord)\n");
+	io_print("  fatfs           run fat32 mkdir/write/unlink self-test (overlord)\n");
+	io_print("  ntfsw           overwrite a file under /c through NTFS write (overlord)\n");
+	io_print("  settings [save|load|reset]  persistent desktop settings (actions: overlord)\n");
 	io_print("  persist         show FAT/WAL persistence state\n");
 	io_print("  log             dump the persistent boot log\n");
-	io_print("  pdata [text]    read or write persistent user data\n");
+	io_print("  pdata [text]    read or write persistent user data (write: overlord)\n");
 	io_print("  bootinfo        show the last confirmed boot marker\n");
 	io_print("  boottime        show boot stage timings\n");
 	io_print("  hw              show memory, storage, USB, HDA and net readiness\n");
-	io_print("  user [n]        spawn n ring 3 demo processes (default 1)\n");
+	io_print("  user [n]        spawn n ring 3 demo processes (default 1, overlord)\n");
 	io_print("  ps              list scheduler tasks\n");
 	io_print("  hda             show HDA codec output path\n");
-	io_print("  beep [ms]       play a test tone through HDA\n");
+	io_print("  beep [ms]       play a test tone through HDA (overlord)\n");
+	io_print("  volume [0-100]  show or set HDA volume (set: overlord)\n");
 	io_print("  net             show network device and counters\n");
 	io_print("  route           show the IPv4 route table\n");
-	io_print("  dhcp configure|renew|release  manage the IPv4 lease\n");
+	io_print("  dhcp configure|renew|release  manage the IPv4 lease (overlord)\n");
 	io_print("  ping <ip> [n]   ICMP echo to an address\n");
 	io_print("  ping6 <addr> [n] ICMPv6 echo to a link-local address\n");
 	io_print("  udp <ip> <port> <text>  send a UDP datagram and wait for a reply\n");
@@ -291,6 +292,7 @@ void cmd_help(void)
 	       "  audit [clear]   show or clear kernel audit events\n"
 	       "  reboot          reboot the machine\n");
 	io_print("  poweroff        power off the machine\n");
+	io_print("  Privileged commands require overlord: use 'sudo <command>' or 'su' and enter the overlord password.\n");
 }
 
 void cmd_kill(int argc, char **argv)

@@ -22,6 +22,8 @@ int shell_init_noninteractive(void);
 int shell_run_script(const char *path);
 int shell_prepare_line(const char *line, char *out, size_t size);
 int shell_cmd_test(int argc, char **argv);
+int shell_command_needs_overlord(int argc, char **argv);
+void shell_deny_overlord(const char *cmd);
 
 void path_of(struct io_node *inode, char *buf, size_t size);
 int shell_parse_uint(const char *s, u32 *out);

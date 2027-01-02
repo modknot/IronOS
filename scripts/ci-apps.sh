@@ -49,7 +49,7 @@ shell_srcs=(
 	user/shell/shell-fs.c user/shell/shell-fileutil.c user/shell/shell-remote.c user/shell/shell-pkg.c user/lib/mexi.c
 	user/shell/shell-mexi-create.c user/shell/shell-fetch.c
 	user/shell/shell-repo.c user/shell/shell-repo-query.c user/shell/shell-net.c user/shell/shell-util.c
-	user/shell/shell_compat.c
+	user/shell/shell-priv.c user/shell/shell_compat.c
 	user/lib/pkgdb.c user/lib/pkg-rollback.c user/lib/settings.c user/lib/log.c user/lib/data.c
 	user/lib/tls.c user/lib/tls-cert.c user/lib/sha256.c user/lib/sha512.c
 	user/lib/aes-gcm.c user/lib/ed25519.c user/lib/x25519.c user/lib/rsa.c

@@ -134,6 +134,9 @@ long sys_sysinfo(struct task *task, u64 op, u64 arg, u64 addr, u64 size)
 	}
 	if (op != IRONOS_SYSINFO_TEXT)
 		return -EINVAL;
+	if (arg == IRONOS_SYSINFO_TXT_CRASH_CLEAR &&
+	    !security_has_cap(CAP_SYS_ADMIN))
+		return -EPERM;
 	if (!addr || !size)
 		return -EINVAL;
 	if (size > IRONOS_SYSCTL_TEXT_MAX)
@@ -246,6 +249,9 @@ long sys_hda_cmd(u64 op, u64 arg)
 	u64 cr3 = read_cr3();
 	long ret;
 
+	if ((op == IRONOS_HDA_BEEP || op == IRONOS_HDA_SET_VOLUME) &&
+	    !security_has_cap(CAP_SYS_ADMIN))
+		return -EPERM;
 	switch (op) {
 	case IRONOS_HDA_INFO:
 		hda_print();
@@ -448,6 +454,8 @@ long sys_audit(u64 op, u64 addr, u64 cap)
 	u64 cr3 = read_cr3();
 	int n;
 
+	if ((op & 1) && !security_has_cap(CAP_SYS_ADMIN))
+		return -EPERM;
 	if (op & 1)
 		audit_clear();
 	buf = kmalloc(4096);

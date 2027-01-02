@@ -323,9 +323,10 @@ void shell_run_argv(int argc, char **argv)
 			io_print("overlord password: ");
 		}
 	} else if (!strcmp(argv[0], "useradd")) {
-		if (argc != 2 || io_auth_cred()->uid != 0 ||
-		    strlen(argv[1]) > IO_AUTH_NAME_MAX) {
-			io_print("usage: useradd <name> (overlord only)\n");
+		if (io_auth_cred()->uid != 0) {
+			io_print("useradd: permission denied: requires overlord\n");
+		} else if (argc != 2 || strlen(argv[1]) > IO_AUTH_NAME_MAX) {
+			io_print("usage: useradd <name>\n");
 		} else {
 			strncpy(auth_pending_user, argv[1],
 				sizeof(auth_pending_user) - 1);
@@ -333,8 +334,10 @@ void shell_run_argv(int argc, char **argv)
 			io_print("new password for %s: ", auth_pending_user);
 		}
 	} else if (!strcmp(argv[0], "userdel")) {
-		if (argc != 2 || io_auth_cred()->uid != 0) {
-			io_print("usage: userdel <name> (overlord only; home is retained)\n");
+		if (io_auth_cred()->uid != 0) {
+			io_print("userdel: permission denied: requires overlord\n");
+		} else if (argc != 2) {
+			io_print("usage: userdel <name> (home is retained)\n");
 		} else {
 			int ret = io_auth_delete_user(argv[1]);
 
@@ -369,6 +372,9 @@ void shell_run_argv(int argc, char **argv)
 		}
 	} else if (!strcmp(argv[0], "help"))
 		cmd_help();
+	else if (shell_command_needs_overlord(argc, argv) &&
+		 io_auth_cred()->uid != 0)
+		shell_deny_overlord(argv[0]);
 	else if (!strcmp(argv[0], "uname"))
 		cmd_uname();
 	else if (!strcmp(argv[0], "pwd"))
@@ -431,34 +437,16 @@ void shell_run_argv(int argc, char **argv)
 		cmd_vmm();
 	else if (!strcmp(argv[0], "disk"))
 		cmd_disk();
-	else if (!strcmp(argv[0], "fatls")) {
-		if (io_auth_cred()->uid == 0)
-			cmd_fatls();
-		else
-			io_print("fatls: requires overlord\n");
-	} else if (!strcmp(argv[0], "fatcat")) {
-		if (io_auth_cred()->uid == 0)
-			cmd_fatcat(shell_cwd, argc, argv);
-		else
-			io_print("fatcat: requires overlord\n");
-	}
-	else if (!strcmp(argv[0], "fatput")) {
-		if (io_auth_cred()->uid == 0)
-			cmd_fatput(argc, argv);
-		else
-			io_print("fatput: requires overlord\n");
-	}
-	else if (!strcmp(argv[0], "fatfs")) {
-		if (io_auth_cred()->uid == 0)
-			cmd_fatfs();
-		else
-			io_print("fatfs: requires overlord\n");
-	} else if (!strcmp(argv[0], "ntfsw")) {
-		if (io_auth_cred()->uid == 0)
-			cmd_ntfsw();
-		else
-			io_print("ntfsw: requires overlord\n");
-	}
+	else if (!strcmp(argv[0], "fatls"))
+		cmd_fatls();
+	else if (!strcmp(argv[0], "fatcat"))
+		cmd_fatcat(shell_cwd, argc, argv);
+	else if (!strcmp(argv[0], "fatput"))
+		cmd_fatput(argc, argv);
+	else if (!strcmp(argv[0], "fatfs"))
+		cmd_fatfs();
+	else if (!strcmp(argv[0], "ntfsw"))
+		cmd_ntfsw();
 	else if (!strcmp(argv[0], "settings"))
 		cmd_settings(argc, argv);
 	else if (!strcmp(argv[0], "persist"))
@@ -520,10 +508,7 @@ void shell_run_argv(int argc, char **argv)
 	else if (!strcmp(argv[0], "clear"))
 		io_console_clear();
 	else if (!strcmp(argv[0], "reboot")) {
-		if (io_auth_cred()->uid == 0)
-			cmd_reboot();
-		else
-			io_print("reboot: requires overlord\n");
+		cmd_reboot();
 	} else if (!strcmp(argv[0], "audit")) {
 		cmd_audit(argc, argv);
 	} else if (!strcmp(argv[0], "clip")) {
@@ -533,15 +518,9 @@ void shell_run_argv(int argc, char **argv)
 	} else if (!strcmp(argv[0], "df")) {
 		cmd_df();
 	} else if (!strcmp(argv[0], "poweroff")) {
-		if (io_auth_cred()->uid == 0)
-			cmd_poweroff();
-		else
-			io_print("poweroff: requires overlord\n");
+		cmd_poweroff();
 	} else if (!strcmp(argv[0], "suspend")) {
-		if (io_auth_cred()->uid == 0)
-			cmd_suspend();
-		else
-			io_print("suspend: requires overlord\n");
+		cmd_suspend();
 	}
 	else
 		io_print("%s: command not found\n", argv[0]);
@@ -695,25 +674,27 @@ static void shell_process_line(char *line)
 			io_print("switched to %s\n", auth_name);
 		}
 		break;
-	case SHELL_AUTH_SUDO_PASSWORD:
+	case SHELL_AUTH_SUDO_PASSWORD: {
+		struct io_cred original = *io_auth_cred();
+		char original_name[sizeof(auth_name)];
+
+		memcpy(original_name, auth_name, sizeof(auth_name));
 		ret = shell_authenticate(IO_AUTH_ROOT_NAME, line, &credentials);
 		if (ret < 0) {
 			io_print("sudo: authentication failed\n");
-		} else {
-			struct io_cred original = *io_auth_cred();
-			char original_name[sizeof(auth_name)];
-
-			shell_set_credentials(&credentials);
-			memcpy(original_name, auth_name, sizeof(auth_name));
-			strcpy(auth_name, IO_AUTH_ROOT_NAME);
-			shell_auth_state = SHELL_AUTHENTICATED;
-			argc = shell_tokenize(sudo_command, argv, SHELL_ARG_MAX);
-			shell_run_argv(argc, argv);
-			shell_set_credentials(&original);
-			memcpy(auth_name, original_name, sizeof(auth_name));
-			memset(sudo_command, 0, sizeof(sudo_command));
+			break;
 		}
+		shell_set_credentials(&credentials);
+		strcpy(auth_name, IO_AUTH_ROOT_NAME);
+		shell_auth_state = SHELL_AUTHENTICATED;
+		argc = shell_tokenize(sudo_command, argv, SHELL_ARG_MAX);
+		shell_run_argv(argc, argv);
+		(void)io_tty_set_login(original_name);
+		shell_set_credentials(&original);
+		memcpy(auth_name, original_name, sizeof(auth_name));
+		memset(sudo_command, 0, sizeof(sudo_command));
 		break;
+	}
 	case SHELL_AUTH_USERADD_PASSWORD:
 		if (strlen(line) > IO_AUTH_PASSWORD_MAX) {
 			io_print("useradd: password must be at most 63 characters\n");

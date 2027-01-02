@@ -15,9 +15,10 @@
 #define CAP_FOWNER       (1ULL << 4)
 #define CAP_NET_ADMIN    (1ULL << 5)
 #define CAP_SYS_TIME     (1ULL << 6)
+#define CAP_SYS_ADMIN    (1ULL << 7)
 #define SECURITY_ROOT_CAPS (CAP_DAC_OVERRIDE | CAP_CHOWN | CAP_SETUID | \
 			    CAP_MAC_ADMIN | CAP_FOWNER | CAP_NET_ADMIN | \
-			    CAP_SYS_TIME)
+			    CAP_SYS_TIME | CAP_SYS_ADMIN)
 
 #define MAY_READ  4
 #define MAY_WRITE 2

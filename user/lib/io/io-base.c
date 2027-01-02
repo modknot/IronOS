@@ -132,6 +132,8 @@ char *strdup(const char *s)
 
 const char *strerror(int err)
 {
+	if (err < 0)
+		err = -err;
 	switch (err) {
 	case 0: return "ok";
 	case EPERM: return "operation not permitted";
